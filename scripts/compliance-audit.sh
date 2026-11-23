@@ -616,7 +616,7 @@ check_reusable_workflows_disabled() {
     # Handles block form, inline scalar (`on: workflow_call`), and
     # inline sequence (`on: [workflow_call, push]`).
     local triggers on_line
-    # Here-strings, not `echo "$decoded" | …`: grep -m1 and the awk `exit`
+    # Here-strings, not an echo-into-pipe of the decoded text: grep -m1 and the awk `exit`
     # below stop reading early, and the writer's next chunk then fails with
     # EPIPE ("echo: write error: Broken pipe"). Under `set -euo pipefail` that
     # aborted the whole audit (#1343). `|| true`: a workflow with no bare
@@ -2473,7 +2473,7 @@ check_dev_lead_stub() {
   #    Must match the uses: channel exactly — including its major (if present).
   #    When uses is a v-form (e.g. v3-stable), agent_ref must match it.
   #    When uses is bare (e.g. stable), agent_ref must also be bare.
-  uses_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(v[0-9]+-(stable|next|ring[0-9]+))([[:space:]]|$).*#\1#p')
+  uses_channel=$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(v[0-9]+-(stable|next|ring[0-9]+))([[:space:]]|$).*#\1#p' <<<"$decoded")
   if [[ -n "$uses_channel" ]]; then
     if ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$uses_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
@@ -2482,7 +2482,7 @@ check_dev_lead_stub() {
     fi
   else
     local bare_channel
-    bare_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(stable|next|ring[0-9]+)([[:space:]]|$).*#\1#p')
+    bare_channel=$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(stable|next|ring[0-9]+)([[:space:]]|$).*#\1#p' <<<"$decoded")
     if [[ -n "$bare_channel" ]] \
       && ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$bare_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
