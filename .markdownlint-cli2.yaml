@@ -13,6 +13,9 @@ ignores:
   # one line `@AGENTS.md`, so MD041 (first line is a heading) can never hold.
   - "standards/agent-pointers/CLAUDE.md"
   - "standards/agent-pointers/GEMINI.md"
+  # The org's default pull request template is a PR body, so it starts at ## by
+  # design (PR bodies have no H1 title) and MD041 would always fire.
+  - ".github/pull_request_template.md"
 
 config:
   MD010:
