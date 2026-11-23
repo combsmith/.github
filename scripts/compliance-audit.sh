@@ -654,7 +654,12 @@ check_reusable_workflows_disabled() {
     # Handles block form, inline scalar (`on: workflow_call`), and
     # inline sequence (`on: [workflow_call, push]`).
     local triggers on_line
-    on_line=$(grep -m1 '^on:' <<< "$decoded")
+    # Here-strings, not `echo "$decoded" | …`: grep -m1 and the awk `exit`
+    # below stop reading early, and the writer's next chunk then fails with
+    # EPIPE ("echo: write error: Broken pipe"). Under `set -euo pipefail` that
+    # aborted the whole audit (#1343). `|| true`: a workflow with no bare
+    # top-level `on:` line (e.g. `"on":`) must not abort it either.
+    on_line=$(grep -m1 '^on:' <<< "$decoded" || true)
     if grep -qE '^on:[[:space:]]+[a-zA-Z_]+[[:space:]]*(#.*)?$' <<< "$on_line"; then
       # Inline scalar: on: workflow_call
       triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | sed 's/[[:space:]]*#.*//' | tr -d '[:space:]')
@@ -738,7 +743,9 @@ check_dependabot_config() {
       # Check if this ecosystem has limit: 0
       # Simple heuristic: find the ecosystem line and look for limit in the next ~10 lines
       local block
-      block=$(awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/) exit}" <<< "$decoded" | sed -n '1,15p')
+      # Here-string + in-awk 15-line cap (was `| head -15`): both early exits
+      # would otherwise EPIPE the upstream writer under pipefail (#1343).
+      block=$(awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(++n>=15 || (/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/)) exit}" <<< "$decoded")
       local limit
       limit=$(grep 'open-pull-requests-limit:' <<< "$block" | sed -n '1p' | grep -oE '[0-9]+' || echo "")
       if [[ -n "$limit" ]] && [[ "$limit" != "0" ]]; then
