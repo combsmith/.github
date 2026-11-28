@@ -7884,6 +7884,22 @@ _pinned_cut() { date -u -d "-${1} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date
   [[ "$output" != *"pin_overrides"* ]]
 }
 
+@test "_frontier_state: a typo'd pin tier (not a ring channel) never waives the sample (#1626)" {
+  local rings="$BATS_TEST_TMPDIR/typo-tier-rings.json"
+  jq '.agents["dev-lead"].pin_overrides["combsmith/.github-private"].tier = "ring9"' "$RINGS" > "$rings"
+  run _pinned_frontier "$rings" "$(_pinned_cut 39)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$target" = "3" ]
+  [ "$state" = "SOAKING" ]
+}
+
+@test "_src_all_pinned_away: too few arguments returns 1 without a shift error (#1626)" {
+  run env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; rc=0; _src_all_pinned_away dev-lead || rc=\$?; echo rc=\$rc"
+  [[ "$output" == *"rc=1"* ]]
+  [[ "$output" != *"shift"* ]]
+}
+
 @test "_frontier_state: without the host pin the same next ring still needs its sample (#1626)" {
   local rings="$BATS_TEST_TMPDIR/unpinned-rings.json"
   jq 'del(.agents["dev-lead"].pin_overrides)' "$RINGS" > "$rings"

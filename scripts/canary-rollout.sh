@@ -608,19 +608,22 @@ _gate_knob() { _jq -r --arg a "$1" --arg t "$2" --arg f "$3" '.agents[$a].gate.t
 
 # _src_all_pinned_away <agent> <source_channel> <repo...> — succeed only when there is at least one
 # source member and EVERY one has a `pin_overrides` entry (matched by basename, as in ring-pins.sh)
-# whose tier is not <source_channel>. Such a ring has no repo executing the source channel (#1626:
+# whose tier is another of the agent's ring channels (not <source_channel>; an unknown tier never
+# counts). Such a ring has no repo executing the source channel (#1626:
 # dev-lead's host is its only `next` member and SC2 pins it to ring0). A '*' member, an unpinned
 # member, or a registry read error all fail (sampling stays on).
 _src_all_pinned_away() {
+  [[ "$#" -ge 3 ]] || return 1
   local agent="$1" source="$2"; shift 2
-  [[ "$#" -gt 0 ]] || return 1
   local r out
   for r in "$@"; do
     [[ -z "$r" || "$r" = '*' ]] && return 1
     out="$(_jq -r --arg a "$agent" --arg r "${r##*/}" --arg s "$source" '
       [(.agents[$a].pin_overrides // {}) | objects | to_entries[]
        | select((.key | sub(".*/";"")) == $r) | .value.tier? // empty | strings][0] as $t
-      | if $t != null and $t != "" and $t != $s then "pinned" else "no" end')" || return 1
+      | if $t != null and $t != "" and $t != $s
+           and ([.agents[$a].rings[]?.channel] | index($t)) != null
+        then "pinned" else "no" end')" || return 1
     [[ "$out" = "pinned" ]] || return 1
   done
   return 0
