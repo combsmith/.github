@@ -241,3 +241,33 @@ scan() { # <path> <content>
   scan docs.md '<!-- NOSONAR -->'
   [ -z "$output" ]
 }
+
+@test "Terraform heredoc content is not scanned for comments" {
+  scan main.tf "$(printf 'x = <<-EOT\n  // NOSONAR\n  # NOSONAR\nEOT\n')"
+  [ -z "$output" ]
+}
+
+@test "a comment after a Terraform heredoc is still scanned" {
+  scan main.tf "$(printf 'x = <<EOT\ntext\nEOT\n# NOSONAR\n')"
+  [[ "$output" == "main.tf:4: bare NOSONAR"* ]]
+}
+
+@test "SQL multi-line string is not scanned" {
+  scan a.sql "$(printf "SELECT 'a\n-- NOSONAR\nb';\n")"
+  [ -z "$output" ]
+}
+
+@test "SQL dollar-quoted string is not scanned" {
+  scan a.sql "$(printf 'SELECT $q$\n-- NOSONAR\n$q$;\n')"
+  [ -z "$output" ]
+}
+
+@test "--> in a non-markup reason is kept" {
+  scan a.sql '-- NOSONAR(S1) maps a --> b'
+  [ -z "$output" ]
+}
+
+@test "comment-looking text in a markup attribute is not scanned" {
+  scan a.vue '<a title="<!-- NOSONAR -->">x</a>'
+  [ -z "$output" ]
+}

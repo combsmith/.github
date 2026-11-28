@@ -117,7 +117,7 @@ nosonar_scan_content() {
         }
       }
       sub(/\*\/.*$/, "", rest)
-      sub(/-->.*$/, "", rest)
+      if (style == "markup") sub(/-->.*$/, "", rest)
       # Outside Python a marker quoted in prose (`# NOSONAR(x:S1)` marker ...) is
       # read the same way, so closing quote/backtick characters may come first.
       if (style != "python") sub(/^[`\047"]+/, "", rest)
@@ -129,7 +129,7 @@ nosonar_scan_content() {
     }
 
     BEGIN {
-      in_block = 0; tq = ""
+      in_block = 0; tq = ""; hd = ""; carryq = ""; intag = 0
       # Comment tokens per style: a line-comment token, a block open/close pair,
       # and whether # starts a comment.
       lc = (style == "slash" || style == "hcl") ? "//" : (style == "sql") ? "--" : ""
@@ -139,7 +139,13 @@ nosonar_scan_content() {
       hashc = (style == "shell" || style == "yaml" || style == "python" || style == "hash" || style == "hcl")
     }
     {
-      line = $0; len = length(line); q = ""; i = 1; esc = 0
+      if (hd != "") {
+        # Inside a Terraform heredoc: text is string content until the terminator.
+        t = $0; gsub(/^[ \t]+|[ \t]+$/, "", t)
+        if (t == hd) hd = ""
+        next
+      }
+      line = $0; len = length(line); q = carryq; i = 1; esc = 0
       if (in_block) {
         e = index(line, bc)
         if (e == 0) { check(line); next }
@@ -149,19 +155,37 @@ nosonar_scan_content() {
         # Inside a Python triple-quoted string carried over from an earlier line.
         e = index(line, tq)
         if (e == 0) next
-        i = e + 3; tq = ""
+        i = e + length(tq); tq = ""
       }
       for (; i <= len; i++) {
         c = substr(line, i, 1)
         p = (i > 1) ? substr(line, i - 1, 1) : ""
         if (q != "") {
-          if (c == "\\" && !(style == "shell" && q == "\047")) { i++; continue }
+          if (c == "\\" && style != "sql" && style != "markup" && !(style == "shell" && q == "\047")) { i++; continue }
           if (c == q) q = ""
           continue
         }
         # Unquoted shell backslash escapes the next char, so an escaped operator
         # (value\;#x) leaves the following # inside the word, not a comment.
         if (style == "shell" && c == "\\") { esc = i + 1; i++; continue }
+        if (style == "markup") {
+          # Quotes only delimit attribute values inside a tag; elsewhere they are text.
+          if (!intag) {
+            if (c == "<" && substr(line, i, 4) != "<!--" && substr(line, i + 1, 1) ~ /[A-Za-z\/]/) intag = 1
+          } else if (c == "\"" || c == "\047") { q = c; continue }
+          else if (c == ">") intag = 0
+        }
+        if (style == "sql" && c == "$" && match(substr(line, i), /^\$[A-Za-z_]*\$/)) {
+          # Dollar-quoted string: opaque until the same tag closes it.
+          tag = substr(line, i, RLENGTH)
+          e = index(substr(line, i + RLENGTH), tag)
+          if (e == 0) { tq = tag; break }
+          i = i + RLENGTH + e + length(tag) - 2; continue
+        }
+        if (style == "hcl" && c == "<" && match(substr(line, i), /^<<-?[A-Za-z_][A-Za-z0-9_]*/)) {
+          hd = substr(line, i + 2, RLENGTH - 2); sub(/^-/, "", hd)
+          i = i + RLENGTH - 1; continue
+        }
         if (style != "markup" && (c == "\"" || c == "\047" || (style == "slash" && c == "`"))) {
           # A YAML quote only opens a scalar at a token start; mid-word it is text.
           if (style == "yaml" && i > 1 && p !~ /[ \t:\[{,-]/) continue
@@ -182,6 +206,7 @@ nosonar_scan_content() {
           check(substr(line, i)); break
         }
       }
+      carryq = (style == "sql" || style == "markup") ? q : ""
     }
   '
   return 0
