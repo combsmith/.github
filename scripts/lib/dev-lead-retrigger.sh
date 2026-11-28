@@ -80,10 +80,13 @@ dl_dev_lead_active() {
       in_progress_max_hours=4
     fi
     local labeled_at
-    labeled_at=$(gh api "repos/$org/$repo/issues/$issue/events?per_page=100" \
+    # The subshell's `|| true` absorbs gh's EPIPE exit when head closes the pipe
+    # early (SIGPIPE may be ignored), so pipefail does not fail the pipeline while
+    # gh can still stop paginating instead of fetching every page.
+    labeled_at=$( (gh api "repos/$org/$repo/issues/$issue/events?per_page=100" \
       --paginate \
       --jq '.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at' \
-      2>/dev/null | sed -n '1p' || echo "")
+      2>/dev/null || true) | head -n 1 || echo "")
 
     if [[ -z "$labeled_at" ]] || [[ "$labeled_at" = "null" ]]; then
       # Cannot determine when the label was applied; trust it conservatively.
