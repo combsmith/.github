@@ -96,7 +96,7 @@ SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) ech
 @test "a supported file over the code-search size limit is still scanned" {
   bad=$(b64 'x = 1  # NOSONAR')
   run _run_check "  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) echo sonarcloud.yml ;;
-  repos/combsmith/demo/git/trees/*) echo '400000 src/big.py' ;;
+  repos/combsmith/demo/git/trees/*) echo '400000 c3JjL2JpZy5weQ==' ;;
   search/*) : ;;
   repos/combsmith/demo/contents/src/big.py) echo $bad ;;"
   [ "$status" -eq 0 ]

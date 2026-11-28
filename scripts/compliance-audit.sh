@@ -1873,7 +1873,7 @@ check_nosonar_markers() {
   # the 1 MB contents-API ceiling, leaves coverage incomplete: inconclusive.
   local big
   if ! big=$(gh_api "repos/$ORG/$repo/git/trees/HEAD?recursive=1" --jq \
-    'if .truncated then "TRUNCATED" else (.tree[] | select(.type == "blob" and .size >= 393216) | "\(.size) \(.path)") end'); then
+    'if .truncated then "TRUNCATED" else (.tree[] | select(.type == "blob" and .size >= 393216) | "\(.size) \(.path | @base64)") end'); then
     warn "check_nosonar_markers: cannot list the tree for $repo; marking inconclusive"
     mark_repo_inconclusive "$repo"
     return 0
@@ -1886,7 +1886,15 @@ check_nosonar_markers() {
       mark_repo_inconclusive "$repo"
       return 0
     fi
-    bsize="${line%% *}"; bpath="${line#* }"
+    bsize="${line%% *}"
+    # Paths arrive base64-encoded so a legal filename holding a newline cannot
+    # split the record; such a path cannot be queued line by line: inconclusive.
+    bpath=$(printf '%s' "${line#* }" | base64 -d 2>/dev/null) || bpath=""
+    if [[ -z "$bpath" || "$bpath" == *$'\n'* ]]; then
+      warn "check_nosonar_markers: unparseable or newline-bearing path in $repo; marking inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
     [[ -n "$(nosonar_comment_style "$bpath")" ]] || continue
     case "$bpath" in node_modules/* | */node_modules/* | vendor/* | */vendor/*) continue ;; esac
     if [[ "$bsize" -ge 1000000 ]]; then
@@ -1897,13 +1905,15 @@ check_nosonar_markers() {
     paths+=$'\n'"$bpath"
   done <<< "$big"
 
-  local path content decoded violations="" count=0 v
+  local path epath content decoded violations="" count=0 v
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     [[ -n "$(nosonar_comment_style "$path")" ]] || continue
     case "$path" in node_modules/* | */node_modules/* | vendor/* | */vendor/*) continue ;; esac
     rc=0
-    content=$(nosonar_gh_read "repos/$ORG/$repo/contents/$path" '.content') || rc=$?
+    # URL-encode each segment so `?`, `#` and `%` in a filename stay path data.
+    epath=$(printf '%s' "$path" | jq -sRr 'rtrimstr("\n") | split("/") | map(@uri) | join("/")')
+    content=$(nosonar_gh_read "repos/$ORG/$repo/contents/$epath" '.content') || rc=$?
     if [[ "$rc" -eq 44 ]]; then continue; fi  # file removed since indexed
     if [[ "$rc" -ne 0 ]]; then
       warn "check_nosonar_markers: cannot read $path in $repo; marking inconclusive"
