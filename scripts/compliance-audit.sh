@@ -1353,7 +1353,7 @@ check_ruleset_bypass_actors() {
 # drops a merge gate. This check computes that migration delta and reports it so
 # remediation is deterministic: "safe to delete" vs the exact checks to migrate
 # first.
-SANCTIONED_RULESETS=("pr-quality" "code-quality")
+SANCTIONED_RULESETS=("pr-quality" "code-quality" "nosonar-marker-gate")
 
 check_legacy_rulesets() {
   local repo="$1" default_branch="$2" rulesets_json="$3"

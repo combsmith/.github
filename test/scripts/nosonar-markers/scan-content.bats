@@ -145,6 +145,16 @@ scan() { # <path> <content>
   [[ "$output" == *"a.js:1: bare NOSONAR"* ]]
 }
 
+@test "every parenthesized marker in a comment is validated" {
+  scan a.py 'x = 1  # NOSONAR(S117) generated name NOSONAR(python:S4721) fixed argv'
+  [[ "$output" == *"a.py:1: Python rule keys are bare IDs"* ]]
+}
+
+@test "two valid markers in one comment pass" {
+  scan a.js '// NOSONAR(S1) first reason NOSONAR(S2) second reason'
+  [[ -z "$output" ]]
+}
+
 @test "shell comment after a control operator is scanned" {
   scan a.sh 'echo hi;# NOSONAR'
   [[ "$output" == *"a.sh:1: bare NOSONAR"* ]]

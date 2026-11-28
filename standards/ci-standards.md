@@ -916,9 +916,10 @@ A marker is any comment that contains the keyword, so prose comments must not
 use it either: a bare or malformed mention fails the check. Refer to "the S7637
 suppression marker" instead. Strings are not
 comments: code that greps for a marker is not flagged. Downstream repos adopt
-the PR-time check by copying `nosonar-marker-gate.yml` together with
+the PR-time check by copying `nosonar-marker-gate.yml` into their
+`.github/workflows/` directory, together with
 `scripts/check-nosonar-markers.sh` and `scripts/lib/nosonar-markers.sh` into
-their `scripts/` directory (keep both files in sync with this repo; checkout
+their `scripts/` directory (keep all three files in sync with this repo; checkout
 needs `fetch-depth: 0`). Apply the ruleset only after the workflow runs there:
 a required check that never reports blocks every merge. Running
 `scripts/check-nosonar-markers.sh` without `--base` checks a whole tree.

@@ -60,7 +60,7 @@ nosonar_scan_content() {
   printf '%s\n' "$content" | awk -v path="$path" -v style="$style" '
     function report(msg) { printf "%s:%d: %s\n", path, NR, msg }
 
-    function check(cmt,    pos, rest, keys, n, i, k, inner, tmp, nk, np) {
+    function check(cmt,    pos, rest, inner, tmp, nk, np) {
       if (index(cmt, "NOSONAR") == 0) return
       if (style == "python" && cmt !~ /^#[ \t]*NOSONAR/) {
         report("NOSONAR must open the comment in Python (sonar-python ignores it anywhere else)")
@@ -78,23 +78,36 @@ nosonar_scan_content() {
         report("bare NOSONAR: every mention must name the rule, e.g. NOSONAR(" (style == "python" ? "S1234" : style == "yaml" ? "githubactions:S1234" : "S1234") ") <reason>")
         return
       }
-      if (!match(cmt, /NOSONAR\([^)]*\)/)) {
-        report("bare NOSONAR: name the rule, e.g. NOSONAR(" (style == "python" ? "S1234" : style == "yaml" ? "githubactions:S1234" : "S1234") ") <reason>")
-        return
+      # Validate every parenthesized marker, each with its own reason (the text up
+      # to the next marker), so a valid first marker cannot shelter a later one.
+      tmp = cmt
+      while ((pos = index(tmp, "NOSONAR")) > 0) {
+        tmp = substr(tmp, pos + 7)
+        if (!match(tmp, /^\([^)]*\)/)) {
+          report("bare NOSONAR: name the rule, e.g. NOSONAR(" (style == "python" ? "S1234" : style == "yaml" ? "githubactions:S1234" : "S1234") ") <reason>")
+          return
+        }
+        inner = substr(tmp, 2, RLENGTH - 2)
+        rest = substr(tmp, RLENGTH + 1)
+        pos = index(rest, "NOSONAR")
+        if (pos > 0) rest = substr(rest, 1, pos - 1)
+        if (validate(inner, rest)) return
       }
-      inner = substr(cmt, RSTART + 8, RLENGTH - 9)
-      rest = substr(cmt, RSTART + RLENGTH)
+    }
+
+    # Returns 1 after reporting when one marker is invalid.
+    function validate(inner, rest,    keys, n, i, k) {
       n = split(inner, keys, ",")
-      if (n == 0) { report("bare NOSONAR(): name the rule inside the parentheses"); return }
+      if (n == 0) { report("bare NOSONAR(): name the rule inside the parentheses"); return 1 }
       for (i = 1; i <= n; i++) {
         k = keys[i]; gsub(/^[ \t]+|[ \t]+$/, "", k)
-        if (k == "") { report("empty rule key in NOSONAR(" inner ")"); return }
+        if (k == "") { report("empty rule key in NOSONAR(" inner ")"); return 1 }
         if (style == "python") {
-          if (k !~ /^[A-Za-z0-9]+$/) { report("Python rule keys are bare IDs: use NOSONAR(S1234), not NOSONAR(" k ") (sonar-python ignores an invalid key)"); return }
+          if (k !~ /^[A-Za-z0-9]+$/) { report("Python rule keys are bare IDs: use NOSONAR(S1234), not NOSONAR(" k ") (sonar-python ignores an invalid key)"); return 1 }
         } else if (style == "yaml") {
-          if (k !~ /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/) { report("YAML rule keys need the analyzer prefix: NOSONAR(githubactions:S1234), not NOSONAR(" k ")"); return }
+          if (k !~ /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/) { report("YAML rule keys need the analyzer prefix: NOSONAR(githubactions:S1234), not NOSONAR(" k ")"); return 1 }
         } else if (k !~ /^([A-Za-z0-9_-]+:)?[A-Za-z0-9]+$/) {
-          report("invalid rule key \"" k "\" in NOSONAR(" inner ")"); return
+          report("invalid rule key \"" k "\" in NOSONAR(" inner ")"); return 1
         }
       }
       sub(/\*\/.*$/, "", rest)
@@ -103,7 +116,9 @@ nosonar_scan_content() {
       if (style != "python") sub(/^[`\047"]+/, "", rest)
       if (rest !~ /^[ \t]/ || rest !~ /[A-Za-z0-9]/) {
         report("NOSONAR(" inner ") needs a reason after it, e.g. NOSONAR(" inner ") <why this is safe>")
+        return 1
       }
+      return 0
     }
 
     BEGIN { in_block = 0 }
