@@ -1,6 +1,6 @@
 # Tests for the SonarCloud suppression-marker checker (#1613): the shared rule in
 # scripts/lib/nosonar-markers.sh and the PR-time gate
-# scripts/check-nosonar-markers.sh that ci.yml's Lint job runs. The compliance
+# scripts/check-nosonar-markers.sh that nosonar-marker-gate.yml runs. The compliance
 # audit's check_nosonar_markers is tested by compliance-audit-tests.yml.
 # Gates: shellcheck + bats (marker rule, diff/tree gate modes, and the guard that
 # this repo's own tree has no invalid markers).
@@ -12,6 +12,7 @@ on:
       - 'scripts/check-nosonar-markers.sh'
       - 'scripts/lib/nosonar-markers.sh'
       - 'test/scripts/nosonar-markers/**'
+      - '.github/workflows/nosonar-marker-gate.yml'
       - '.github/workflows/nosonar-markers-tests.yml'
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - 'scripts/check-nosonar-markers.sh'
       - 'scripts/lib/nosonar-markers.sh'
       - 'test/scripts/nosonar-markers/**'
+      - '.github/workflows/nosonar-marker-gate.yml'
       - '.github/workflows/nosonar-markers-tests.yml'
 
 permissions: {}

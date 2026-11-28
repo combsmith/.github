@@ -2,7 +2,7 @@
 #
 # Triggered on any PR that touches:
 #   - a workflow that provides a required check (SonarCloud, CodeQL,
-#     agent-shield, dependency-audit, duplicate-decl-gate), or a reusable one
+#     agent-shield, dependency-audit, duplicate-decl-gate, nosonar-marker-gate), or a reusable one
 #     of them calls
 #   - standards/workflows/sonarcloud.yml    (the SonarCloud template)
 #   - standards/rulesets/**                 (the required-context lists)
@@ -28,6 +28,7 @@ on:
       - '.github/workflows/agent-shield.yml'
       - '.github/workflows/dependency-audit.yml'
       - '.github/workflows/duplicate-decl-gate.yml'
+      - '.github/workflows/nosonar-marker-gate.yml'
       - '.github/workflows/agent-shield-reusable.yml'
       - '.github/workflows/dependency-audit-reusable.yml'
       - 'standards/rulesets/**'
@@ -43,6 +44,7 @@ on:
       - '.github/workflows/agent-shield.yml'
       - '.github/workflows/dependency-audit.yml'
       - '.github/workflows/duplicate-decl-gate.yml'
+      - '.github/workflows/nosonar-marker-gate.yml'
       - '.github/workflows/agent-shield-reusable.yml'
       - '.github/workflows/dependency-audit-reusable.yml'
       - 'standards/rulesets/**'
