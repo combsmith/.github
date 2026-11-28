@@ -123,7 +123,7 @@ nosonar_scan_content() {
 
     BEGIN { in_block = 0 }
     {
-      line = $0; len = length(line); q = ""; i = 1
+      line = $0; len = length(line); q = ""; i = 1; esc = 0
       if (in_block) {
         e = index(line, "*/")
         if (e == 0) { check(line); next }
@@ -137,6 +137,9 @@ nosonar_scan_content() {
           if (c == q) q = ""
           continue
         }
+        # Unquoted shell backslash escapes the next char, so an escaped operator
+        # (value\;#x) leaves the following # inside the word, not a comment.
+        if (style == "shell" && c == "\\") { esc = i + 1; i++; continue }
         if (c == "\"" || c == "\047" || (style == "slash" && c == "`")) {
           # A YAML quote only opens a scalar at a token start; mid-word it is text.
           if (style == "yaml" && i > 1 && p !~ /[ \t:\[{,-]/) continue
@@ -150,7 +153,7 @@ nosonar_scan_content() {
             if (e == 0) { check(substr(line, i)); in_block = 1; break }
             check(substr(line, i, e + 3)); i = i + e + 2; continue
           }
-        } else if (c == "#" && (style == "python" || i == 1 || p ~ /[ \t]/ || (style == "shell" && p ~ /[;&|(]/))) {
+        } else if (c == "#" && (style == "python" || i == 1 || p ~ /[ \t]/ || (style == "shell" && p ~ /[;&|()]/ && esc != i - 1))) {
           check(substr(line, i)); break
         }
       }

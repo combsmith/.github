@@ -53,11 +53,22 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           base=HEAD^1
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] \
-            && [ -n "${PUSH_BEFORE:-}" ] \
-            && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ] \
-            && git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
-            base="${PUSH_BEFORE}"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            if [ -z "${PUSH_BEFORE:-}" ] || [ "${PUSH_BEFORE}" = "0000000000000000000000000000000000000000" ]; then
+              # A new ref has no previous tip: check the whole tree.
+              echo "Push has no previous tip; checking the whole tree."
+              bash scripts/check-nosonar-markers.sh
+              exit $?
+            fi
+            if git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
+              base="${PUSH_BEFORE}"
+            else
+              # Falling back to HEAD^1 would check only the last commit of the
+              # push and could report OK while an earlier commit added a bad
+              # marker. Fail so the gap is visible.
+              echo "::error::push 'before' SHA ${PUSH_BEFORE} is not reachable; cannot check every commit in the pushed range."
+              exit 1
+            fi
           fi
           if git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
             bash scripts/check-nosonar-markers.sh --base "${base}"

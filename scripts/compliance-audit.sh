@@ -1868,6 +1868,35 @@ check_nosonar_markers() {
     return 0
   fi
 
+  # Code search never returns files of 384 KB or more, so list those from the
+  # git tree and scan them too. A truncated or unreadable tree, or a file past
+  # the 1 MB contents-API ceiling, leaves coverage incomplete: inconclusive.
+  local big
+  if ! big=$(gh_api "repos/$ORG/$repo/git/trees/HEAD?recursive=1" --jq \
+    'if .truncated then "TRUNCATED" else (.tree[] | select(.type == "blob" and .size >= 393216) | "\(.size) \(.path)") end'); then
+    warn "check_nosonar_markers: cannot list the tree for $repo; marking inconclusive"
+    mark_repo_inconclusive "$repo"
+    return 0
+  fi
+  local bsize bpath
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    if [[ "$line" == "TRUNCATED" ]]; then
+      warn "check_nosonar_markers: tree of $repo is truncated; marking inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+    bsize="${line%% *}"; bpath="${line#* }"
+    [[ -n "$(nosonar_comment_style "$bpath")" ]] || continue
+    case "$bpath" in node_modules/* | */node_modules/* | vendor/* | */vendor/*) continue ;; esac
+    if [[ "$bsize" -ge 1000000 ]]; then
+      warn "check_nosonar_markers: $bpath in $repo exceeds the contents API limit; marking inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+    paths+=$'\n'"$bpath"
+  done <<< "$big"
+
   local path content decoded violations="" count=0 v
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue

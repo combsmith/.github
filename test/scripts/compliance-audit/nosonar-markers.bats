@@ -39,7 +39,8 @@ _run_check() {
   '
 }
 
-SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) echo sonarcloud.yml ;;'
+SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) echo sonarcloud.yml ;;
+  repos/combsmith/demo/git/trees/*) : ;;'
 
 @test "repo without sonarcloud.yml is skipped" {
   run _run_check '  search/*) echo "a.py" ;;'
@@ -90,4 +91,22 @@ SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) ech
   [ "$status" -eq 0 ]
   [[ "$output" == *"INCONCLUSIVE=demo"* ]]
   [[ "$output" != *"nosonar-marker-invalid"* ]]
+}
+
+@test "a supported file over the code-search size limit is still scanned" {
+  bad=$(b64 'x = 1  # NOSONAR')
+  run _run_check "  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) echo sonarcloud.yml ;;
+  repos/combsmith/demo/git/trees/*) echo '400000 src/big.py' ;;
+  search/*) : ;;
+  repos/combsmith/demo/contents/src/big.py) echo $bad ;;"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'src/big.py:1'* ]]
+}
+
+@test "a truncated tree marks the repo inconclusive" {
+  run _run_check "  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) echo sonarcloud.yml ;;
+  repos/combsmith/demo/git/trees/*) echo TRUNCATED ;;
+  search/*) : ;;"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"INCONCLUSIVE=demo"* ]]
 }

@@ -159,3 +159,13 @@ scan() { # <path> <content>
   scan a.sh 'echo hi;# NOSONAR'
   [[ "$output" == *"a.sh:1: bare NOSONAR"* ]]
 }
+
+@test "shell comment after a closing parenthesis is scanned" {
+  scan a.sh '(true)# NOSONAR'
+  [[ "$output" == *"a.sh:1: bare NOSONAR"* ]]
+}
+
+@test "shell escaped operator does not start a comment" {
+  scan a.sh "printf '%s\\n' value\;#NOSONAR"
+  [[ -z "$output" ]]
+}
