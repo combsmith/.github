@@ -83,6 +83,8 @@ if [[ -n "$base" ]]; then
     [[ -n "$f" ]] || continue
     is_excluded "$f" && continue
     [[ -f "$f" ]] || continue
+    # Skip file types that are never scanned before paying for a git diff.
+    [[ -n "$(nosonar_comment_style "$f")" || "${f##*/}" == "sonar-project.properties" ]] || continue
     added=$(added_lines "$base" "$f")
     [[ -n "$added" ]] || continue
     if [[ "${f##*/}" == "sonar-project.properties" ]]; then
