@@ -1861,17 +1861,29 @@ check_nosonar_markers() {
   fi
 
   [[ "$SONAR_MARKER_SEARCH_DELAY" == "0" ]] || sleep "$SONAR_MARKER_SEARCH_DELAY"
-  local paths
-  if ! paths=$(gh_api "search/code?q=NOSONAR+repo:$ORG/$repo&per_page=100" --paginate --jq '.items[].path'); then
+  local paths="" found spath
+  if ! found=$(gh_api "search/code?q=NOSONAR+repo:$ORG/$repo&per_page=100" --paginate --jq '.items[].path | @base64'); then
     warn "check_nosonar_markers: code search failed for $repo; marking inconclusive"
     mark_repo_inconclusive "$repo"
     return 0
   fi
+  # Paths arrive base64-encoded so a legal filename holding a newline cannot
+  # split the record; such a path cannot be queued line by line: inconclusive.
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    spath=$(printf '%s' "$line" | base64 -d 2>/dev/null) || spath=""
+    if [[ -z "$spath" || "$spath" == *$'\n'* ]]; then
+      warn "check_nosonar_markers: unparseable or newline-bearing path in $repo; marking inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+    paths+="${paths:+$'\n'}$spath"
+  done <<< "$found"
 
   # Code search never returns files of 384 KB or more, so list those from the
   # git tree and scan them too. A truncated or unreadable tree, or a file past
   # the 1 MB contents-API ceiling, leaves coverage incomplete: inconclusive.
-  local big
+  local big line
   if ! big=$(gh_api "repos/$ORG/$repo/git/trees/HEAD?recursive=1" --jq \
     'if .truncated then "TRUNCATED" else (.tree[] | select(.type == "blob" and .size >= 393216) | "\(.size) \(.path | @base64)") end'); then
     warn "check_nosonar_markers: cannot list the tree for $repo; marking inconclusive"

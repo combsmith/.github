@@ -52,7 +52,7 @@ SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) ech
 @test "valid markers produce no finding" {
   good=$(b64 '    secrets: inherit  # NOSONAR(githubactions:S7635) first-party trusted reusable')
   run _run_check "$SONAR_ARM
-  search/*) echo .github/workflows/ci.yml ;;
+  search/*) echo $(b64 .github/workflows/ci.yml) ;;
   repos/combsmith/demo/contents/.github/workflows/ci.yml) echo $good ;;"
   [ "$status" -eq 0 ]
   [[ "$output" != *"nosonar-marker-invalid"* ]]
@@ -64,7 +64,7 @@ SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) ech
   bad_py=$(b64 'x = 1  # NOSONAR(python:S117) legacy')
   bad_yml=$(b64 '    secrets: inherit  # NOSONAR')
   run _run_check "$SONAR_ARM
-  search/*) printf '%s\n' src/a.py .github/workflows/x.yml README.md ;;
+  search/*) printf '%s\\n' $(b64 src/a.py) $(b64 .github/workflows/x.yml) $(b64 README.md) ;;
   repos/combsmith/demo/contents/src/a.py) echo $bad_py ;;
   repos/combsmith/demo/contents/.github/workflows/x.yml) echo $bad_yml ;;"
   [ "$status" -eq 0 ]
@@ -109,4 +109,13 @@ SONAR_ARM='  repos/combsmith/demo/contents/.github/workflows/sonarcloud.yml) ech
   search/*) : ;;"
   [ "$status" -eq 0 ]
   [[ "$output" == *"INCONCLUSIVE=demo"* ]]
+}
+
+@test "a code-search path containing a newline marks the repo inconclusive" {
+  enc=$(printf 'src/a\nb.py' | base64 | tr -d '\n')
+  run _run_check "$SONAR_ARM
+  search/*) echo $enc ;;"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"INCONCLUSIVE=demo"* ]]
+  [[ "$output" != *"nosonar-marker-invalid"* ]]
 }
