@@ -1876,7 +1876,11 @@ GHEOF
 
 @test "orchestrator: source-tier runs that executed an older release do not satisfy the candidate's sample floor (#1590)" {
   _refwf_stub bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "Push changes" "Push changes"
-  run env CANARY_RINGS="$RINGS" bash "$ORCH" evaluate dev-lead
+  # Without the SC2 host pin the host is an executing `next` consumer, so next->ring0 is sample-gated.
+  # (With the pin, nothing executes `next` and the sample is waived as no-caller — #1626, tested below.)
+  local rings="$BATS_TEST_TMPDIR/unpinned-rings.json"
+  jq 'del(.agents["dev-lead"].pin_overrides)' "$RINGS" > "$rings"
+  run env CANARY_RINGS="$rings" bash "$ORCH" evaluate dev-lead
   [ "$status" -eq 0 ]
   [[ "$output" != *"PROMOTE"* ]]
   [[ "$output" != *"sample=3/3"* ]]
@@ -7824,6 +7828,80 @@ _item16_frontier() {   # <_baseline_daily output>
   [ "$state" = "PROMOTE" ]
   [ "$target" = "0" ]
   [[ "$output" != *"baseline is unknown"* ]]
+}
+
+# #1626: dev-lead's only `next` member is its host, which pin_overrides keeps on ring0 (Safe Release SC2,
+# #503), so nothing executes `next` — yet the host's ring0 runs made the baseline non-zero, the no-caller
+# waiver never fired, and next->ring0 soaked forever at sample=0/15. A source ring whose members are ALL
+# pinned to another tier has no executing consumer, so an opted-in transition clears on dwell alone.
+# _pinned_frontier <rings.json> <cut_iso> — dev-lead on the given registry: `next` holds the candidate,
+# every other ring the prior release; the source ring ran nothing on the candidate (sample 0), while the
+# host's ring0 runs give a NON-zero baseline (the real-world shape that defeated the no-caller waiver).
+_pinned_frontier() {
+  env CANARY_RINGS="$1" CANARY_GH_RETRY_SLEEP=0 CANARY_GH_RETRIES=1 bash -c "
+    source '$ORCH'
+    channel_commit() { case \"\$2\" in next) echo cand ;; *) echo prior ;; esac; }
+    candidate_cut_date() { echo '$2'; }
+    _reusable_differs() { echo 0; }
+    _agent_run_json() { echo '[]'; }
+    _tier_sample() { echo '0 -'; }
+    _tier_inflight() { echo 0; }
+    _baseline_daily() { echo '4 6 5'; }
+    _frontier_state dev-lead"
+}
+_pinned_cut() { date -u -d "-${1} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-"${1}"H +%Y-%m-%dT%H:%M:%SZ; }
+
+@test "_frontier_state: dev-lead next->ring0 with its only member (the host) pinned to ring0 PROMOTEs once dwell is met (#1626)" {
+  run _pinned_frontier "$RINGS" "$(_pinned_cut 39)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$transition" = "next->ring0" ]
+  [ "$sample" = "0" ]
+  [ "$target" = "0" ]
+  [ "$state" = "PROMOTE" ]
+  # The waiver is announced, not silent.
+  [[ "$output" == *"::notice::"*"pin_overrides"* ]]
+}
+
+@test "_frontier_state: the pinned-away waiver still needs dwell — under 4h it SOAKs on dwell only (#1626)" {
+  run _pinned_frontier "$RINGS" "$(_pinned_cut 1)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$transition" = "next->ring0" ]
+  [ "$target" = "0" ]
+  [ "$state" = "SOAKING" ]
+}
+
+@test "_frontier_state: a next ring with a real executing consumer still needs its sample (#1626)" {
+  local rings="$BATS_TEST_TMPDIR/pinned-real-rings.json"
+  jq '(.agents["dev-lead"].rings[] | select(.channel=="next") | .members) += ["combsmith/real-next"]' "$RINGS" > "$rings"
+  run _pinned_frontier "$rings" "$(_pinned_cut 39)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$transition" = "next->ring0" ]
+  [ "$target" = "3" ]
+  [ "$state" = "SOAKING" ]
+  [[ "$output" != *"pin_overrides"* ]]
+}
+
+@test "_frontier_state: without the host pin the same next ring still needs its sample (#1626)" {
+  local rings="$BATS_TEST_TMPDIR/unpinned-rings.json"
+  jq 'del(.agents["dev-lead"].pin_overrides)' "$RINGS" > "$rings"
+  run _pinned_frontier "$rings" "$(_pinned_cut 39)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$target" = "3" ]
+  [ "$state" = "SOAKING" ]
+}
+
+@test "_frontier_state: the pinned-away waiver is opt-in — without waive_sample_if_no_caller the sample is required (#1626)" {
+  local rings="$BATS_TEST_TMPDIR/pinned-optout-rings.json"
+  jq '.agents["dev-lead"].gate.transitions["next->ring0"] |= del(.waive_sample_if_no_caller)' "$RINGS" > "$rings"
+  run _pinned_frontier "$rings" "$(_pinned_cut 39)"
+  [ "$status" -eq 0 ]
+  read -r _c frontier transition state _d _f sample target _rest <<< "$(printf '%s\n' "$output" | tail -1)"
+  [ "$target" = "3" ]
+  [ "$state" = "SOAKING" ]
 }
 
 @test "_blocker_body: UNRESOLVED triage explains the blind member, not a cut-date indeterminate (#1224)" {
