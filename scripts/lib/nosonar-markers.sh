@@ -20,15 +20,18 @@
 #
 # A "marker" is any COMMENT containing the keyword. Text in strings is not a
 # comment and is ignored, so code that greps for markers is not flagged. The
-# comment finder is a per-line heuristic (quote-aware, block-comment-aware for
-# C-style languages); files whose extension is not listed below are not scanned.
+# comment finder is quote-aware, tracks block comments (/* */, <!-- -->) and
+# Python triple-quoted strings across lines, and otherwise works line by line.
+# Files whose extension is not listed in nosonar_comment_style are not scanned
+# (prose formats such as Markdown, where the keyword is documentation).
 #
 # Sourced by scripts/check-nosonar-markers.sh (the PR-time CI gate) and by
 # scripts/compliance-audit.sh (the org-wide sweep), so both apply one rule.
 #
 # Public functions:
-#   nosonar_comment_style <path>          echo shell|yaml|python|hash|slash, or
-#                                         nothing when the file is not scanned
+#   nosonar_comment_style <path>          echo shell|yaml|python|hash|hcl|slash|
+#                                         sql|markup, or nothing when the file
+#                                         is not scanned
 #   nosonar_scan_content <path> <content> echo one "<path>:<line>: <message>"
 #                                         per invalid marker; always returns 0
 #   nosonar_scan_file <path>              same, reading the file from disk
@@ -45,7 +48,10 @@ nosonar_comment_style() {
     sh | bash | zsh | ksh) echo shell ;;
     yml | yaml) echo yaml ;;
     py | pyi) echo python ;;
-    rb | tf | hcl | r | R) echo hash ;;
+    rb | r | R) echo hash ;;
+    tf | tfvars | hcl) echo hcl ;;
+    sql) echo sql ;;
+    html | htm | xhtml | xml | xsd | xsl | svg | vue | jsp) echo markup ;;
     js | mjs | cjs | jsx | ts | mts | cts | tsx | java | kt | kts | go | c | h | cc | cpp | hpp | cs | swift | scala | php | groovy | rs | dart | css | scss | less) echo slash ;;
     *) ;;
   esac
@@ -111,6 +117,7 @@ nosonar_scan_content() {
         }
       }
       sub(/\*\/.*$/, "", rest)
+      sub(/-->.*$/, "", rest)
       # Outside Python a marker quoted in prose (`# NOSONAR(x:S1)` marker ...) is
       # read the same way, so closing quote/backtick characters may come first.
       if (style != "python") sub(/^[`\047"]+/, "", rest)
@@ -121,13 +128,28 @@ nosonar_scan_content() {
       return 0
     }
 
-    BEGIN { in_block = 0 }
+    BEGIN {
+      in_block = 0; tq = ""
+      # Comment tokens per style: a line-comment token, a block open/close pair,
+      # and whether # starts a comment.
+      lc = (style == "slash" || style == "hcl") ? "//" : (style == "sql") ? "--" : ""
+      if (style == "slash" || style == "hcl" || style == "sql") { bo = "/*"; bc = "*/" }
+      else if (style == "markup") { bo = "<!--"; bc = "-->" }
+      else { bo = ""; bc = "" }
+      hashc = (style == "shell" || style == "yaml" || style == "python" || style == "hash" || style == "hcl")
+    }
     {
       line = $0; len = length(line); q = ""; i = 1; esc = 0
       if (in_block) {
-        e = index(line, "*/")
+        e = index(line, bc)
         if (e == 0) { check(line); next }
-        check(substr(line, 1, e - 1)); in_block = 0; i = e + 2
+        check(substr(line, 1, e - 1)); in_block = 0; i = e + length(bc)
+      }
+      if (tq != "") {
+        # Inside a Python triple-quoted string carried over from an earlier line.
+        e = index(line, tq)
+        if (e == 0) next
+        i = e + 3; tq = ""
       }
       for (; i <= len; i++) {
         c = substr(line, i, 1)
@@ -140,20 +162,23 @@ nosonar_scan_content() {
         # Unquoted shell backslash escapes the next char, so an escaped operator
         # (value\;#x) leaves the following # inside the word, not a comment.
         if (style == "shell" && c == "\\") { esc = i + 1; i++; continue }
-        if (c == "\"" || c == "\047" || (style == "slash" && c == "`")) {
+        if (style != "markup" && (c == "\"" || c == "\047" || (style == "slash" && c == "`"))) {
           # A YAML quote only opens a scalar at a token start; mid-word it is text.
           if (style == "yaml" && i > 1 && p !~ /[ \t:\[{,-]/) continue
+          if (style == "python" && substr(line, i, 3) == c c c) {
+            e = index(substr(line, i + 3), c c c)
+            if (e == 0) { tq = c c c; break }
+            i = i + e + 4; continue
+          }
           q = c; continue
         }
-        if (style == "slash") {
-          two = substr(line, i, 2)
-          if (two == "//") { check(substr(line, i)); break }
-          if (two == "/*") {
-            e = index(substr(line, i + 2), "*/")
-            if (e == 0) { check(substr(line, i)); in_block = 1; break }
-            check(substr(line, i, e + 3)); i = i + e + 2; continue
-          }
-        } else if (c == "#" && (style == "python" || i == 1 || p ~ /[ \t]/ || (style == "shell" && p ~ /[;&|()]/ && esc != i - 1))) {
+        if (lc != "" && substr(line, i, length(lc)) == lc) { check(substr(line, i)); break }
+        if (bo != "" && substr(line, i, length(bo)) == bo) {
+          e = index(substr(line, i + length(bo)), bc)
+          if (e == 0) { check(substr(line, i)); in_block = 1; break }
+          check(substr(line, i, length(bo) + e - 1 + length(bc))); i = i + length(bo) + e + length(bc) - 2; continue
+        }
+        if (hashc && c == "#" && (style == "python" || i == 1 || p ~ /[ \t]/ || (style == "shell" && p ~ /[;&|()]/ && esc != i - 1))) {
           check(substr(line, i)); break
         }
       }

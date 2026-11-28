@@ -169,3 +169,75 @@ scan() { # <path> <content>
   scan a.sh "printf '%s\\n' value\;#NOSONAR"
   [[ -z "$output" ]]
 }
+
+@test "Terraform // comment is scanned" {
+  scan main.tf 'resource "x" "y" {} // NOSONAR'
+  [[ "$output" == "main.tf:1: bare NOSONAR"* ]]
+}
+
+@test "Terraform /* */ comment is scanned" {
+  scan main.tf 'resource "x" "y" {} /* NOSONAR */'
+  [[ "$output" == *"bare NOSONAR"* ]]
+}
+
+@test "Terraform # comment still passes when valid" {
+  scan main.tf 'resource "x" "y" {} # NOSONAR(terraform:S6249) bucket is public by design'
+  [ -z "$output" ]
+}
+
+@test "Terraform keyword inside a string is not a marker" {
+  scan main.tf 'name = "a // NOSONAR"'
+  [ -z "$output" ]
+}
+
+@test "SQL -- comment is scanned" {
+  scan q.sql 'SELECT * FROM t; -- NOSONAR'
+  [[ "$output" == "q.sql:1: bare NOSONAR"* ]]
+}
+
+@test "valid SQL marker passes" {
+  scan q.sql 'SELECT * FROM t; -- NOSONAR(plsql:S1192) fixed report query'
+  [ -z "$output" ]
+}
+
+@test "SQL keyword inside a string literal is not a marker" {
+  scan q.sql "SELECT '-- NOSONAR' FROM t;"
+  [ -z "$output" ]
+}
+
+@test "HTML comment is scanned" {
+  scan index.html '<div></div> <!-- NOSONAR -->'
+  [[ "$output" == "index.html:1: bare NOSONAR"* ]]
+}
+
+@test "valid HTML marker passes and its closing --> is not the reason" {
+  scan index.html '<img src="a.png"> <!-- NOSONAR(Web:ImgWithoutAltCheck) decorative image -->'
+  [ -z "$output" ]
+  scan index.html '<img src="a.png"> <!-- NOSONAR(Web:ImgWithoutAltCheck) -->'
+  [[ "$output" == *"needs a reason"* ]]
+}
+
+@test "multi-line XML comment reports the right line" {
+  scan pom.xml "$(printf '<a>\n<!--\n  NOSONAR\n-->\n</a>\n')"
+  [ "$output" = "pom.xml:3: bare NOSONAR: name the rule, e.g. NOSONAR(S1234) <reason>" ]
+}
+
+@test "keyword inside a multi-line Python string is not a marker" {
+  scan a.py "$(printf 'HELP = """\n# NOSONAR\n"""\nx = 1\n')"
+  [ -z "$output" ]
+}
+
+@test "a comment after a closed multi-line Python string is still scanned" {
+  scan a.py "$(printf "DOC = '''\ntext\n'''  # NOSONAR\n")"
+  [[ "$output" == "a.py:3: bare NOSONAR"* ]]
+}
+
+@test "a one-line Python triple-quoted string does not hide a later comment" {
+  scan a.py 'x = """doc"""  # NOSONAR'
+  [[ "$output" == "a.py:1: bare NOSONAR"* ]]
+}
+
+@test "Markdown is still not scanned" {
+  scan docs.md '<!-- NOSONAR -->'
+  [ -z "$output" ]
+}

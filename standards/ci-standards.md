@@ -915,7 +915,11 @@ Decision record: [`docs/initiatives/sonarcloud-suppression-adr.md`](../docs/init
 A marker is any comment that contains the keyword, so prose comments must not
 use it either: a bare or malformed mention fails the check. Refer to "the S7637
 suppression marker" instead. Strings are not
-comments: code that greps for a marker is not flagged. Downstream repos adopt
+comments: code that greps for a marker is not flagged. Scanned file types:
+shell, YAML, Python, Ruby, R, Dockerfile, Terraform/HCL (`#`, `//`, `/* */`),
+SQL (`--`, `/* */`), HTML/XML/SVG/Vue (`<!-- -->`) and C-style languages
+(JS/TS, Java, Kotlin, Go, C/C++, C#, Swift, Scala, PHP, Groovy, Rust, Dart, CSS).
+Markdown and other prose formats are not scanned. Downstream repos adopt
 the PR-time check by copying `nosonar-marker-gate.yml` into their
 `.github/workflows/` directory, together with
 `scripts/check-nosonar-markers.sh` and `scripts/lib/nosonar-markers.sh` into
