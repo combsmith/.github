@@ -24,6 +24,7 @@ these rulesets are enforced.
 | [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
+| [`nosonar-marker-gate.json`](nosonar-marker-gate.json) | `nosonar-marker-gate` | `~DEFAULT_BRANCH` | Required status check `nosonar-marker-gate` — rejects added SonarCloud suppression markers without a named rule or a reason ([policy](../ci-standards.md#sonarcloud-suppression-policy)). **Targeted** to `.github`, where `nosonar-marker-gate.yml` runs |
 
 `pr-quality` / `code-quality` carry the two mandatory bypass actors —
 `OrganizationAdmin` and the `combsmith-dependabot-automrg` Integration app (id
@@ -60,6 +61,7 @@ GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh <repo> --dry-run
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github-private release-channel-tags
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github duplicate-decl-gate
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github-private duplicate-decl-gate
+  GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github nosonar-marker-gate
   ```
 
 - **The default (no-name) set is the `FLEET_RULESETS` allowlist**, *not* every
