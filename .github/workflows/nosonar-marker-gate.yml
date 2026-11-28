@@ -1,0 +1,67 @@
+name: nosonar-marker-gate
+
+# Required CI gate for inline SonarCloud suppression markers (#1613). Fails a
+# change that ADDS a marker which does not name its rule in the analyzer's
+# syntax or give a reason, or that adds a deprecated sonar.issue.ignore.* key.
+# Only added lines are checked, so existing markers never block an unrelated PR;
+# the compliance audit's check_nosonar_markers sweeps those.
+# Standard: standards/ci-standards.md → "SonarCloud Suppression Policy".
+#
+# Runs on EVERY pull request — no paths filter — because a required check that is
+# path-skipped never reports and blocks the merge forever; the check itself costs
+# seconds. The rule lives in scripts/lib/nosonar-markers.sh and the gate in
+# scripts/check-nosonar-markers.sh (bats-gated by nosonar-markers-tests.yml);
+# this workflow is thin glue.
+#
+# Maintainer action after this lands: the `nosonar-marker-gate` required status
+# check is codified in standards/rulesets/nosonar-marker-gate.json — apply it:
+#   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github nosonar-marker-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The ruleset makes this a required check, so it must report on a merge
+  # queue's gh-readonly-queue/* ref too.
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: nosonar-marker-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nosonar-marker-gate:
+    name: nosonar-marker-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The gate diffs against HEAD^1 on a pull_request (the checkout is the
+          # merge commit, whose first parent is the base tip) and on a merge-queue
+          # ref, and against the push event's `before` SHA on a push, so a
+          # multi-commit push is checked in full. Full history keeps `before`
+          # reachable.
+          fetch-depth: 0
+      - name: Reject invalid suppression markers
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base=HEAD^1
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] \
+            && [ -n "${PUSH_BEFORE:-}" ] \
+            && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ] \
+            && git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
+            base="${PUSH_BEFORE}"
+          fi
+          if git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
+            bash scripts/check-nosonar-markers.sh --base "${base}"
+          else
+            echo "No parent commit to diff against; checking the whole tree."
+            bash scripts/check-nosonar-markers.sh
+          fi

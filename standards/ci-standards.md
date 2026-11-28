@@ -909,18 +909,19 @@ Decision record: [`docs/initiatives/sonarcloud-suppression-adr.md`](../docs/init
 
 | Where | What it checks | Result |
 |-------|----------------|--------|
-| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by this repo's `ci.yml` **Lint** job | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the `Lint` check |
+| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by this repo's `nosonar-marker-gate.yml` | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the required `nosonar-marker-gate` check ([ruleset](rulesets/nosonar-marker-gate.json)) |
 | Org-wide: the compliance audit's `check_nosonar_markers` | Every file that mentions the keyword, in each SonarCloud-gated repo | `nosonar-marker-invalid` (warning) and `sonar-issue-ignore-deprecated` (warning) |
 
 A marker is any comment that contains the keyword, so prose comments must not
 use it either: a bare or malformed mention fails the check. Refer to "the S7637
 suppression marker" instead. Strings are not
 comments: code that greps for a marker is not flagged. Downstream repos adopt
-the PR-time check by copying `scripts/check-nosonar-markers.sh` and
-`scripts/lib/nosonar-markers.sh` into their `scripts/` directory (keep both
-files in sync with this repo) and adding the same step to their `ci.yml` Lint
-job (checkout with `fetch-depth: 0`). Running `scripts/check-nosonar-markers.sh` without
-`--base` checks a whole tree.
+the PR-time check by copying `nosonar-marker-gate.yml` together with
+`scripts/check-nosonar-markers.sh` and `scripts/lib/nosonar-markers.sh` into
+their `scripts/` directory (keep both files in sync with this repo; checkout
+needs `fetch-depth: 0`). Apply the ruleset only after the workflow runs there:
+a required check that never reports blocks every merge. Running
+`scripts/check-nosonar-markers.sh` without `--base` checks a whole tree.
 
 #### SonarCloud Exemption: First-Party Reusable-Ref S7637
 
