@@ -36,6 +36,7 @@ PROVIDERS=(
   "agent-shield / AgentShield|agent-shield.yml|  agent-shield:"
   "dependency-audit / Audit gate|dependency-audit.yml|  dependency-audit:"
   "duplicate-decl-gate|duplicate-decl-gate.yml|  duplicate-decl-gate:"
+  "nosonar-marker-gate|nosonar-marker-gate.yml|  nosonar-marker-gate:"
 )
 
 # For a reusable-workflow caller the right half of the context is a job name
