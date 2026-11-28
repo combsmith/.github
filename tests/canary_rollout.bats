@@ -7900,6 +7900,12 @@ _pinned_cut() { date -u -d "-${1} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date
   [[ "$output" != *"shift"* ]]
 }
 
+@test "_src_all_pinned_away: agent and source but no repos returns 1, never waives (#1626)" {
+  run env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; rc=0; _src_all_pinned_away dev-lead ring0 || rc=\$?; echo rc=\$rc"
+  [[ "$output" == *"rc=1"* ]]
+  [[ "$output" != *"shift"* ]]
+}
+
 @test "_frontier_state: without the host pin the same next ring still needs its sample (#1626)" {
   local rings="$BATS_TEST_TMPDIR/unpinned-rings.json"
   jq 'del(.agents["dev-lead"].pin_overrides)' "$RINGS" > "$rings"
