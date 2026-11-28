@@ -83,7 +83,7 @@ dl_dev_lead_active() {
     labeled_at=$(gh api "repos/$org/$repo/issues/$issue/events?per_page=100" \
       --paginate \
       --jq '.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at' \
-      2>/dev/null | head -1 || echo "")
+      2>/dev/null | sed -n '1p' || echo "")
 
     if [[ -z "$labeled_at" ]] || [[ "$labeled_at" = "null" ]]; then
       # Cannot determine when the label was applied; trust it conservatively.
