@@ -1569,8 +1569,9 @@ check_codeowners() {
       "standards/codeowners-standard.md"
   else
     local bad_catchall=""
-    bad_catchall=$(printf '%s\n' "$owner_lines" \
-      | awk '$1 == "*" && NF > 2 { print; exit }')
+    # Read the whole stream (no early `exit`) so printf never hits EPIPE under
+    # ignored SIGPIPE + pipefail; print only the first offending line.
+    bad_catchall=$(awk '$1 == "*" && NF > 2 && !seen { print; seen=1 }' <<< "$owner_lines")
     if [[ -n "$bad_catchall" ]]; then
       add_finding "$repo" "settings" "codeowners-catchall-extra-owners" "error" \
         "Default \`*\` catch-all line in CODEOWNERS must list ONLY \`@${ORG}/org-leads\` (\`* @${ORG}/org-leads\`); assign additional teams on path-specific rules instead. Offending line: \`$bad_catchall\`" \
