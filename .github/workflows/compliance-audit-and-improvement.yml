@@ -364,8 +364,10 @@ jobs:
       - name: Checkout .github repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A failed download must not stop the job silently: `input_status` below
-      # reports the missing report and the prompt files an issue for it (#1616).
+      # Required step (#1616): when the audit succeeded its report must
+      # download, so a failed download fails the job visibly. `input_status`
+      # below still reports an input missing for other reasons (audit failed
+      # or skipped) and the prompt files an issue for it.
       - name: Download compliance audit report
         if: needs.audit.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

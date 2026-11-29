@@ -94,10 +94,9 @@ setup() {
   [ "$inp" -lt "$model" ]
 }
 
-@test "analyze: a failed download is reported by the input check, not a silent stop" {
+@test "analyze: the compliance report download is a required step, and the model sees the input status" {
   run step analyze "Download compliance audit report" continue-on-error
-  [ "$status" -eq 0 ]
-  [ "$output" = "true" ]
+  [ -z "$output" ] || [ "$output" = "null" ] || [ "$output" = "false" ]
   run step analyze "Run Claude Code for combined analysis" with
   [[ "$output" == *"steps.input_status.outputs.compliance_report"* ]]
   [[ "$output" == *"steps.input_status.outputs.health_survey"* ]]
