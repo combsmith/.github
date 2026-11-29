@@ -606,6 +606,29 @@ _gate_field() { _jq -r --arg a "$1" --arg f "$2" '.agents[$a].gate[$f] // empty'
 # _gate_knob <agent> <transition_key> <field> — read a per-transition knob (empty if absent).
 _gate_knob() { _jq -r --arg a "$1" --arg t "$2" --arg f "$3" '.agents[$a].gate.transitions[$t][$f] // empty'; }
 
+# _src_all_pinned_away <agent> <source_channel> <repo...> — succeed only when there is at least one
+# source member and EVERY one has a `pin_overrides` entry (matched by basename, as in ring-pins.sh)
+# whose tier is another of the agent's ring channels (not <source_channel>; an unknown tier never
+# counts). Such a ring has no repo executing the source channel (#1626:
+# dev-lead's host is its only `next` member and SC2 pins it to ring0). A '*' member, an unpinned
+# member, or a registry read error all fail (sampling stays on).
+_src_all_pinned_away() {
+  [[ "$#" -ge 3 ]] || return 1
+  local agent="$1" source="$2"; shift 2
+  local r out
+  for r in "$@"; do
+    [[ -z "$r" || "$r" = '*' ]] && return 1
+    out="$(_jq -r --arg a "$agent" --arg r "${r##*/}" --arg s "$source" '
+      [(.agents[$a].pin_overrides // {}) | objects | to_entries[]
+       | select((.key | sub(".*/";"")) == $r) | .value.tier? // empty | strings][0] as $t
+      | if $t != null and $t != "" and $t != $s
+           and ([.agents[$a].rings[]?.channel] | index($t)) != null
+        then "pinned" else "no" end')" || return 1
+    [[ "$out" = "pinned" ]] || return 1
+  done
+  return 0
+}
+
 # _iso_now_minus_days <ndays> — ISO-8601 Zulu timestamp n days ago (GNU or BSD date).
 _iso_now_minus_days() {
   date -u -d "-${1} days" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
@@ -2237,12 +2260,20 @@ _pair_state() {
     cmin="$(_gate_knob "$agent" "$transition" sample_clamp_min)"; cmin="${cmin:-3}"
     cmax="$(_gate_knob "$agent" "$transition" sample_clamp_max)"; cmax="${cmax:-15}"
     spike_cap="$(_gate_field "$agent" baseline_spike_cap_multiple)"; spike_cap="${spike_cap:-3}"
-    daily="$(_baseline_daily "$agent" "$win" "${src_repos[@]}")"
+    local no_caller_knob; no_caller_knob="$(_gate_knob "$agent" "$transition" waive_sample_if_no_caller)"
+    if [[ "$no_caller_knob" = "true" ]] && _src_all_pinned_away "$agent" "$source" "${src_repos[@]}"; then
+      # #1626: every source member's stub is pinned to another tier, so nothing executes the source
+      # channel. Its baseline counts runs of that other tier, so it is non-zero and cannot show "no caller".
+      echo "::notice::$agent $transition: every $source member is pinned to another tier by pin_overrides (no consumer runs $source) — sample waived as no-caller; dwell and health still gate (#1626)." >&2
+      daily="0"
+    else
+      daily="$(_baseline_daily "$agent" "$win" "${src_repos[@]}")"
+    fi
     # The pure core decides: a measured all-zero baseline may be waived as "no caller" (#548), an unknown one
     # (truncated read, nothing countable) is sized at the clamp minimum and never waived (#1244 item 16).
     # shellcheck disable=SC2086
     read -r waived target basis < <(baseline_sample_decision "$frac" "$cmin" "$cmax" "$spike_cap" \
-      "$(_gate_knob "$agent" "$transition" waive_sample_if_no_caller)" $daily)
+      "$no_caller_knob" $daily)
     # A decision that printed nothing must not read as "waived" or as a zero target: hold at the minimum.
     case "$waived" in true|false) ;; *) waived="false"; basis="unknown" ;; esac
     case "$target" in ''|*[!0-9]*) target="$cmin" ;; esac
