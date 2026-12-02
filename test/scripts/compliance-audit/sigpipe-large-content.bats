@@ -87,6 +87,21 @@ _run_ignored_sigpipe() {
   [[ "$output" != *"codeowners-no-catchall"* ]]
 }
 
+@test "check_codeowners survives a large CODEOWNERS with SIGPIPE ignored and flags an extra-owner catch-all" {
+  {
+    printf '* @combsmith/org-leads @combsmith/security\n'
+    for i in $(seq 1 6000); do printf '/path/%d/ @combsmith/org-leads\n' "$i"; done
+  } > "$TEST_TMP/CODEOWNERS"
+  printf '{"content":"%s"}\n' "$(base64 < "$TEST_TMP/CODEOWNERS" | tr -d '\n')" > "$TEST_TMP/co.json"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$TEST_TMP/co.json" > "$MOCK_BIN/gh"
+  chmod +x "$MOCK_BIN/gh"
+  run _run_ignored_sigpipe check_codeowners
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Broken pipe"* ]]
+  [[ "$output" == *"AUDIT-SURVIVED"* ]]
+  [[ "$output" == *"codeowners-catchall-extra-owners"* ]]
+}
+
 @test "check_workflow_permissions flags a single job with no permissions at either level" {
   printf 'name: x\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n' > "$TEST_TMP/x.yml"
   cat > "$MOCK_BIN/gh" <<GH
