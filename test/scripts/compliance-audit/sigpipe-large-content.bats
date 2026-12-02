@@ -55,3 +55,50 @@ GH
   [[ "$output" == *"AUDIT-SURVIVED"* ]]
   [ "$status" -eq 0 ]
 }
+
+# Runs <function> <repo> from the audit with SIGPIPE ignored and strict mode on,
+# then prints findings.json and AUDIT-SURVIVED.
+_run_ignored_sigpipe() {
+  env PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" FN="$1" bash -c '
+    trap "" PIPE
+    exec bash -c "
+      set -euo pipefail
+      echo [] > \"\$REPORT_DIR/findings.json\"
+      source \"'"$REPO_ROOT"'/scripts/compliance-audit.sh\"
+      \$FN demo
+      cat \"\$REPORT_DIR/findings.json\"
+      echo AUDIT-SURVIVED
+    "
+  '
+}
+
+@test "check_codeowners survives a large CODEOWNERS with SIGPIPE ignored and still sees the catch-all" {
+  {
+    printf '* @combsmith/org-leads\n'
+    for i in $(seq 1 6000); do printf '/path/%d/ @combsmith/org-leads\n' "$i"; done
+  } > "$TEST_TMP/CODEOWNERS"
+  printf '{"content":"%s"}\n' "$(base64 < "$TEST_TMP/CODEOWNERS" | tr -d '\n')" > "$TEST_TMP/co.json"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$TEST_TMP/co.json" > "$MOCK_BIN/gh"
+  chmod +x "$MOCK_BIN/gh"
+  run _run_ignored_sigpipe check_codeowners
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Broken pipe"* ]]
+  [[ "$output" == *"AUDIT-SURVIVED"* ]]
+  [[ "$output" != *"codeowners-no-catchall"* ]]
+}
+
+@test "check_workflow_permissions flags a single job with no permissions at either level" {
+  printf 'name: x\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n' > "$TEST_TMP/x.yml"
+  cat > "$MOCK_BIN/gh" <<GH
+#!/usr/bin/env bash
+case "\$2" in
+  */contents/.github/workflows) echo x.yml ;;
+  */contents/.github/workflows/x.yml) base64 < "$TEST_TMP/x.yml" | tr -d '\n'; echo ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+GH
+  chmod +x "$MOCK_BIN/gh"
+  run _run_ignored_sigpipe check_workflow_permissions
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"missing-permissions-x.yml"* ]]
+}

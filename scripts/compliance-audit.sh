@@ -2131,9 +2131,11 @@ check_workflow_permissions() {
     if ! grep -qE '^permissions:' <<< "$decoded"; then
       # Count jobs and check if the single job has job-level permissions
       local job_count
-      job_count=$(grep -cE '^  [a-zA-Z_-]+:$' <<< "$decoded" || echo "0")
+      # grep -c already prints 0 on no match; it only exits 1, so `|| true` (not
+      # `|| echo 0`, which would yield "0\n0" and break the -gt/-eq tests below).
+      job_count=$(grep -cE '^  [a-zA-Z_-]+:$' <<< "$decoded") || true
       local has_job_perms
-      has_job_perms=$(grep -cE '^    permissions:' <<< "$decoded" || echo "0")
+      has_job_perms=$(grep -cE '^    permissions:' <<< "$decoded") || true
       if [[ "$job_count" -gt 1 ]] || [[ "$has_job_perms" -eq 0 ]]; then
         add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "missing-permissions-$wf" "warning" \
           "Workflow \`$wf\` missing top-level \`permissions:\` declaration (least-privilege policy)" \
