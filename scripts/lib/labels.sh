@@ -96,7 +96,7 @@ persona_opt_out_label_configs() {
       # Take the whole scalar, then strip: trailing YAML comment (which requires
       # leading whitespace), trailing space, and surrounding quotes.
       opt_out=$(printf '%s' "$opt_out_raw" \
-                | sed -n 's/^[[:space:]]*opt_out_label:[[:space:]]*//p' | head -1 \
+                | sed -n 's/^[[:space:]]*opt_out_label:[[:space:]]*//p' | sed -n '1p' \
                 | tr -d '\r' \
                 | sed -e 's/[[:space:]]\{1,\}#.*$//' \
                       -e 's/[[:space:]]*$//' \
