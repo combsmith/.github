@@ -554,13 +554,13 @@ check_action_pinning() {
     # Exclude $ORG/.github reusable workflow refs — these use tag refs
     # (@v1, @v2, @main) by design per ci-standards.md#action-pinning-policy
     local unpinned
-    unpinned=$(echo "$decoded" | grep -E '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]+[^#]*@' | grep -vE '@[0-9a-f]{40}' | grep -vE '(docker://|\.\/)' | grep -vE "uses:[[:space:]]+$ORG/\\.github(-private)?/\\.github/workflows/" || true)
+    unpinned=$(grep -E '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]+[^#]*@' <<< "$decoded" | grep -vE '@[0-9a-f]{40}' | grep -vE '(docker://|\.\/)' | grep -vE "uses:[[:space:]]+$ORG/\\.github(-private)?/\\.github/workflows/" || true)
 
     if [[ -n "$unpinned" ]]; then
       local count
       count=$(echo "$unpinned" | wc -l | tr -d ' ')
       local examples
-      examples=$(echo "$unpinned" | head -3 | sed 's/^[[:space:]]*//' | paste -sd ', ' -)
+      examples=$(echo "$unpinned" | sed -n '1,3p' | sed 's/^[[:space:]]*//' | paste -sd ', ' -)
       add_finding "$repo" "action-pinning" "unpinned-actions-$wf" "error" \
         "Workflow \`$wf\` has $count action(s) not pinned to SHA: $examples" \
         "standards/ci-standards.md#action-pinning-policy"
@@ -616,27 +616,27 @@ check_reusable_workflows_disabled() {
     # Handles block form, inline scalar (`on: workflow_call`), and
     # inline sequence (`on: [workflow_call, push]`).
     local triggers on_line
-    on_line=$(echo "$decoded" | grep -m1 '^on:')
-    if echo "$on_line" | grep -qE '^on:[[:space:]]+[a-zA-Z_]+[[:space:]]*(#.*)?$'; then
+    on_line=$(grep -m1 '^on:' <<< "$decoded")
+    if grep -qE '^on:[[:space:]]+[a-zA-Z_]+[[:space:]]*(#.*)?$' <<< "$on_line"; then
       # Inline scalar: on: workflow_call
       triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | sed 's/[[:space:]]*#.*//' | tr -d '[:space:]')
-    elif echo "$on_line" | grep -qE '^on:[[:space:]]*\['; then
+    elif grep -qE '^on:[[:space:]]*\[' <<< "$on_line"; then
       # Inline sequence: on: [workflow_call, push]
       triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | tr -d '[]"'"'"' ' | tr ',' '\n' | tr -d '[:space:]')
     else
       # Block form: on:\n  key:\n  ...
-      triggers=$(echo "$decoded" | awk '
+      triggers=$(awk '
         /^on:/                     { inblock=1; next }
         inblock && /^[^[:space:]#]/ { exit }          # dedent -> left the on: block
         inblock && /^  [a-zA-Z_]/  {                   # exactly-2-space-indented key
           key=$1; sub(/:.*/,"",key); gsub(/[[:space:]]/,"",key); print key
         }
-      ')
+      ' <<< "$decoded")
     fi
 
     # Pure reusable = workflow_call present AND no other trigger key.
-    echo "$triggers" | grep -qx "workflow_call" || continue
-    if [[ "$(echo "$triggers" | grep -vx "workflow_call" | grep -c .)" -ne 0 ]]; then
+    grep -qx "workflow_call" <<< "$triggers" || continue
+    if [[ "$(grep -vx "workflow_call" <<< "$triggers" | grep -c .)" -ne 0 ]]; then
       continue   # hybrid (workflow_call + real trigger) — exempt, must stay active
     fi
 
@@ -686,7 +686,7 @@ check_dependabot_config() {
 
   # Check github-actions ecosystem entry exists
   # Accept both double-quoted ("github-actions") and single-quoted ('github-actions') YAML values.
-  if ! echo "$decoded" | grep -qE "package-ecosystem:[[:space:]]*(\"github-actions\"|'github-actions')"; then
+  if ! grep -qE "package-ecosystem:[[:space:]]*(\"github-actions\"|'github-actions')" <<< "$decoded"; then
     add_finding "$repo" "dependabot" "missing-github-actions-ecosystem" "error" \
       "Dependabot config missing \`github-actions\` ecosystem entry" \
       "standards/dependabot-policy.md#github-actions-all-repos"
@@ -696,13 +696,13 @@ check_dependabot_config() {
   # Extract ecosystem blocks and check limits.
   # Accept both double-quoted and single-quoted YAML string values.
   for eco in npm pip gomod cargo terraform; do
-    if echo "$decoded" | grep -qE "package-ecosystem:[[:space:]]*(\"$eco\"|'$eco')"; then
+    if grep -qE "package-ecosystem:[[:space:]]*(\"$eco\"|'$eco')" <<< "$decoded"; then
       # Check if this ecosystem has limit: 0
       # Simple heuristic: find the ecosystem line and look for limit in the next ~10 lines
       local block
-      block=$(echo "$decoded" | awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/) exit}" | head -15)
+      block=$(awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/) exit}" <<< "$decoded" | sed -n '1,15p')
       local limit
-      limit=$(echo "$block" | grep 'open-pull-requests-limit:' | head -1 | grep -oE '[0-9]+' || echo "")
+      limit=$(grep 'open-pull-requests-limit:' <<< "$block" | sed -n '1p' | grep -oE '[0-9]+' || echo "")
       if [[ -n "$limit" ]] && [[ "$limit" != "0" ]]; then
         add_finding "$repo" "dependabot" "wrong-limit-$eco" "warning" \
           "Dependabot \`$eco\` ecosystem has \`open-pull-requests-limit: $limit\` (should be \`0\` for security-only policy)" \
@@ -713,12 +713,12 @@ check_dependabot_config() {
 
   # Check for required labels in dependabot config.
   # Accept both double-quoted and single-quoted YAML string values.
-  if ! echo "$decoded" | grep -qE '("security"|'"'"'security'"'"')'; then
+  if ! grep -qE '("security"|'"'"'security'"'"')' <<< "$decoded"; then
     add_finding "$repo" "dependabot" "missing-security-label" "warning" \
       "Dependabot config missing \`security\` label on updates" \
       "standards/dependabot-policy.md#policy"
   fi
-  if ! echo "$decoded" | grep -qE '("dependencies"|'"'"'dependencies'"'"')'; then
+  if ! grep -qE '("dependencies"|'"'"'dependencies'"'"')' <<< "$decoded"; then
     add_finding "$repo" "dependabot" "missing-dependencies-label" "warning" \
       "Dependabot config missing \`dependencies\` label on updates" \
       "standards/dependabot-policy.md#policy"
@@ -820,7 +820,7 @@ check_labels() {
 _check_or_create_label() {
   local repo="$1" label="$2" color="$3" description="$4" existing_labels="$5"
 
-  echo "$existing_labels" | grep -qxF -- "$label" && return 0
+  grep -qxF -- "$label" <<< "$existing_labels" && return 0
 
   if ! mutations_enabled; then
     add_finding "$repo" "labels" "missing-label-$label" "warning" \
@@ -869,13 +869,13 @@ check_rulesets() {
   local names
   names=$(echo "$rulesets_json" | jq -r '.[].name' 2>/dev/null || echo "")
 
-  if ! echo "$names" | grep -qx "pr-quality"; then
+  if ! grep -qx "pr-quality" <<< "$names"; then
     add_finding "$repo" "rulesets" "missing-pr-quality" "error" \
       "Missing \`pr-quality\` repository ruleset" \
       "standards/github-settings.md#pr-quality--standard-ruleset-all-repositories"
   fi
 
-  if ! echo "$names" | grep -qx "code-quality"; then
+  if ! grep -qx "code-quality" <<< "$names"; then
     add_finding "$repo" "rulesets" "missing-code-quality" "error" \
       "Missing \`code-quality\` repository ruleset (required status checks)" \
       "standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories"
@@ -1563,14 +1563,15 @@ check_codeowners() {
   # any path-specific rule still have an owner, and it must list ONLY
   # `@combsmith/org-leads` (additional teams belong on path-specific rules only,
   # otherwise they can satisfy `require_code_owner_review` repo-wide).
-  if ! printf '%s\n' "$owner_lines" | sed 's/\\ /\\x20/g' | awk '{print $1}' | grep -qxF '*'; then
+  if ! sed 's/\\ /\\x20/g' <<< "$owner_lines" | awk '{print $1}' | grep -xF '*' > /dev/null; then
     add_finding "$repo" "settings" "codeowners-no-catchall" "warning" \
       "CODEOWNERS has no default \`*\` catch-all pattern — files not matched by a path rule will have no owner and \`require_code_owner_review\` will not apply to them" \
       "standards/codeowners-standard.md"
   else
     local bad_catchall=""
-    bad_catchall=$(printf '%s\n' "$owner_lines" \
-      | awk '$1 == "*" && NF > 2 { print; exit }')
+    # Read the whole stream (no early `exit`) so printf never hits EPIPE under
+    # ignored SIGPIPE + pipefail; print only the first offending line.
+    bad_catchall=$(awk '$1 == "*" && NF > 2 && !seen { print; seen=1 }' <<< "$owner_lines")
     if [[ -n "$bad_catchall" ]]; then
       add_finding "$repo" "settings" "codeowners-catchall-extra-owners" "error" \
         "Default \`*\` catch-all line in CODEOWNERS must list ONLY \`@${ORG}/org-leads\` (\`* @${ORG}/org-leads\`); assign additional teams on path-specific rules instead. Offending line: \`$bad_catchall\`" \
@@ -1639,7 +1640,7 @@ classify_sonar_s7637_exemption() {
     [[ -z "$key" ]] && continue
     resourcekey=$(printf '%s\n' "$content" \
       | grep -E "^[[:space:]]*sonar\\.issue\\.ignore\\.multicriteria\\.${key}\\.resourceKey[[:space:]]*=" \
-      | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' | head -n1 || true)
+      | sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//' | sed -n '1p' || true)
     # A criterion is blanket (too broad) when the filename segment carries a
     # wildcard — e.g. **/.github/workflows/*.yml, *.yml — or the whole pattern
     # is a bare **. Such a pattern also matches ci.yml and would drop S7637 on
@@ -1694,11 +1695,11 @@ classify_inline_s7637_marker() {
     # The pinned ref is the token after the first '@', up to whitespace/comment.
     ref=$(printf '%s\n' "$line" | sed -E 's/^[^@]*@([^[:space:]#]+).*/\1/')
     # A 40-char hex SHA pin already satisfies S7637 — no inline marker needed.
-    if printf '%s' "$ref" | grep -qE '^[0-9a-f]{40}$'; then
+    if grep -qE '^[0-9a-f]{40}$' <<< "$ref"; then
       continue
     fi
     channel_seen=1
-    if ! printf '%s' "$line" | grep -qF 'NOSONAR(githubactions:S7637)'; then
+    if ! grep -qF 'NOSONAR(githubactions:S7637)' <<< "$line"; then
       missing=1
     fi
   done <<< "$uses_lines"
@@ -2127,12 +2128,14 @@ check_workflow_permissions() {
 
     # Check if the workflow has a top-level permissions key
     # Single-job workflows may define permissions at job level instead
-    if ! echo "$decoded" | grep -qE '^permissions:'; then
+    if ! grep -qE '^permissions:' <<< "$decoded"; then
       # Count jobs and check if the single job has job-level permissions
       local job_count
-      job_count=$(echo "$decoded" | grep -cE '^  [a-zA-Z_-]+:$' || echo "0")
+      # grep -c already prints 0 on no match; it only exits 1, so `|| true` (not
+      # `|| echo 0`, which would yield "0\n0" and break the -gt/-eq tests below).
+      job_count=$(grep -cE '^  [a-zA-Z_-]+:$' <<< "$decoded") || true
       local has_job_perms
-      has_job_perms=$(echo "$decoded" | grep -cE '^    permissions:' || echo "0")
+      has_job_perms=$(grep -cE '^    permissions:' <<< "$decoded") || true
       if [[ "$job_count" -gt 1 ]] || [[ "$has_job_perms" -eq 0 ]]; then
         add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "missing-permissions-$wf" "warning" \
           "Workflow \`$wf\` missing top-level \`permissions:\` declaration (least-privilege policy)" \
@@ -2167,8 +2170,8 @@ check_ci_concurrency() {
   # Only flag workflows that have a concurrency block but are missing github.sha.
   # Workflows with no concurrency block at all are not flagged here (they may be
   # intentionally unbounded for reasons outside this check's scope).
-  if echo "$decoded" | grep -qE '^concurrency:'; then
-    if ! echo "$decoded" | grep -qE 'group:.*github\.sha'; then
+  if grep -qE '^concurrency:' <<< "$decoded"; then
+    if ! grep -qE 'group:.*github\.sha' <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "ci-concurrency-missing-sha" "warning" \
         "The \`ci.yml\` concurrency group does not include \`github.sha\`. A per-ref group with \`cancel-in-progress: true\` can leave the HEAD commit with no CI results when pushes arrive in quick succession. Update to: \`group: ci-\${{ github.ref }}-\${{ github.sha }}\`." \
         "standards/ci-standards.md#1-ci-pipeline-ciyml"
@@ -2214,7 +2217,7 @@ stub_pin_acceptable() {
   done
 
   local expected="combsmith/\\.github/\\.github/workflows/${esc_reusable}\\.yml@(${alt})"
-  printf '%s\n' "$decoded" | grep -qE "^[[:space:]]*uses:[[:space:]]*${expected}([[:space:]]|$)"
+  grep -qE "^[[:space:]]*uses:[[:space:]]*${expected}([[:space:]]|$)" <<< "$decoded"
 }
 
 # ring_major_form_acceptable <decoded> <reusable-basename> <channel-base> <repo>
@@ -2238,7 +2241,7 @@ ring_major_form_acceptable() {
   local pinned_ref
   pinned_ref=$(printf '%s\n' "$decoded" \
     | sed -nE "s#^[[:space:]]*uses:[[:space:]]*combsmith/\\.github/\\.github/workflows/${esc_reusable}\\.yml@([^[:space:]]+).*#\\1#p" \
-    | head -n1)
+    | sed -n '1p')
   [[ -n "$pinned_ref" ]] || return 1
 
   local pinned_major; pinned_major=$(ring_pinned_major "$pinned_ref")
@@ -2314,7 +2317,7 @@ check_centralized_workflow_stubs() {
     # Skip workflows that don't exist in this repo. Required workflows are
     # checked separately by check_required_workflows; conditional ones
     # (dependabot-rebase, feature-ideation) are intentionally optional.
-    if ! echo "$workflow_list" | grep -qxF "$wf"; then
+    if ! grep -qxF "$wf" <<< "$workflow_list"; then
       continue
     fi
 
@@ -2344,7 +2347,7 @@ check_centralized_workflow_stubs() {
     if [[ "$is_ring" = 1 ]]; then
       pinned_ref=$(printf '%s\n' "$decoded" \
         | sed -nE "s#^[[:space:]]*uses:[[:space:]]*combsmith/\\.github/\\.github/workflows/${esc_reusable}\\.yml@([^[:space:]]+).*#\\1#p" \
-        | head -n1)
+        | sed -n '1p')
       ring_pin_current "$ORG/.github" "$chan" "$repo" "$pinned_ref" || pin_rc=$?
     fi
     # With no channel tag cut yet, ring_pin_current expects (and accepts) the bare
@@ -2378,9 +2381,9 @@ check_centralized_workflow_stubs() {
     fi
     if [[ "$is_ring" = 1 ]] && ring_vform_tier_aligned "$pinned_ref" "$chan" "$repo"; then
       why="pins \`${pinned_ref}\`; expected \`${expected_pin}\` — a superseded channel major is drift (promotion no longer moves it)"
-    elif [[ "$bare_ok" = 0 ]] && echo "$decoded" | grep -qE "^[[:space:]]*uses:[[:space:]]*combsmith/\\.github/\\.github/workflows/${esc_reusable}\\.yml@"; then
+    elif [[ "$bare_ok" = 0 ]] && grep -qE "^[[:space:]]*uses:[[:space:]]*combsmith/\\.github/\\.github/workflows/${esc_reusable}\\.yml@" <<< "$decoded"; then
       why="references the reusable but is not pinned to the major-scoped channel \`@${expected_pin}\` (org standard — a bare \`@${canonical}\` tier pin is drift)"
-    elif echo "$decoded" | grep -qF "combsmith/.github/.github/workflows/${reusable}"; then
+    elif grep -qF "combsmith/.github/.github/workflows/${reusable}" <<< "$decoded"; then
       why="references the reusable but the \`uses:\` line does not match the canonical stub"
     else
       why="is an inline copy instead of a thin caller stub — re-sync from \`standards/workflows/${wf}\`"
@@ -2435,13 +2438,13 @@ check_dev_lead_stub() {
   #    (ring_pin_current, the same verdict the deploy sweep uses). A pin on a
   #    superseded major (e.g. `dev-lead/v1-stable` once `dev-lead/v139-stable`
   #    exists) or on another repo's tier is drift; a failed tag probe fails closed.
-  if ! printf '%s\n' "$decoded" | grep -qE "^[[:space:]]*uses:[[:space:]]*combsmith/\\.github-private/\\.github/workflows/dev-lead-reusable\\.yml@dev-lead/(v[0-9]+-)?(stable|next|ring[0-9]+)([[:space:]]|$)"; then
+  if ! grep -qE "^[[:space:]]*uses:[[:space:]]*combsmith/\\.github-private/\\.github/workflows/dev-lead-reusable\\.yml@dev-lead/(v[0-9]+-)?(stable|next|ring[0-9]+)([[:space:]]|$)" <<< "$decoded"; then
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "$check_id" "error" \
       "The \`dev-lead.yml\` caller stub must pin a \`dev-lead\` channel tag — \`combsmith/.github-private/.github/workflows/dev-lead-reusable.yml@dev-lead/v<M>-<channel>\` where <channel> is \`stable\` (default), \`next\`, or \`ring<N>\`. A bare \`dev-lead/<channel>\` tier pin is allowed when the agent has no channel tags. Re-sync from \`standards/workflows/dev-lead.yml\`." \
       "standards/ci-standards.md#dev-lead-agent"
   else
     local dl_pinned dl_rc=0
-    dl_pinned=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@(dev-lead/[^[:space:]]+).*#\1#p' | head -n1)
+    dl_pinned=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@(dev-lead/[^[:space:]]+).*#\1#p' | sed -n '1p')
     ring_pin_current "$ORG/.github-private" "dev-lead" "$repo" "$dl_pinned" || dl_rc=$?
     if [[ "$dl_rc" -eq 1 ]] && [[ "${RING_EXPECTED_RESOLVABLE:-1}" = 0 ]]; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "$check_id" "error" \
@@ -2465,7 +2468,7 @@ check_dev_lead_stub() {
   #    When uses is bare (e.g. stable), agent_ref must also be bare.
   uses_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(v[0-9]+-(stable|next|ring[0-9]+))([[:space:]]|$).*#\1#p')
   if [[ -n "$uses_channel" ]]; then
-    if ! printf '%s\n' "$decoded" | grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$uses_channel([[:space:]]|$)"; then
+    if ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$uses_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
         "The \`dev-lead.yml\` caller stub must pass \`with: agent_ref: dev-lead/$uses_channel\` to match the pinned channel \`$uses_channel\`. Re-sync from \`standards/workflows/dev-lead.yml\`." \
         "standards/ci-standards.md#dev-lead-agent"
@@ -2474,7 +2477,7 @@ check_dev_lead_stub() {
     local bare_channel
     bare_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(stable|next|ring[0-9]+)([[:space:]]|$).*#\1#p')
     if [[ -n "$bare_channel" ]] \
-      && ! printf '%s\n' "$decoded" | grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$bare_channel([[:space:]]|$)"; then
+      && ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$bare_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
         "The \`dev-lead.yml\` caller stub must pass \`with: agent_ref: dev-lead/$bare_channel\` to match the pinned channel \`$bare_channel\`. Re-sync from \`standards/workflows/dev-lead.yml\`." \
         "standards/ci-standards.md#dev-lead-agent"
@@ -2482,14 +2485,14 @@ check_dev_lead_stub() {
   fi
 
   # 3) No per-stub concurrency block — concurrency is owned by the reusable.
-  if echo "$decoded" | grep -qE "^concurrency:"; then
+  if grep -qE "^concurrency:" <<< "$decoded"; then
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-concurrency" "warning" \
       "The \`dev-lead.yml\` stub defines its own \`concurrency:\` block. Concurrency is centralized in the reusable (per-issue/per-PR lanes); a per-stub block drifts and can cancel issue pickups. Remove it — see combsmith/.github#402." \
       "standards/ci-standards.md#dev-lead-agent"
   fi
 
   # 4) Caller permissions must grant `statuses: read`.
-  if ! echo "$decoded" | grep -qE "^[[:space:]]*statuses:[[:space:]]*read([[:space:]]|$)"; then
+  if ! grep -qE "^[[:space:]]*statuses:[[:space:]]*read([[:space:]]|$)" <<< "$decoded"; then
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-statuses-perm" "error" \
       "The \`dev-lead.yml\` stub is missing \`statuses: read\` in \`jobs.dev-lead.permissions\`. The reusable requests it (since #435), so without it every run fails at startup (\`startup_failure\`). Add \`statuses: read\`." \
       "standards/ci-standards.md#dev-lead-agent"
@@ -2582,7 +2585,7 @@ check_verbatim_stubs() {
 
   local wf template content deployed
   for wf in "${VERBATIM_STUB_WORKFLOWS[@]}"; do
-    echo "$workflow_list" | grep -qxF "$wf" || continue
+    grep -qxF "$wf" <<< "$workflow_list" || continue
     template="$STANDARDS_WF_DIR/$wf"
     if [[ ! -f "$template" ]]; then
       warn "No canonical template at $template — skipping verbatim check for $wf"
@@ -2686,7 +2689,7 @@ check_centralized_check_names() {
   local entry old new
   for entry in "${renames[@]}"; do
     IFS=':' read -r old new <<< "$entry"
-    if echo "$contexts" | grep -qxF "$old"; then
+    if grep -qxF "$old" <<< "$contexts"; then
       add_finding "$repo" "rulesets" "stale-required-check-${old// /-}" "error" \
         "Required-status-check ruleset references the stale check name \`$old\`. After workflow centralization (combsmith/.github#87) this check is published as \`$new\`. Update the ruleset (and any classic branch protection) to use the new name." \
         "standards/ci-standards.md#centralization-tiers"
@@ -2748,7 +2751,7 @@ check_claude_md() {
   local decoded
   decoded=$(echo "$content" | base64 -d 2>/dev/null || echo "")
 
-  if ! echo "$decoded" | grep -qi 'AGENTS\.md'; then
+  if ! grep -qi 'AGENTS\.md' <<< "$decoded"; then
     add_finding "$repo" "standards" "claude-md-missing-agents-ref" "error" \
       "\`CLAUDE.md\` does not reference \`AGENTS.md\`" \
       "AGENTS.md"
@@ -2830,7 +2833,7 @@ check_agents_md() {
     #   1. Any path containing .github/AGENTS.md (relative link text or path reference)
     #   2. GitHub blob URL format: /combsmith/.github/blob/<ref>/AGENTS.md (in href)
     # Both are treated as references to the org-level standards file.
-    if ! echo "$decoded" | grep -qE '(\.github/AGENTS\.md|combsmith/\.github/blob/.+/AGENTS\.md)'; then
+    if ! grep -qE '(\.github/AGENTS\.md|combsmith/\.github/blob/.+/AGENTS\.md)' <<< "$decoded"; then
       add_finding "$repo" "standards" "agents-md-missing-org-ref" "error" \
         "\`AGENTS.md\` does not reference the org-level \`.github/AGENTS.md\` standards" \
         "AGENTS.md"
@@ -2973,7 +2976,7 @@ check_copilot_instructions() {
   for section in "${required_sections[@]}"; do
     local slug
     slug=$(echo "$section" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
-    if ! echo "$prose" | grep -qiE "^##[[:space:]]+${section}"; then
+    if ! grep -qiE "^##[[:space:]]+${section}" <<< "$prose"; then
       add_finding "$repo" "standards" "copilot-instructions-missing-${slug}" "warning" \
         "\`.github/copilot-instructions.md\` is missing the required \`## $section\` section. See \`standards/copilot-instructions-standard.md\` for the required template and guidance on what to include." \
         "standards/copilot-instructions-standard.md"
@@ -3132,7 +3135,7 @@ create_issue_for_finding() {
     --json number,title \
     2>/dev/null \
     | jq -r --arg t "$search_title" '.[] | select(.title == $t) | .number' 2>/dev/null \
-    | head -1 || echo "")
+    | sed -n '1p' || echo "")
 
   # Only a plain issue number may reach `gh issue edit/comment` below.
   if [[ -n "$existing" ]] && ! [[ "$existing" =~ ^[0-9]+$ ]]; then
@@ -3287,7 +3290,7 @@ ${AUDIT_GENERATED_MARKER}"
 
   if [[ -n "$issue_url" ]]; then
     local new_issue
-    new_issue=$(echo "$issue_url" | grep -oE '[0-9]+$' || echo "")
+    new_issue=$(grep -oE '[0-9]+$' <<< "$issue_url" || echo "")
     info "Created issue #$new_issue in $repo for: $check ($issue_url)"
     ISSUES_ADDED=$((ISSUES_ADDED + 1))
 
@@ -3331,7 +3334,7 @@ create_umbrella_issue() {
     --search "\"$title\" in:title" \
     --json number,title \
     -q ".[] | select(.title == \"$title\") | .number" \
-    2>/dev/null | head -1 || echo "")
+    2>/dev/null | sed -n '1p' || echo "")
 
   if [[ -n "$existing_umbrella" ]]; then
     info "Umbrella issue #$existing_umbrella already exists for $audit_date — skipping"
@@ -3400,7 +3403,7 @@ Findings are grouped by remediation category. Address each category together to 
         local issue_entry
         issue_entry=$(grep -F "\"repo\":\"$f_repo\"" "$ISSUES_FILE" 2>/dev/null | \
           jq -c --arg repo "$f_repo" --arg check "$f_check" \
-          'select(.repo == $repo and .check == $check)' 2>/dev/null | head -1 || echo "")
+          'select(.repo == $repo and .check == $check)' 2>/dev/null | sed -n '1p' || echo "")
         if [[ -n "$issue_entry" ]]; then
           f_number=$(echo "$issue_entry" | jq -r '.number')
           f_url=$(echo "$issue_entry" | jq -r '.url')
