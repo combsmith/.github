@@ -170,6 +170,10 @@ EOF
       echo "::error::missing canonical template at standards/claude-settings.json" >&2
       exit 2
     fi
+    if ! command -v jq &>/dev/null; then
+      echo "::error::jq is required to validate JSON but is not installed" >&2
+      exit 2
+    fi
     jq -e . "$settings_src" >/dev/null
     cat "$settings_src"
     ;;
