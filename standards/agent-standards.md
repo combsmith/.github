@@ -166,3 +166,42 @@ for the full standard, including the multi-skill ideation pipeline and the
 critical configuration gotchas (Opus-family [model selection](#model-selection),
 GitHub token override, log-secret hygiene). The template is at
 [`standards/workflows/feature-ideation.yml`](workflows/feature-ideation.yml).
+
+## Claude Code Runtime Settings
+
+Every repository SHOULD commit a baseline `.claude/settings.json` derived from
+[`standards/claude-settings.json`](claude-settings.json):
+
+```json
+{
+  "autoCompactWindow": 400000,
+  "disableClaudeAiConnectors": true
+}
+```
+
+- **`autoCompactWindow: 400000`** pins a deterministic 400k-token auto-compaction
+  ceiling across CLI, Desktop, and headless worker sessions so 1M-context models
+  do not accumulate unbounded `O(N^2)` context or trigger expensive cold
+  prompt-cache rewrites past the 5-minute TTL.
+- **`disableClaudeAiConnectors: true`** blocks auto-fetched `claude.ai` cloud
+  MCP connectors in engineering repositories, preventing unrelated connector
+  schemas and auth prompts from bloating sessions. Repositories whose workflows
+  legitimately rely on a cloud connector (for example personal/ops knowledge
+  bases) may omit this key.
+- **Explicit-allow per repo for plugins (`enabledPlugins`):** Repositories MUST
+  omit `enabledPlugins` unless the repository actively integrates with a plugin
+  (for example `"enabledPlugins": { "figma@claude-plugins-official": true }` in
+  UI repositories that maintain Figma design files). Repositories with an
+  existing `.claude/settings.json` (such as `hooks`) merge the baseline keys
+  into that file rather than replacing it.
+- **Local overrides (`.claude/settings.local.json`):**
+  `.claude/settings.local.json` is git-ignored by the org L1 `.gitignore`
+  baseline (`/.gitignore`) for developer-local overrides only. Never commit
+  `.claude/settings.local.json` and never rely on it for team or worktree
+  defaults (`git worktree` does not copy untracked files).
+- **Multi-machine launcher isolation:** Because Claude Code merges
+  `enabledPlugins` additively (`user < project < local < flag < policy`),
+  headless launchers, CI runners, and remote-control supervisors SHOULD pass
+  `--setting-sources project,local` (paired with `--settings <baseline.json>`
+  for host runtime settings) so machine-local `~/.claude/settings.json` plugins
+  cannot leak into repository sessions.
