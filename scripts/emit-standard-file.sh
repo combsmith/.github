@@ -11,6 +11,7 @@
 #
 # Usage:
 #   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline .gitignore
+#   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline .claude/settings.json
 #   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-workflow dev-lead.yml
 #
 # --emit-baseline .gitignore
@@ -18,6 +19,10 @@
 #   (sourced from $STANDARDS_DIR/.gitignore), then standard ecosystem/OS L2 entries
 #   below the END marker. L2 must NOT re-ignore any path the baseline negates
 #   (e.g. .env.example is re-allowed in L1 via !.env.example).
+#
+# --emit-baseline .claude/settings.json
+#   Validate and print the canonical Claude Code baseline settings from
+#   $STANDARDS_DIR/standards/claude-settings.json.
 #
 # --emit-workflow <name.yml>
 #   Print the caller-stub workflow VERBATIM from $STANDARDS_DIR/standards/workflows/,
@@ -45,7 +50,7 @@ STANDARDS_DIR="${STANDARDS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && 
 
 _usage() {
   echo "Usage: $0 --emit-baseline <file> | --emit-workflow <name.yml>" >&2
-  echo "  --emit-baseline supported files: .gitignore" >&2
+  echo "  --emit-baseline supported files: .gitignore, .claude/settings.json" >&2
   echo "  --emit-workflow reads standards/workflows/<name.yml> verbatim" >&2
   exit 2
 }
@@ -159,8 +164,21 @@ target/
 Thumbs.db
 EOF
     ;;
+  .claude/settings.json)
+    settings_src="${STANDARDS_DIR}/standards/claude-settings.json"
+    if [[ ! -f "$settings_src" ]]; then
+      echo "::error::missing canonical template at standards/claude-settings.json" >&2
+      exit 2
+    fi
+    if ! command -v jq &>/dev/null; then
+      echo "::error::jq is required to validate JSON but is not installed" >&2
+      exit 2
+    fi
+    jq -e . "$settings_src" >/dev/null
+    cat "$settings_src"
+    ;;
   *)
-    echo "::error::unknown file '${file}' — only .gitignore is supported" >&2
+    echo "::error::unknown file '${file}' — supported files: .gitignore, .claude/settings.json" >&2
     exit 2
     ;;
 esac
