@@ -30,7 +30,8 @@ A compliant `.gitignore` has exactly two layers, in this order:
   `.cargo/credentials`, etc.), cloud CLI session caches, IDE files known to
   cache credentials (JetBrains `workspace.xml`, VS Code `sftp.json`, Cursor
   `mcp.json`), and modern AI/LLM tooling config files. It also includes
-  standard agent worktrees and CI tool artifacts per organization coding policy.
+  standard agent worktrees, local agent settings overrides (`.claude/settings.local.json`),
+  and CI tool artifacts per organization coding policy.
 - Every repo MUST copy this block **verbatim**. Do not edit, re-order, or
   remove entries inside it. Changes to the baseline are made **only** in this
   repo and propagated to child repos.

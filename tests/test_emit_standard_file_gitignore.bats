@@ -55,3 +55,25 @@ emit() { STANDARDS_DIR="$REPO_ROOT" bash "$SEED" --emit-baseline .gitignore; }
   ! printf '%s\n' "$l2" | grep -qxF '.env.*'
   ! printf '%s\n' "$l2" | grep -qxF '.env'
 }
+
+@test "template .gitignore ignores .claude/settings.local.json while keeping .claude/settings.json committable" {
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+  git -C "$tmpdir" init -q
+  emit > "${tmpdir}/.gitignore"
+
+  run git -C "$tmpdir" check-ignore -q .claude/settings.local.json
+  local local_rc="$status"
+  run git -C "$tmpdir" check-ignore -q .claude/settings.json
+  local shared_rc="$status"
+  rm -rf "$tmpdir"
+
+  [ "$local_rc" -eq 0 ]
+  [ "$shared_rc" -ne 0 ]
+}
+
+@test "emit-standard-file --emit-baseline .claude/settings.json emits canonical settings" {
+  run bash "$SEED" --emit-baseline .claude/settings.json
+  [ "$status" -eq 0 ]
+  jq -e '.autoCompactWindow == 400000 and .disableClaudeAiConnectors == true' <<< "$output" >/dev/null
+}
