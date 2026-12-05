@@ -1157,3 +1157,157 @@ sys.exit(1 if bad or not route_uses_helper else 0)
 PY
   [ "$status" -eq 0 ]
 }
+
+# --- #1657: item_kind and the reply-to node id in the dispatch payload -------
+#
+# A persona summoned from a Discussion replies ON that Discussion, threaded under
+# the summoning comment. The runtime needs WHAT the number names (item_kind) and
+# WHICH comment to reply under (reply_to_node_id). addDiscussionComment.replyToId
+# accepts only a TOP-LEVEL comment, so a nested summoning comment threads under
+# its parent.
+
+@test "pm_item_kind: issue_comment on an issue is 'issue' (#1657)" {
+  run pm_item_kind issue_comment ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "issue" ]
+}
+
+@test "pm_item_kind: issue_comment on a PR is 'pull_request' (#1657)" {
+  run pm_item_kind issue_comment "https://api.github.com/repos/combsmith/example/pulls/7"
+  [ "$status" -eq 0 ]
+  [ "$output" = "pull_request" ]
+}
+
+@test "pm_item_kind: pull_request_review_comment is 'pull_request' (#1657)" {
+  run pm_item_kind pull_request_review_comment ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "pull_request" ]
+}
+
+@test "pm_item_kind: pull_request is 'pull_request' (#1657)" {
+  run pm_item_kind pull_request ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "pull_request" ]
+}
+
+@test "pm_item_kind: discussion_comment is 'discussion' (#1657)" {
+  run pm_item_kind discussion_comment ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "discussion" ]
+}
+
+@test "pm_item_kind: an unknown event yields an empty kind, never a guess (#1657)" {
+  run pm_item_kind workflow_dispatch ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# `gh` stub for the parent lookup. GH_STUB_REPLY_TO is the parent node id the
+# GraphQL query answers with ("null" for a JSON null); GH_STUB_FAIL=all fails.
+make_gh_graphql_stub() {
+  GH_STUB_DIR="$BATS_TEST_TMPDIR/ghgqlstub"
+  mkdir -p "$GH_STUB_DIR"
+  export GH_STUB_LOG="$GH_STUB_DIR/args.log"
+  : >"$GH_STUB_LOG"
+  cat >"$GH_STUB_DIR/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_STUB_LOG"
+[ "${GH_STUB_FAIL:-}" = "all" ] && { echo "HTTP 502" >&2; exit 1; }
+if [ "${GH_STUB_REPLY_TO:-null}" = "null" ]; then echo ""; else printf '%s\n' "$GH_STUB_REPLY_TO"; fi
+exit 0
+STUB
+  chmod +x "$GH_STUB_DIR/gh"
+  PATH="$GH_STUB_DIR:$PATH"
+}
+
+@test "pm_reply_to_node_id: a top-level discussion comment replies under itself, no API call (#1657)" {
+  make_gh_graphql_stub
+  run pm_reply_to_node_id DC_kwSELF ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "DC_kwSELF" ]
+  [ ! -s "$GH_STUB_LOG" ]
+}
+
+@test "pm_reply_to_node_id: a nested discussion comment replies under its PARENT (#1657)" {
+  make_gh_graphql_stub
+  GH_STUB_REPLY_TO=DC_kwPARENT run pm_reply_to_node_id DC_kwCHILD 12345
+  [ "$status" -eq 0 ]
+  [ "$output" = "DC_kwPARENT" ]
+  grep -q -- 'graphql' "$GH_STUB_LOG"
+  grep -qF -- 'id=DC_kwCHILD' "$GH_STUB_LOG"
+}
+
+@test "pm_reply_to_node_id: a failed parent lookup yields empty, not an error (#1657)" {
+  make_gh_graphql_stub
+  GH_STUB_FAIL=all run pm_reply_to_node_id DC_kwCHILD 12345
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pm_reply_to_node_id: a null parent from the lookup yields empty, never the child (#1657)" {
+  make_gh_graphql_stub
+  GH_STUB_REPLY_TO=null run pm_reply_to_node_id DC_kwCHILD 12345
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "pm_reply_to_node_id: no summoning node id yields empty (#1657)" {
+  make_gh_graphql_stub
+  run pm_reply_to_node_id "" ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -s "$GH_STUB_LOG" ]
+}
+
+# dispatch_payload_keys <job> — the client_payload[...] keys the job's dispatch
+# sends, parsed from its run: script (comment lines skipped), one per line.
+dispatch_payload_keys() {
+  python3 - "$WORKFLOW" "$1" <<'PY'
+import re, sys, yaml
+with open(sys.argv[1]) as f:
+    wf = yaml.safe_load(f)
+for step in wf["jobs"][sys.argv[2]].get("steps", []):
+    for line in (step.get("run") or "").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for k in re.findall(r"client_payload\[([a-z_]+)\]", line):
+            print(k)
+PY
+}
+
+@test "route dispatch adds item_kind, comment_node_id and reply_to_node_id, keeping every existing field (#1657)" {
+  run dispatch_payload_keys route
+  [ "$status" -eq 0 ]
+  for k in persona mode source_repo item_number comment_url requested_by \
+           item_kind comment_node_id reply_to_node_id; do
+    printf '%s\n' "$output" | grep -qxF -- "$k" || { echo "missing client_payload[$k]"; return 1; }
+  done
+}
+
+@test "route-pull-request dispatch adds item_kind, keeping every existing field (#1657)" {
+  run dispatch_payload_keys route-pull-request
+  [ "$status" -eq 0 ]
+  for k in persona mode surface event_action source_repo item_number requested_by item_kind; do
+    printf '%s\n' "$output" | grep -qxF -- "$k" || { echo "missing client_payload[$k]"; return 1; }
+  done
+}
+
+@test "route step receives the comment node id, parent id and issue PR marker via env (#1657)" {
+  run python3 - "$WORKFLOW" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as f:
+    wf = yaml.safe_load(f)
+env = {}
+for step in wf["jobs"]["route"]["steps"]:
+    env.update(step.get("env") or {})
+want = {
+    "COMMENT_NODE_ID": "${{ github.event.comment.node_id }}",
+    "COMMENT_PARENT_ID": "${{ github.event.comment.parent_id }}",
+    "ISSUE_PR_URL": "${{ github.event.issue.pull_request.url }}",
+}
+bad = [k for k, v in want.items() if env.get(k) != v]
+print("bad env:", bad)
+sys.exit(1 if bad else 0)
+PY
+  [ "$status" -eq 0 ]
+}

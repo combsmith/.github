@@ -162,6 +162,14 @@ jobs:
           # github.com browser url. The API response still carries .html_url if a
           # human-facing link is ever needed.
           COMMENT_URL: ${{ github.event.comment.url }}
+          # The summoning comment's GraphQL node id, and (discussion replies
+          # only) its parent's database id. A discussion comment has no REST
+          # .url, so these are how the runtime finds where to reply (#1657).
+          COMMENT_NODE_ID: ${{ github.event.comment.node_id }}
+          COMMENT_PARENT_ID: ${{ github.event.comment.parent_id }}
+          # Set only when an issue_comment is on a PR; it separates item_kind
+          # issue from pull_request (#1657).
+          ISSUE_PR_URL: ${{ github.event.issue.pull_request.url }}
           EVENT_NAME: ${{ github.event_name }}
           ITEM_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || github.event.discussion.number }}
           SOURCE_REPO: ${{ github.repository }}
@@ -199,6 +207,19 @@ jobs:
               exit 1
             fi
             LABELS_KNOWN=true
+          fi
+
+          # Where the persona should reply (#1657): the item's kind and, on a
+          # discussion, the top-level comment to thread under. Resolved once,
+          # not per persona. The reply target fails SOFT (empty -> the runtime
+          # posts top-level); it never gates whether a persona is dispatched.
+          ITEM_KIND="$(pm_item_kind "$EVENT_NAME" "${ISSUE_PR_URL:-}")"
+          REPLY_TO_NODE_ID=""
+          if [ "$EVENT_NAME" = "discussion_comment" ]; then
+            REPLY_TO_NODE_ID="$(pm_reply_to_node_id "${COMMENT_NODE_ID:-}" "${COMMENT_PARENT_ID:-}")"
+            if [ -n "${COMMENT_PARENT_ID:-}" ] && [ -z "$REPLY_TO_NODE_ID" ]; then
+              echo "::warning::could not resolve the parent of discussion comment ${COMMENT_NODE_ID:-?} — the persona will reply top-level"
+            fi
           fi
 
           dispatched=0
@@ -371,7 +392,10 @@ jobs:
               --field "client_payload[source_repo]=$SOURCE_REPO" \
               --field "client_payload[item_number]=${ITEM_NUMBER:-}" \
               --field "client_payload[comment_url]=$COMMENT_URL" \
-              --field "client_payload[requested_by]=$COMMENT_USER"
+              --field "client_payload[requested_by]=$COMMENT_USER" \
+              --field "client_payload[item_kind]=$ITEM_KIND" \
+              --field "client_payload[comment_node_id]=${COMMENT_NODE_ID:-}" \
+              --field "client_payload[reply_to_node_id]=$REPLY_TO_NODE_ID"
             dispatched=$((dispatched + 1))
             echo "::endgroup::"
           done < <(pm_extract_slugs "$COMMENT_BODY")
@@ -679,7 +703,8 @@ jobs:
                   --field "client_payload[event_action]=$PR_ACTION" \
                   --field "client_payload[source_repo]=$SOURCE_REPO" \
                   --field "client_payload[item_number]=$PR_NUMBER" \
-                  --field "client_payload[requested_by]=$PR_AUTHOR"
+                  --field "client_payload[requested_by]=$PR_AUTHOR" \
+                  --field "client_payload[item_kind]=$(pm_item_kind pull_request "")"
                 dispatched=$((dispatched + 1))
                 ;;
               *)
