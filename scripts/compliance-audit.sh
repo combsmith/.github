@@ -616,10 +616,18 @@ check_reusable_workflows_disabled() {
     # Handles block form, inline scalar (`on: workflow_call`), and
     # inline sequence (`on: [workflow_call, push]`).
     local triggers on_line
-    on_line=$(grep -m1 '^on:' <<< "$decoded")
-    if grep -qE '^on:[[:space:]]+[a-zA-Z_]+[[:space:]]*(#.*)?$' <<< "$on_line"; then
-      # Inline scalar: on: workflow_call
-      triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | sed 's/[[:space:]]*#.*//' | tr -d '[:space:]')
+    # Here-strings, not an echo-into-pipe of the decoded text: grep -m1 and the awk `exit`
+    # below stop reading early, and the writer's next chunk then fails with
+    # EPIPE ("echo: write error: Broken pipe"). Under `set -euo pipefail` that
+    # aborted the whole audit (#1343). `|| true`: a workflow with no bare
+    # top-level `on:` line (e.g. `"on":`) must not abort it either.
+    # Normalise a quoted trigger key ("on": / 'on':) to bare `on:` for the parsing below.
+    local decoded_on
+    decoded_on=$(sed -E "s/^([\"']on[\"'])[[:space:]]*:/on:/" <<< "$decoded")
+    on_line=$(grep -m1 '^on:' <<< "$decoded_on" || true)
+    if grep -qE '^on:[[:space:]]+["'"'"']?[a-zA-Z_]+["'"'"']?[[:space:]]*(#.*)?$' <<< "$on_line"; then
+      # Inline scalar: on: workflow_call (bare or quoted)
+      triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | sed 's/[[:space:]]*#.*//' | tr -d "[:space:]\"'")
     elif grep -qE '^on:[[:space:]]*\[' <<< "$on_line"; then
       # Inline sequence: on: [workflow_call, push]
       triggers=$(echo "$on_line" | sed 's/^on:[[:space:]]*//' | tr -d '[]"'"'"' ' | tr ',' '\n' | tr -d '[:space:]')
@@ -628,10 +636,13 @@ check_reusable_workflows_disabled() {
       triggers=$(awk '
         /^on:/                     { inblock=1; next }
         inblock && /^[^[:space:]#]/ { exit }          # dedent -> left the on: block
-        inblock && /^  [a-zA-Z_]/  {                   # exactly-2-space-indented key
-          key=$1; sub(/:.*/,"",key); gsub(/[[:space:]]/,"",key); print key
+        inblock && /^[[:space:]]+["'"'"'a-zA-Z_]/ {      # indented key (bare or quoted)
+          match($0, /^[[:space:]]+/); ind=RLENGTH
+          if (base == 0) base=ind                       # event-key indent = first key (any width)
+          if (ind != base) next                         # deeper nested keys are not events
+          key=$1; sub(/:.*/,"",key); gsub(/[[:space:]"'"'"']/,"",key); print key
         }
-      ' <<< "$decoded")
+      ' <<< "$decoded_on")
     fi
 
     # Pure reusable = workflow_call present AND no other trigger key.
@@ -700,7 +711,9 @@ check_dependabot_config() {
       # Check if this ecosystem has limit: 0
       # Simple heuristic: find the ecosystem line and look for limit in the next ~10 lines
       local block
-      block=$(awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/) exit}" <<< "$decoded" | sed -n '1,15p')
+      # Here-string + in-awk 15-line cap (was `| head -15`): both early exits
+      # would otherwise EPIPE the upstream writer under pipefail (#1343).
+      block=$(awk "/package-ecosystem:.*(\"$eco\"|'$eco')/{found=1} found{print; if(++n>=15 || (/package-ecosystem:/ && NR>1 && !/(\"$eco\"|'$eco')/)) exit}" <<< "$decoded")
       local limit
       limit=$(grep 'open-pull-requests-limit:' <<< "$block" | sed -n '1p' | grep -oE '[0-9]+' || echo "")
       if [[ -n "$limit" ]] && [[ "$limit" != "0" ]]; then
@@ -2466,7 +2479,7 @@ check_dev_lead_stub() {
   #    Must match the uses: channel exactly — including its major (if present).
   #    When uses is a v-form (e.g. v3-stable), agent_ref must match it.
   #    When uses is bare (e.g. stable), agent_ref must also be bare.
-  uses_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(v[0-9]+-(stable|next|ring[0-9]+))([[:space:]]|$).*#\1#p')
+  uses_channel=$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(v[0-9]+-(stable|next|ring[0-9]+))([[:space:]]|$).*#\1#p' <<<"$decoded")
   if [[ -n "$uses_channel" ]]; then
     if ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$uses_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
@@ -2475,7 +2488,7 @@ check_dev_lead_stub() {
     fi
   else
     local bare_channel
-    bare_channel=$(printf '%s\n' "$decoded" | sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(stable|next|ring[0-9]+)([[:space:]]|$).*#\1#p')
+    bare_channel=$(sed -nE 's#^[[:space:]]*uses:[[:space:]]*combsmith/\.github-private/\.github/workflows/dev-lead-reusable\.yml@dev-lead/(stable|next|ring[0-9]+)([[:space:]]|$).*#\1#p' <<<"$decoded")
     if [[ -n "$bare_channel" ]] \
       && ! grep -qE "^[[:space:]]*agent_ref:[[:space:]]*dev-lead/$bare_channel([[:space:]]|$)" <<< "$decoded"; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "dev-lead-stub-agent-ref" "error" \
