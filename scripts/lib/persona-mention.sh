@@ -417,13 +417,63 @@ pm_first_stop_marker() {
 #
 # Fails CLOSED: any error — including a failure on a later page after earlier
 # pages printed — returns non-zero, and the caller must refuse to route rather
-# than act on a partial set. The only network helper in this library; kept here
-# so the fetch is unit-testable with a stubbed `gh`.
+# than act on a partial set. One of the library's two network helpers (with
+# pm_reply_to_node_id); kept here so the fetch is unit-testable with a stubbed
+# `gh`.
 pm_item_labels() {
   local repo="$1" number="$2" out
   [[ -n "$repo" ]] && [[ -n "$number" ]] || return 2
   out="$(gh api --paginate "/repos/${repo}/issues/${number}/labels?per_page=100" --jq '.[].name')" || return 1
   [[ -z "$out" ]] || printf '%s\n' "$out"
+}
+
+# ----------------------------------------------------------------------------
+# Dispatch payload: what the item is, and where to reply (#1657)
+# ----------------------------------------------------------------------------
+# The runtime replies ON the item that summoned it. A bare item_number cannot
+# say whether it names an issue, a PR or a discussion, so the kind is derived
+# from the event here and sent alongside it.
+
+# pm_item_kind <event_name> <issue_pull_request_url> — print issue |
+# pull_request | discussion. <issue_pull_request_url> is
+# github.event.issue.pull_request.url: set only when an issue_comment is on a
+# PR (GitHub models a PR's conversation as an issue). An unknown event prints
+# nothing — an empty kind, never a guess.
+pm_item_kind() {
+  local event="$1" issue_pr_url="${2:-}"
+  case "$event" in
+    issue_comment)
+      if [[ -n "$issue_pr_url" ]]; then echo pull_request; else echo issue; fi ;;
+    pull_request|pull_request_review_comment)
+      echo pull_request ;;
+    discussion_comment)
+      echo discussion ;;
+  esac
+}
+
+# pm_reply_to_node_id <comment_node_id> <parent_id> — print the node id of the
+# discussion comment a threaded reply should go under. addDiscussionComment's
+# replyToId accepts only a TOP-LEVEL comment, so:
+#   - top-level summoning comment (no parent_id) -> its own node id
+#   - nested summoning comment (parent_id set)   -> its parent's node id,
+#     resolved over GraphQL (DiscussionComment.replyTo) with GH_TOKEN
+# FAILS SOFT, unlike the label reader: this decides only WHERE a reply lands,
+# not WHETHER the persona may act, so any lookup failure prints nothing and
+# returns 0 — the runtime then posts top-level on the discussion.
+pm_reply_to_node_id() {
+  local node_id="${1:-}" parent_id="${2:-}" parent
+  [[ -n "$node_id" ]] || return 0
+  if [[ -z "$parent_id" ]]; then
+    printf '%s\n' "$node_id"
+    return 0
+  fi
+  # shellcheck disable=SC2016  # $id is a GraphQL variable, not a shell expansion
+  parent="$(gh api graphql \
+    -f query='query($id: ID!) { node(id: $id) { ... on DiscussionComment { replyTo { id } } } }' \
+    -f id="$node_id" \
+    --jq '.data.node.replyTo.id // empty' 2>/dev/null)" || return 0
+  parent="${parent//[[:space:]]/}"
+  [[ -z "$parent" ]] || printf '%s\n' "$parent"
 }
 
 # ----------------------------------------------------------------------------
