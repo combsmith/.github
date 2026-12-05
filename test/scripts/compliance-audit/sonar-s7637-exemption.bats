@@ -113,7 +113,8 @@ PROPS
 
 @test "every repo workflow with a channel-pinned first-party ref carries the inline marker" {
   root="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
-  for wf in "$root"/.github/workflows/*.yml; do
+  for wf in "$root"/.github/workflows/*.{yml,yaml}; do
+    [ -f "$wf" ] || continue
     run bash -c 'source "$1" >/dev/null 2>&1; classify_inline_s7637_marker "$(cat "$2")"' \
       _ "$SCRIPT" "$wf"
     [ "$status" -eq 0 ]
