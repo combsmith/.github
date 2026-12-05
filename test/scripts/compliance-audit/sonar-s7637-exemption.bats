@@ -99,11 +99,27 @@ PROPS
   [ "$output" = "present" ]
 }
 
-@test "the repo's own canonical sonar-project.properties classifies as present" {
+# The repo's own sonar-project.properties sets analysis scope only: the legacy
+# per-file S7637 criteria are deprecated (#1650, suppression policy), so S7637
+# is covered solely by the inline marker on each channel-pinned stub.
+@test "the repo's own sonar-project.properties carries no deprecated sonar.issue.ignore keys" {
   props="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)/sonar-project.properties"
+  run grep -nE '^[[:space:]]*sonar\.issue\.ignore\.' "$props"
+  [ "$status" -eq 1 ]
   classify "$(cat "$props")"
   [ "$status" -eq 0 ]
-  [ "$output" = "present" ]
+  [ "$output" = "missing" ]
+}
+
+@test "every repo workflow with a channel-pinned first-party ref carries the inline marker" {
+  root="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
+  for wf in "$root"/.github/workflows/*.{yml,yaml}; do
+    [ -f "$wf" ] || continue
+    run bash -c 'source "$1" >/dev/null 2>&1; classify_inline_s7637_marker "$(cat "$2")"' \
+      _ "$SCRIPT" "$wf"
+    [ "$status" -eq 0 ]
+    [ "$output" != "missing" ] || { echo "inline S7637 marker missing: $wf"; false; }
+  done
 }
 
 # ---------------------------------------------------------------------------
