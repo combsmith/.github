@@ -47,9 +47,10 @@ That premise is now out of date:
    The Free/Pro/Team version of the same page leaves it out (§3.1). The REST schema
    lists the rule type but carries no plan note. The epic should **keep caller stubs**
    as the gate mechanism unless the disabled test ruleset in §8 succeeds.
-3. **All three bypass actors work in org rulesets** (§3.2): `OrganizationAdmin`, the
-   Dependabot auto-merge App (Integration `3167543`), and the release-manager App
-   (Integration `4193127`). The `actor_type` values carry over unchanged.
+3. **All three bypass actors are valid org-ruleset actor types** (§3.2):
+   `OrganizationAdmin`, the Dependabot auto-merge App (Integration `3167543`), and the
+   release-manager App (Integration `4193127`). Whether each one actually bypasses an
+   org ruleset is **not yet verified** (§8). The `actor_type` values carry over unchanged.
 4. **Org and repo rulesets add up, and the stricter rule wins** (§3.3). No ruleset
    has a priority. Migration must therefore **delete** the replicated repo copies
    after the org ruleset is active. Leaving them is harmless but creates drift, and
@@ -131,6 +132,22 @@ What this means for the migration:
 - **Cutover order:** create the org ruleset, confirm it shows on each repo via
   `includes_parents=true`, then delete the repo copy. Deleting first would briefly
   leave the repo unprotected.
+- **Preserve repo-specific add-ons first.** `empower-personal-dashboard`'s
+  `code-quality` carries an extra required context, `mutation (all)`, that the org
+  baseline lacks. Before deleting that repo copy, create the repo-level add-on ruleset
+  holding `mutation (all)` and verify it is active on the repo. Otherwise the cutover
+  silently drops the check.
+- **Applier lookup during overlap.** `ruleset_id_by_name` in
+  `scripts/apply-rulesets.sh` lists `repos/<repo>/rulesets` without filtering on
+  `source_type`. GitHub includes parent (org) rulesets in that list by default, so
+  while a repo copy and an org copy of the same name coexist it can emit two ids.
+  `apply_one` then builds `repos/<repo>/rulesets/<id>` from a two-line value and the
+  request fails, so the scheduled self-heal reports the `rulesets` step as failed for
+  that repo. Before the first org ruleset goes active, the migration must (a) make the
+  lookup resolve to a single **repo-owned** ruleset (`includes_parents=false` or a
+  `source_type == "Repository"` filter), and (b) change the applier so that, for names
+  now owned by an org ruleset, a missing repo copy is **not** recreated. Without (b),
+  the next self-heal run re-creates every repo copy just deleted.
 
 ---
 
@@ -172,8 +189,14 @@ Source: `gh repo list combsmith` (22 repos), then
 | `broodminder-data` | 18452224 | 18481703 | 18452275 ⚠ | — |
 | `worldchest` | 25509353 | 25509355 | — | — |
 
-**Total to replace: 31 repo rulesets.** That is 13 `code-quality`, 13 `pr-quality`,
-4 `release-channel-tags`, and 1 `nosonar-marker-gate`. The `duplicate-decl-gate`
+**Total to replace: 28 repo rulesets** (13 `code-quality`, 13 `pr-quality`, 2
+`release-channel-tags` on `.github` and `.github-private`, and 1 `nosonar-marker-gate`).
+The two non-meta `release-channel-tags` rulesets (`incubator` 18834183 and
+`broodminder-data` 18452275) are **not counted**: the org tag ruleset in §6 targets only
+`.github` and `.github-private`, so it can neither replace nor be verified on them. They
+use an older shape (§5.1 drift table). **Open decision for the migration story:** retain
+them as repo-level rulesets, or widen the org target and bring them to the canonical
+shape. Until decided, leave them in place. The `duplicate-decl-gate`
 ruleset defined in `standards/rulesets/` is **not live on any repo**.
 
 Rule shapes (all target `~DEFAULT_BRANCH` unless noted, all with std bypass):
@@ -216,7 +239,9 @@ cutover, because "all repos" targeting would include it automatically.
 - `software-factory-canary-moved` (private): no rulesets.
 - Five GHSA temporary private forks (`*-ghsa-*`): `404`, as expected. The applier's
   `classify_fleet_repos` already skips them. Org rulesets with name targeting should
-  **exclude `*-ghsa-*`** to match.
+  exclude the GHSA identifier shape (§6). A name pattern cannot reproduce the
+  applier's extra checks (private, issues disabled, parent repo exists), so it is only
+  an approximation.
 
 ---
 
@@ -237,13 +262,18 @@ targeting would first need a property defined and populated on every repo.
 
 | Org ruleset | `conditions.repository_name` | `ref_name` |
 |---|---|---|
-| `pr-quality`, `code-quality` (fleet) | `include: ["~ALL"]`, `exclude: ["software-factory", "software-factory-canary", "*-ghsa-*"]` | `~DEFAULT_BRANCH` |
+| `pr-quality`, `code-quality` (fleet) | `include: ["~ALL"]`, `exclude: ["software-factory", "software-factory-canary", "*-ghsa-????-????-????"]` | `~DEFAULT_BRANCH` |
 | `release-channel-tags` (meta-repos) | `include: [".github", ".github-private"]` | `refs/tags/**` |
 | `duplicate-decl-gate` (meta-repos) | `include: [".github", ".github-private"]` | `~DEFAULT_BRANCH` |
 | `nosonar-marker-gate` | `include: [".github"]` | `~DEFAULT_BRANCH` |
 
-The `exclude` list is the same as `FLEET_EXCLUDE` plus the GHSA filter, so the
-fleet/meta split stays identical to what `apply-rulesets.sh` enforces now.
+The `exclude` list is `FLEET_EXCLUDE` plus a GHSA-shaped pattern. The bare `*-ghsa-*`
+glob is deliberately **not** used: it would also drop legitimate repos such as
+`project-ghsa-migration`, which the applier still treats as fleet repos. The applier
+classifies a GHSA fork only when the name ends in `-ghsa-` plus three 4-character
+groups, the repo is private, issues are off, and the parent repo exists. A name pattern
+checks only the first condition, so it is an approximation of the applier, not an exact
+match. Re-check that no real repo matches before cutover.
 
 **Later option:** define a single-select custom property (for example `fleet-tier`:
 `fleet` / `meta` / `excluded`) and switch conditions to `repository_property`. New
@@ -303,5 +333,11 @@ org owner should run them and append the results here.
 
    Look up the repository id with `gh api repos/combsmith/.github --jq .id`. Do not
    type it from memory.
-2. **Custom-property schema:** `gh api /orgs/combsmith/properties/schema`. This
+2. **Bypass probe (decisive for §2.3).** Schema validity does not prove an actor can
+   bypass. On a throwaway repo, create an **active** org ruleset that blocks direct
+   pushes and deletion of a probe branch, with `OrganizationAdmin`, Integration
+   `3167543`, and Integration `4193127` on the bypass list. Confirm each actor can
+   push to or delete the probe branch, and that a non-bypass actor is blocked. Delete
+   the probe ruleset afterwards. Do not rely on bypass in the cutover until this passes.
+3. **Custom-property schema:** `gh api /orgs/combsmith/properties/schema`. This
    confirms no properties are defined (§6).
