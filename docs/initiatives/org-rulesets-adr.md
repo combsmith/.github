@@ -55,10 +55,10 @@ That premise is now out of date:
    has a priority. Migration must therefore **delete** the replicated repo copies
    after the org ruleset is active. Leaving them is harmless but creates drift, and
    a repo copy can never loosen the org rule. **Critical pre-cutover requirements:**
-   (a) preserve `empower-personal-dashboard`'s repo-specific add-on (`mutation (all)` check) 
-   before deleting its `code-quality` repo ruleset, or the cutover silently drops a required 
-   check; (b) fix the applier's `ruleset_id_by_name` and self-heal logic before the first 
-   org ruleset goes active, or the scheduled self-heal will fail and re-create deleted repo 
+   (a) preserve `empower-personal-dashboard`'s repo-specific add-on (`mutation (all)` check)
+   before deleting its `code-quality` repo ruleset, or the cutover silently drops a required
+   check; (b) fix the applier's `ruleset_id_by_name` and self-heal logic before the first
+   org ruleset goes active, or the scheduled self-heal will fail and re-create deleted repo
    copies. Both are documented in detail in §3.3.
 5. **Targeting:** use **repository name patterns** for now (§6). That means
    "all repos minus the excluded list" for the fleet and an explicit
@@ -106,8 +106,8 @@ owners … Teams … GitHub Apps … Dependabot"*.
 | release-manager App | `{"actor_type":"Integration","actor_id":4193127,…}` | **Yes**: same as above |
 
 The bypass JSON in `standards/rulesets/*.json` can therefore be posted to
-`/orgs/combsmith/rulesets` as it is. **However, schema validity does not confirm 
-functional bypass** — whether each actor actually bypasses an org ruleset must be 
+`/orgs/combsmith/rulesets` as it is. **However, schema validity does not confirm
+functional bypass** — whether each actor actually bypasses an org ruleset must be
 verified empirically before the migration (§8, bypass probe).
 
 ### 3.3 How org and repo rulesets combine
@@ -342,9 +342,13 @@ org owner should run them and append the results here.
    type it from memory.
 2. **Bypass probe (decisive for §2.3).** Schema validity does not prove an actor can
    bypass. On a throwaway repo, create an **active** org ruleset that blocks direct
-   pushes and deletion of a probe branch, with `OrganizationAdmin`, Integration
-   `3167543`, and Integration `4193127` on the bypass list. Confirm each actor can
-   push to or delete the probe branch, and that a non-bypass actor is blocked. Delete
-   the probe ruleset afterwards. Do not rely on bypass in the cutover until this passes.
+   pushes and deletion of a probe branch, and blocks updates and deletion of a probe
+   tag under `refs/tags/**`, with `OrganizationAdmin`, Integration `3167543`, and
+   Integration `4193127` on the bypass list. Confirm each actor can push to or delete
+   the probe branch. Confirm the release-manager App token can update the probe tag
+   with `PATCH repos/<repo>/git/refs/tags/<probe-tag>`, the call `canary-rollout.sh`
+   uses to promote channel tags. Confirm a non-bypass actor is blocked for both
+   operations. Delete the probe ruleset afterwards. Do not rely on bypass in the
+   cutover until this passes.
 3. **Custom-property schema:** `gh api /orgs/combsmith/properties/schema`. This
    confirms no properties are defined (§6).
