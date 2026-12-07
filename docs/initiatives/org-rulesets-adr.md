@@ -54,7 +54,12 @@ That premise is now out of date:
 4. **Org and repo rulesets add up, and the stricter rule wins** (§3.3). No ruleset
    has a priority. Migration must therefore **delete** the replicated repo copies
    after the org ruleset is active. Leaving them is harmless but creates drift, and
-   a repo copy can never loosen the org rule.
+   a repo copy can never loosen the org rule. **Critical pre-cutover requirements:**
+   (a) preserve `empower-personal-dashboard`'s repo-specific add-on (`mutation (all)` check) 
+   before deleting its `code-quality` repo ruleset, or the cutover silently drops a required 
+   check; (b) fix the applier's `ruleset_id_by_name` and self-heal logic before the first 
+   org ruleset goes active, or the scheduled self-heal will fail and re-create deleted repo 
+   copies. Both are documented in detail in §3.3.
 5. **Targeting:** use **repository name patterns** for now (§6). That means
    "all repos minus the excluded list" for the fleet and an explicit
    `.github` / `.github-private` include for the meta-repo rulesets. Custom
@@ -101,7 +106,9 @@ owners … Teams … GitHub Apps … Dependabot"*.
 | release-manager App | `{"actor_type":"Integration","actor_id":4193127,…}` | **Yes**: same as above |
 
 The bypass JSON in `standards/rulesets/*.json` can therefore be posted to
-`/orgs/combsmith/rulesets` as it is.
+`/orgs/combsmith/rulesets` as it is. **However, schema validity does not confirm 
+functional bypass** — whether each actor actually bypasses an org ruleset must be 
+verified empirically before the migration (§8, bypass probe).
 
 ### 3.3 How org and repo rulesets combine
 
@@ -189,7 +196,7 @@ Source: `gh repo list combsmith` (22 repos), then
 | `broodminder-data` | 18452224 | 18481703 | 18452275 ⚠ | — |
 | `worldchest` | 25509353 | 25509355 | — | — |
 
-**Total to replace: 28 repo rulesets** (13 `code-quality`, 13 `pr-quality`, 2
+**Total to replace: 29 repo rulesets** (13 `code-quality`, 13 `pr-quality`, 2
 `release-channel-tags` on `.github` and `.github-private`, and 1 `nosonar-marker-gate`).
 The two non-meta `release-channel-tags` rulesets (`incubator` 18834183 and
 `broodminder-data` 18452275) are **not counted**: the org tag ruleset in §6 targets only
