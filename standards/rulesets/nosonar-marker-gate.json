@@ -28,7 +28,7 @@
       "type": "required_status_checks",
       "parameters": {
         "required_status_checks": [
-          {"context": "nosonar-marker-gate"}
+          {"context": "nosonar-marker-gate / nosonar-marker-gate"}
         ],
         "strict_required_status_checks_policy": true,
         "do_not_enforce_on_create": false
