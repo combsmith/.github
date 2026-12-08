@@ -29,6 +29,15 @@ set -euo pipefail
 # Rulesets live ON each repo: editing a JSON here changes the desired state, not any
 # live ruleset, until this applier runs.
 #
+# Org mode (--org, #1667): applies each JSON once at /orgs/$ORG/rulesets instead of
+# copying it onto every repo. Which repos an org ruleset covers is part of the JSON:
+# conditions.repository_name (or repository_property / repository_id), following the
+# name patterns in docs/initiatives/org-rulesets-adr.md §6 — fleet-wide for
+# pr-quality and code-quality, meta-repos only for release-channel-tags,
+# duplicate-decl-gate and nosonar-marker-gate. A JSON without targeting is refused.
+# Repo-level rulesets only take ref_name, so the repo modes strip those org-only
+# conditions (repo_payload) and send exactly what they sent before.
+#
 # Default set: with NO ruleset name, only the FLEET_RULESETS allowlist (code-quality,
 # pr-quality) is applied — NOT every *.json in the dir. standards/rulesets/ also holds
 # release-channel-tags.json (a tag ruleset protecting the reusable-hosting meta-repos'
@@ -40,10 +49,14 @@ set -euo pipefail
 #   GH_TOKEN=<admin> ./scripts/apply-rulesets.sh <repo-name>       [--dry-run]   # bare name → $ORG/<name>
 #   GH_TOKEN=<admin> ./scripts/apply-rulesets.sh --all             [--dry-run]   # every non-archived org repo,
 #                                                                                 # minus GHSA forks and FLEET_EXCLUDE
+#   GH_TOKEN=<owner> ./scripts/apply-rulesets.sh --org             [--dry-run] [<name>...]
+#                                                                  # once at /orgs/$ORG/rulesets; no name →
+#                                                                  # every JSON in RULESETS_DIR
 #
 # Env:
-#   GH_TOKEN       token with administration:write on the target repo(s) (required for writes)
-#   ORG            org for --all and bare repo names (default: combsmith)
+#   GH_TOKEN       token with administration:write on the target repo(s) (required for writes);
+#                  --org needs an org owner token (admin:org)
+#   ORG            org for --all, --org and bare repo names (default: combsmith)
 #   RULESETS_DIR   directory of ruleset JSONs (default: <repo-root>/standards/rulesets)
 #   DRY_RUN        "true" → print intent, make no write calls
 
@@ -59,11 +72,14 @@ DRY_RUN="${DRY_RUN:-false}"
 # wide — it is applied only when named explicitly (e.g. `--repo <meta> release-channel-tags`).
 readonly FLEET_RULESETS=(code-quality pr-quality)
 
-# Repos --all leaves alone. They have no dependency-audit workflow, so the
-# code-quality ruleset's required `dependency-audit / Audit gate` check would
-# never report and would block every merge; they keep their existing rulesets.
+# Repos --all leaves alone, because a code-quality required check would never
+# report there and would block every merge. They keep their existing rulesets.
+#   software-factory, software-factory-canary: no dependency-audit workflow
+#     (`dependency-audit / Audit gate`).
+#   software-factory-control-room: no sonarcloud.yml (`SonarCloud`); it is a
+#     derived public history repo with no pr-quality/code-quality today (#1668).
 # An explicit --repo still applies to them.
-readonly FLEET_EXCLUDE=(software-factory software-factory-canary)
+readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room)
 
 # The code-scanning threshold floor (cs_floor_payload): code-quality.json's
 # code_scanning rule is a minimum, so an update keeps any stricter live threshold.
@@ -100,12 +116,12 @@ read_declared_checks() {
 ruleset_id_by_name() {
   local repo="$1" name="$2"
   local output rc=0
-  output=$(gh api --paginate "repos/${repo}/rulesets" 2>/dev/null) && rc=0 || rc=$?
+  output=$(gh api --paginate "repos/${repo}/rulesets?includes_parents=false" 2>/dev/null) && rc=0 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     echo "::error::failed to fetch rulesets for ${repo} (exit code ${rc})" >&2
     return "$rc"
   fi
-  echo "$output" | jq -r --arg n "$name" 'if type=="array" then .[] else . end | select(.name==$n) | .id'
+  echo "$output" | jq -r --arg n "$name" 'if type=="array" then .[] else . end | select(.name==$n and (.source_type // "Repository") == "Repository") | .id'
 }
 
 # apply_one <repo> <json_file> — create or update the ruleset described by json_file.
@@ -195,13 +211,142 @@ _dry_run_declared() {
   echo "    [dry-run] adds the repo's declared required checks (${RC_DECLARED_PATH}): $(jq -r 'map("\(.context) (app \(.integration_id))") | join(", ")' <<< "$1")"
 }
 
+# The conditions that pick repositories. They only exist on org rulesets; the
+# repo-level rulesets API takes ref_name alone.
+readonly REPO_TARGETING_KEYS='["repository_name","repository_property","repository_id"]'
+
+# repo_payload <json_file> — echo the ruleset (compact JSON) without the org-only
+# repository conditions, i.e. the payload for a repo-level ruleset.
+repo_payload() {
+  jq -c --argjson k "$REPO_TARGETING_KEYS" \
+    'if (.conditions | type) == "object" then .conditions |= with_entries(select(.key as $x | $k | index($x) | not)) else . end' "$1"
+}
+
 # apply_repo <repo> <file...> — apply each ruleset file to one repo.
 apply_repo() {
   local repo="$1"; shift
   echo "[apply-rulesets] repo=${repo} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
+  local file rc=0 tmp
+  tmp="$(mktemp -d)"
+  for file in "$@"; do
+    # apply_one works from the repo-level form of the file (repository targeting
+    # stripped), so the repo modes send what they sent before #1667.
+    repo_payload "$file" > "${tmp}/$(basename "$file")" || {
+      echo "::error::failed to read ruleset file ${file}" >&2; rc=1; continue
+    }
+    apply_one "$repo" "${tmp}/$(basename "$file")" || rc=$?
+  done
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# ── org mode (--org, #1667) ───────────────────────────────────────────────────
+
+# org_payload <json_file> — echo the org ruleset payload: the file as is (compact
+# JSON). Fail when it carries no repository targeting: GitHub requires one on an
+# org ruleset, and a guess (e.g. all repos) could brick repos that do not produce
+# a required check.
+org_payload() {
+  local file="$1"
+  jq empty "$file" >/dev/null || return 1
+  jq -ce --argjson k "$REPO_TARGETING_KEYS" \
+    'select((.conditions | type) == "object" and (.conditions | keys | any(. as $x | $k | index($x))))' "$file" 2>/dev/null || {
+    echo "::error::${file} has no repository targeting (conditions.repository_name, repository_property or repository_id); not applying it as an org ruleset" >&2
+    return 1
+  }
+}
+
+# org_ruleset_id_by_name <name> — echo the id of the org's own ruleset of that name,
+# or empty. Fails when the list cannot be read or more than one matches.
+org_ruleset_id_by_name() {
+  local name="$1" output ids rc=0
+  output=$(gh api --paginate "orgs/${ORG}/rulesets") && rc=0 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "::error::failed to fetch org rulesets for ${ORG} (exit code ${rc})" >&2
+    return "$rc"
+  fi
+  ids="$(jq -r --arg n "$name" 'if type=="array" then .[] else . end
+    | select(.name == $n and (.source_type // "Organization") == "Organization") | .id' <<< "$output")" || {
+    echo "::error::failed to parse org rulesets for ${ORG}" >&2
+    return 1
+  }
+  if [[ "$(grep -c . <<< "$ids")" -gt 1 ]]; then
+    echo "::error::found $(grep -c . <<< "$ids") org rulesets named '${name}' in ${ORG} (ids $(paste -sd, <<< "$ids")); resolve the duplicate by hand" >&2
+    return 1
+  fi
+  printf '%s' "$ids"
+}
+
+# apply_org_one <json_file> — create or update the org ruleset described by json_file.
+apply_org_one() {
+  local file="$1" name id payload targeting id_rc=0
+  name="$(jq -r '.name' "$file")"
+  [[ -n "$name" && "$name" != "null" ]] || { echo "::error::$file has no .name" >&2; return 1; }
+  payload="$(org_payload "$file")" || return 1
+  id="$(org_ruleset_id_by_name "$name")" && id_rc=0 || id_rc=$?
+  if [[ "$id_rc" -ne 0 ]]; then
+    echo "::error::failed to resolve org ruleset ID for '${name}' in ${ORG}" >&2
+    return "$id_rc"
+  fi
+  targeting="$(jq -r --argjson k "$REPO_TARGETING_KEYS" \
+    '.conditions | to_entries | map(select(.key as $x | $k | index($x)) | "\(.key) \(.value | tojson)") | join("; ")' <<< "$payload")"
+
+  local body
+  body="$(mktemp)"
+  if [[ -n "$id" ]]; then
+    echo "  update org ruleset '${name}' (id ${id}) in ${ORG}"
+    # Same floor as the repo mode: keep a stricter live code_scanning threshold.
+    local live
+    live="$(gh api "orgs/${ORG}/rulesets/${id}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$live" || {
+      rm -f "$body"
+      echo "::error::failed to read org ruleset '${name}' (id ${id}) in ${ORG}; not updating it, so no stricter setting is lowered" >&2
+      return 1
+    }
+    cs_floor_payload <(printf '%s' "$payload") "$live" > "$body" || {
+      rm -f "$body"
+      echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
+      return 1
+    }
+    if [[ "$DRY_RUN" = "true" ]]; then
+      echo "    [dry-run] PUT orgs/${ORG}/rulesets/${id}"
+      echo "    [dry-run] targets ${targeting}"
+      if ! cmp -s <(jq -cS '[.rules[] | select(.type == "code_scanning")]' <<< "$payload") \
+                  <(jq -cS '[.rules[] | select(.type == "code_scanning")]' "$body"); then
+        echo "    [dry-run] keeps the live, stricter code_scanning thresholds: $(jq -c '[.rules[] | select(.type == "code_scanning") | .parameters.code_scanning_tools[]]' "$body")"
+      fi
+      rm -f "$body"
+      return 0
+    fi
+    gh api --method PUT "orgs/${ORG}/rulesets/${id}" --input "$body" >/dev/null || {
+      rm -f "$body"
+      echo "::error::failed to update org ruleset '${name}' in ${ORG}" >&2
+      return 1
+    }
+  else
+    echo "  create org ruleset '${name}' in ${ORG}"
+    if [[ "$DRY_RUN" = "true" ]]; then
+      echo "    [dry-run] POST orgs/${ORG}/rulesets"
+      echo "    [dry-run] targets ${targeting}"
+      rm -f "$body"
+      return 0
+    fi
+    printf '%s\n' "$payload" > "$body"
+    gh api --method POST "orgs/${ORG}/rulesets" --input "$body" >/dev/null || {
+      rm -f "$body"
+      echo "::error::failed to create org ruleset '${name}' in ${ORG}" >&2
+      return 1
+    }
+  fi
+  rm -f "$body"
+  return 0
+}
+
+# apply_org <file...> — apply each ruleset file once at the org level.
+apply_org() {
+  echo "[apply-rulesets] org=${ORG} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
   local file rc=0
   for file in "$@"; do
-    apply_one "$repo" "$file" || rc=$?
+    apply_org_one "$file" || rc=$?
   done
   return "$rc"
 }
@@ -235,9 +380,10 @@ resolve_repo() {
   case "$1" in */*) printf '%s' "$1" ;; *) printf '%s/%s' "$ORG" "$1" ;; esac
 }
 
-# main — parse arguments (--repo, --all, --dry-run) and apply rulesets to target repo(s).
+# main — parse arguments (--repo, --all, --org, --dry-run) and apply rulesets to
+# the target repo(s) or, with --org, once at the org level.
 main() {
-  local target="" all=false
+  local target="" all=false org=false
   local names=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -245,16 +391,23 @@ main() {
         [[ "$#" -ge 2 ]] || { echo "::error::--repo requires a value" >&2; return 2; }
         target="$2"; shift 2 ;;
       --all)     all=true; shift ;;
+      --org)     org=true; shift ;;
       --dry-run) DRY_RUN=true; shift ;;
       --*)       echo "::error::unknown flag: $1" >&2; return 2 ;;
       *)
         # A bare token is the target repo (back-compat with the retired applier's
         # positional <repo-name>) unless --repo/--all already set it, in which case
         # remaining bare tokens filter which ruleset names to apply.
-        if [[ -z "$target" ]] && [[ "$all" = false ]]; then target="$1"; else names+=("$1"); fi
+        # --org takes no repo, so its bare tokens are always ruleset names.
+        if [[ -z "$target" ]] && [[ "$all" = false ]] && [[ "$org" = false ]]; then target="$1"; else names+=("$1"); fi
         shift ;;
     esac
   done
+
+  if [[ "$org" = true ]] && { [[ -n "$target" ]] || [[ "$all" = true ]]; }; then
+    echo "::error::--org and --repo/--all/a repo argument are mutually exclusive" >&2
+    return 2
+  fi
 
   gh auth status >/dev/null 2>&1 || { echo "::error::GitHub authentication failed — set GH_TOKEN or run 'gh auth login'" >&2; return 1; }
   [[ -d "$RULESETS_DIR" ]] || { echo "::error::rulesets dir not found: $RULESETS_DIR" >&2; return 1; }
@@ -262,6 +415,14 @@ main() {
   # Select the ruleset files: the named ones, else the fleet allowlist (NOT every
   # *.json — that would sweep release-channel-tags fleet-wide; see FLEET_RULESETS).
   local files=()
+  if [[ "$org" = true ]] && [[ "${#names[@]}" -eq 0 ]]; then
+    # Org mode: every JSON, since each carries its own repository targeting.
+    local f
+    for f in "${RULESETS_DIR}"/*.json; do
+      [[ -f "$f" ]] && names+=("$(basename "$f" .json)")
+    done
+    [[ "${#names[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
+  fi
   if [[ "${#names[@]}" -eq 0 ]]; then names=("${FLEET_RULESETS[@]}"); fi
   local n
   for n in "${names[@]}"; do
@@ -269,6 +430,12 @@ main() {
       || { echo "::error::no ruleset file ${n}.json in ${RULESETS_DIR}" >&2; return 1; }
   done
   [[ "${#files[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
+
+  if [[ "$org" = true ]]; then
+    apply_org "${files[@]}" || { echo "::error::failed to apply one or more org rulesets in ${ORG}" >&2; return 1; }
+    echo "[apply-rulesets] done (${#files[@]} org ruleset(s))"
+    return 0
+  fi
 
   if [[ "$all" = true ]]; then
     [[ -z "$target" ]] || { echo "::error::--all and a repo argument are mutually exclusive" >&2; return 2; }
@@ -287,7 +454,7 @@ main() {
         apply)    repos+=("$repo") ;;
         archived) ;;
         ghsa)     echo "[apply-rulesets] skip ${ORG}/${repo}: GHSA temporary private fork" ;;
-        excluded) echo "[apply-rulesets] skip ${ORG}/${repo}: in FLEET_EXCLUDE (no dependency-audit workflow)" ;;
+        excluded) echo "[apply-rulesets] skip ${ORG}/${repo}: in FLEET_EXCLUDE (a code-quality required check would never report)" ;;
       esac
     done <<< "$classified"
     [[ "${#repos[@]}" -gt 0 ]] || { echo "::error::no repositories found in ${ORG} — check GH_TOKEN" >&2; return 1; }
@@ -299,12 +466,13 @@ main() {
     return 0
   fi
 
-  [[ -n "$target" ]] || { echo "::error::usage: $0 --repo owner/repo | <repo-name> | --all  [--dry-run] [<name>...]" >&2; return 2; }
+  [[ -n "$target" ]] || { echo "::error::usage: $0 --repo owner/repo | <repo-name> | --all | --org  [--dry-run] [<name>...]" >&2; return 2; }
   apply_repo "$(resolve_repo "$target")" "${files[@]}"
   echo "[apply-rulesets] done (${#files[@]} ruleset(s))"
 }
 
-# Source-guard: tests source this to exercise ruleset_id_by_name / apply_one.
+# Source-guard: tests source this to exercise ruleset_id_by_name / apply_one /
+# repo_payload / org_payload / org_ruleset_id_by_name.
 if [[ "${BASH_SOURCE[0]:-$0}" = "$0" ]]; then
   main "$@"
 fi
