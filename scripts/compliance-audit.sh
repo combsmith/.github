@@ -111,7 +111,9 @@ ISSUES_EXISTING=0
 ISSUES_REMOVED=0
 ISSUES_RETRIGGERED=0
 
-REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml)
+REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml nosonar-marker-gate.yml)
+# nosonar-marker-gate.yml became required org-wide when it rolled out to the
+# fleet (#1670). It is a RING-pinned thin caller of the #1669 reusable.
 # feature-ideation.yml, pr-auto-review.yml, and initiative-driver.yml were
 # promoted to required org-wide in #844 (previously feature-ideation was
 # bmad-method-conditional and the other two were optional/pin-checked-if-present).
@@ -2278,6 +2280,7 @@ check_centralized_workflow_stubs() {
   local centralized=(
     "auto-rebase.yml:auto-rebase-reusable:RING"
     "dependency-audit.yml:dependency-audit-reusable:RING"
+    "nosonar-marker-gate.yml:nosonar-marker-gate-reusable:RING"
     "dependabot-automerge.yml:dependabot-automerge-reusable:RING"
     "dependabot-rebase.yml:dependabot-rebase-reusable:RING"
     "agent-shield.yml:agent-shield-reusable:RING"
@@ -3235,7 +3238,7 @@ For a dry run to preview changes without applying: \`DRY_RUN=true GH_TOKEN=<admi
 gh api repos/${ORG}/.github/contents/standards/workflows/<template>.yml --jq '.content' | base64 -d > .github/workflows/<template>.yml
 \`\`\`
 
-Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-automerge.yml\`, \`dependabot-rebase.yml\`, \`dependency-audit.yml\`, \`feature-ideation.yml\`"
+Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-automerge.yml\`, \`dependabot-rebase.yml\`, \`dependency-audit.yml\`, \`feature-ideation.yml\`, \`nosonar-marker-gate.yml\`"
       ;;
     labels)
       remediation_steps="Run \`scripts/apply-repo-settings.sh ${repo}\` — it applies standard labels alongside settings:
