@@ -43,6 +43,7 @@ readonly RING_REUSABLES=(
   idea-enhancer
   idea-triage
   initiative-planner
+  nosonar-marker-gate
   persona-mention
   pr-auto-review
   pr-body-markers
