@@ -1472,7 +1472,11 @@ check_legacy_rulesets() {
     rs_name_cache["$rs_id"]="$rs_name"
     rs_org_cache["$rs_id"]=$(echo "$rs" | jq -r '.source_type == "Organization"' 2>/dev/null || echo "false")
 
-    if [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] || [[ "${rs_org_cache[$rs_id]}" = "true" ]]; then
+    # Only an actively enforced ruleset counts as replacement coverage: a
+    # disabled or evaluate-only one gates nothing, so deleting a legacy ruleset
+    # on its strength would drop the only real enforcement.
+    if { [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] || [[ "${rs_org_cache[$rs_id]}" = "true" ]]; } \
+      && jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
       local ctx
       ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?.context] | .[]' 2>/dev/null || echo "")
       [[ -n "$ctx" ]] && sanctioned_ctx+="$ctx"$'\n'
