@@ -178,9 +178,12 @@ snapshot its rules and compare them with the org JSON. The
 
 ```bash
 for r in .github .github-private; do
-  gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
-    --jq '.[] | select(.name == "release-channel-tags") | {name, rules: [.rules[].type] | sort}' \
-    > "$SNAP/$r.tags.before.json"
+  # The list endpoint returns summaries without `rules`: resolve the id, then fetch the ruleset.
+  id="$(gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
+    --jq '.[] | select(.name == "release-channel-tags" and .source_type == "Repository") | .id')"
+  [ -n "$id" ] || continue
+  gh api "repos/$ORG/$r/rulesets/$id" \
+    --jq '{name, rules: [.rules[].type] | sort}' > "$SNAP/$r.tags.before.json"
 done
 jq '{name, rules: [.rules[].type] | sort}' standards/rulesets/release-channel-tags.json
 ```
