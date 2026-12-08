@@ -61,9 +61,9 @@ if [ "${1:-}" = "api" ]; then
         exit 0
       fi
       exit 1 ;;
-    repos/*/markets)
+    repos/*/markets|repos/*/.github-private)
       # Repository-access probe in probe_agent_ingress (after a 404 on agent-ingress).
-      printf 'markets\n'; exit 0 ;;
+      printf '%s\n' "${2##*/}"; exit 0 ;;
   esac
 fi
 printf 'gh: unexpected call: %s %s\n' "$1" "$2" >&2
@@ -233,5 +233,60 @@ audit_stub_pin() {
   [ "$status" -eq 1 ]
   run bash -c 'source "$1" >/dev/null 2>&1; printf "%s\n" "${VERBATIM_STUB_WORKFLOWS[@]}"' _ "$AUDIT"
   run grep -qxF "$WF" <<< "$output"
+  [ "$status" -eq 1 ]
+}
+
+# ---------------------------------------------------------------------------
+# .github-private: opted in via SKIP_OVERRIDES, so the drift guards must reach it
+# even though it is in SKIP_REPOS (behavioural, not just config membership).
+# ---------------------------------------------------------------------------
+
+@test "deploy: opted-in .github-private with a pin-correct stub missing merge_group is re-synced" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  GH_CONTENT_B64="$(deployed nosonar-marker-gate/v1-next \
+    | grep -vE '^[[:space:]]+merge_group:' | b64)"; export GH_CONTENT_B64
+  install_gh_stub
+  run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo .github-private --workflow "$WF"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE "Would open PR for \.github-private .* $WF"
+}
+
+@test "deploy: opted-in .github-private with a compliant stub is left alone (control)" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  GH_CONTENT_B64="$(deployed nosonar-marker-gate/v1-next | b64)"; export GH_CONTENT_B64
+  install_gh_stub
+  run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo .github-private --workflow "$WF"
+  [ "$status" -eq 0 ]
+  run grep -qi 'Would open PR' <<< "$output"
+  [ "$status" -eq 1 ]
+}
+
+# audit_private_surface <stub-yaml>: run check_stub_surface_drift on .github-private.
+audit_private_surface() {
+  FIXTURE_B64=$(printf '%s' "$1" | base64 | tr -d '\n'); export FIXTURE_B64
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    ORG=combsmith
+    gh_api() {
+      case "$1" in
+        */contents/.github/workflows/nosonar-marker-gate.yml) printf "%s" "$FIXTURE_B64" ;;
+        *) return 1 ;;
+      esac
+    }
+    add_finding() { printf "FLAGGED:%s\n" "$3"; }
+    check_stub_surface_drift .github-private
+  ' _ "$AUDIT"
+}
+
+@test "audit: .github-private nosonar stub missing merge_group is flagged for on: drift" {
+  audit_private_surface "$(deployed nosonar-marker-gate/v1-next | grep -vE '^[[:space:]]+merge_group:')"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qx 'FLAGGED:stub-surface-drift-nosonar-marker-gate.yml-on'
+}
+
+@test "audit: .github-private compliant nosonar stub is not flagged (control)" {
+  audit_private_surface "$(deployed nosonar-marker-gate/v1-next)"
+  [ "$status" -eq 0 ]
+  run grep -q 'FLAGGED:' <<< "$output"
   [ "$status" -eq 1 ]
 }
