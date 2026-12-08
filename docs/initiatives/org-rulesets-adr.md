@@ -1,6 +1,8 @@
 # ADR: Organization Rulesets on the Team Plan — Capabilities and Fleet Inventory
 
-- **Status:** Proposed. The `workflows` probe returned 201 on 2026-12-07 (§8.1). Two items still need an org-owner token to confirm, see §8: the bypass probe and the custom-property schema. Enforcement of the `workflows` rule is not yet proven.
+- **Status:** Proposed. The `workflows` probe returned 201 on 2026-12-07 (§8.1).
+  The bypass probe and the custom-property schema still need an org-owner token (§8).
+  Enforcement of the `workflows` rule is not yet proven.
 - **Date:** 2026-12-07
 - **Epic:** [#1672](https://github.com/combsmith/.github/issues/1672)
 - **Story:** [#1666](https://github.com/combsmith/.github/issues/1666). This story only records the decision.
