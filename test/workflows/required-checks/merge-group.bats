@@ -43,7 +43,7 @@ PROVIDERS=(
   "agent-shield / AgentShield|agent-shield.yml|  agent-shield:"
   "dependency-audit / Audit gate|dependency-audit.yml|  dependency-audit:"
   "duplicate-decl-gate|duplicate-decl-gate.yml|  duplicate-decl-gate:"
-  "nosonar-marker-gate|nosonar-marker-gate.yml|  nosonar-marker-gate:"
+  "nosonar-marker-gate / nosonar-marker-gate|nosonar-marker-gate.yml|  nosonar-marker-gate:"
 )
 
 # For a reusable-workflow caller the right half of the context is a job name
@@ -52,6 +52,7 @@ PROVIDERS=(
 REUSABLE_JOB_NAMES=(
   "agent-shield / AgentShield|agent-shield-reusable.yml|    name: AgentShield"
   "dependency-audit / Audit gate|dependency-audit-reusable.yml|    name: Audit gate"
+  "nosonar-marker-gate / nosonar-marker-gate|nosonar-marker-gate-reusable.yml|    name: nosonar-marker-gate"
 )
 
 # Print the `merge_group:` trigger line ONLY when it is a direct child of the
