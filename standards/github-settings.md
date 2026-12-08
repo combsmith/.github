@@ -125,8 +125,11 @@ rules are deprecated — migrate existing classic rules to rulesets.
 
 ### Source of truth & repo boundary
 
-The codified ruleset JSONs are the source of truth for all rulesets;
-`scripts/apply-rulesets.sh` (and any org automation consuming it) applies them to each repo.
+The codified ruleset JSONs are the source of truth for all rulesets.
+`scripts/apply-rulesets.sh --org` applies each one **once, as an organization ruleset**
+at `/orgs/combsmith/rulesets`, and each file's `conditions.repository_name` picks the
+repos it covers (see [Org rulesets](#org-rulesets) below). The per-repo copies the
+applier used to make are retired.
 As **org-wide compliance policy they are owned by `combsmith/.github`**, and
 their canonical home is `standards/rulesets/`. Do **not** author rulesets in
 `combsmith/.github-private` — that repo is scoped to agents/skills and their
@@ -139,24 +142,56 @@ See the repo-boundary rule in [`AGENTS.md`](../AGENTS.md).
 > `standards/rulesets/` here — see
 > [combsmith/.github#575](https://github.com/combsmith/.github/issues/575).
 
-**`pr-quality` and `code-quality` are the only sanctioned rulesets.** Legacy
+**The sanctioned default-branch rulesets are `pr-quality` and `code-quality`, plus the
+targeted `duplicate-decl-gate` / `nosonar-marker-gate` and the per-repo
+`repo-required-checks` add-on** (see [Repo-declared required checks](#repo-declared-required-checks)).
+All except the add-on are org rulesets. Legacy
 `protect-branches` rulesets and ad-hoc `main` rulesets are deprecated: they
 duplicate protections and, because GitHub evaluates bypass eligibility per
 ruleset, they are a second place every bypass actor must be kept in sync (the
 trap that produced inconsistent `OrganizationAdmin` / `RepositoryAdmin` bypass
-state across the fleet). They MUST be migrated into the two sanctioned rulesets
+state across the fleet). They MUST be migrated into the sanctioned rulesets
 and removed. Deletion is only safe once every required status check the legacy
 ruleset carries is ALSO required by a sanctioned ruleset — otherwise deletion
 silently drops a merge gate. `check_legacy_rulesets()` in
 [`scripts/compliance-audit.sh`](../scripts/compliance-audit.sh) flags each
-legacy ruleset and reports the exact migration delta (checks to move into
-`code-quality` first, or "safe to delete").
+legacy ruleset and reports the exact migration delta (checks to declare in
+`.github/required-checks.json` first, or "safe to delete"). It never reports an org
+ruleset as legacy, because a repo admin cannot delete one. The checks an org ruleset
+requires count as covered.
 
-**Source of truth.** All ruleset JSONs — `pr-quality`, `code-quality`, and
-`release-channel-tags` — live in this repo at [`standards/rulesets/`](rulesets/).
-`.github` owns org-wide compliance policy (see [`AGENTS.md`](../AGENTS.md#organization-standards)
-for the repo-boundary rule, codified in #576). Run `apply-rulesets.sh` to converge each
-repo's live ruleset to the desired state documented here.
+**Source of truth.** All ruleset JSONs (`pr-quality`, `code-quality`,
+`release-channel-tags`, `duplicate-decl-gate`, `nosonar-marker-gate`) live in this repo
+at [`standards/rulesets/`](rulesets/). `.github` owns org-wide compliance policy (see
+[`AGENTS.md`](../AGENTS.md#organization-standards) for the repo-boundary rule, codified
+in #576). Run `apply-rulesets.sh --org` (org owner token) to converge the org rulesets
+to the desired state documented here.
+
+### Org rulesets
+
+`combsmith` is on GitHub **Team**, so rulesets are defined once at the org
+([org-rulesets ADR](../docs/initiatives/org-rulesets-adr.md), epic #1672). Org and repo
+rulesets on the same branch add up, and the stricter rule wins. A repo-level ruleset
+can therefore add to an org ruleset but never loosen it.
+
+| Org ruleset | Repos it covers (`conditions.repository_name`) |
+|-------------|-----------------------------------------------|
+| `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary` and GHSA temporary forks (`*-ghsa-????-????-????`) |
+| `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
+| `nosonar-marker-gate` | `.github` |
+
+- **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
+  repo's copy of the same name is deleted. `apply-rulesets.sh <repo>` (the weekly
+  `apply-repo-settings` self-heal) checks `GET repos/<repo>/rulesets?includes_parents=true`.
+  When an org ruleset of the same name applies, it does **not** recreate the repo copy.
+- **The one repo-level ruleset the applier still manages** is `repo-required-checks`,
+  which holds a repo's [declared checks](#repo-declared-required-checks).
+- **Cutover, verification and rollback** (apply → verify `rules/branches/<default>` →
+  delete copies) are in [`rulesets/README.md` § Cutover](rulesets/README.md#cutover-to-org-rulesets-1668).
+- **The audit reads org rulesets.** `check_rulesets` lists rulesets with
+  `includes_parents=true`, so an org `pr-quality` / `code-quality` counts as present.
+  When a repo copy and the org ruleset share a name, the audit checks the org one, and
+  its remediation is `apply-rulesets.sh --org <name>`.
 
 **Compliance check — contents, not just presence (#766).** The weekly audit does
 not merely verify that a ruleset with the right *name* exists.
@@ -230,6 +265,9 @@ GH_TOKEN=<admin-token> ./scripts/fix-ruleset-bypass.sh --all
 verifies that every ruleset targeting the default branch grants `bypass_mode:
 always` to both required actors, and flags the `Repository admin` role
 (`RepositoryRole` id 5) as a non-conforming substitute for `OrganizationAdmin`.
+GitHub shows an org ruleset's `bypass_actors` only to an org owner. When the audit
+token cannot see that list, the org ruleset is skipped rather than reported as
+missing an actor. `apply-rulesets.sh --org` applies the codified list.
 
 ### `pr-quality` — Standard Ruleset (All Repositories)
 
@@ -297,12 +335,11 @@ a fresh approval under the current CODEOWNERS.
 ### `code-quality` — Required Checks Ruleset (All Repositories)
 
 The **codified** [`standards/rulesets/code-quality.json`](rulesets/code-quality.json)
-is the source of truth for the required-check set; `apply-rulesets.sh` reads it and
-PUTs it to each repo. (The detection-based in-code builder that dynamically probed
+is the source of truth for the required-check set; `apply-rulesets.sh --org` applies it
+as the org `code-quality` ruleset. (The detection-based in-code builder that dynamically probed
 workflow files was **retired** in #580 — it diverged from this file.) The table below
-reconciles to `code-quality.json`; keep the two in sync. Note: `apply-rulesets.sh`
-manages only the `pr-quality` and `code-quality` branch rulesets — the
-`release-channel-tags` ruleset is managed in `.github-private` (see
+reconciles to `code-quality.json`; keep the two in sync. All ruleset JSONs, including
+`release-channel-tags`, live in `standards/rulesets/` (see
 [§Source of truth & repo boundary](#source-of-truth--repo-boundary)).
 
 #### Required Check Categories
@@ -366,22 +403,30 @@ takes effect once merged):
 - **`integration_id` is mandatory** — the GitHub App that must report the check
   (`15368` is GitHub Actions). Pinning the app means no other app or status can
   satisfy the gate.
-- **[`apply-rulesets.sh`](../scripts/apply-rulesets.sh) merges the declared
-  entries into `code-quality`** on every run, including the weekly
-  `apply-repo-settings` self-heal, after the codified contexts. A declared context
-  that is already codified keeps the codified entry. The merge is an **allowlist**:
+- **[`apply-rulesets.sh`](../scripts/apply-rulesets.sh) enforces the declared
+  entries** on every run, including the weekly `apply-repo-settings` self-heal. An
+  org ruleset is one payload for every repo, so it cannot carry them. While the org
+  `code-quality` applies to the repo, the applier keeps them in a repo-level
+  **`repo-required-checks`** ruleset. That ruleset targets the default branch, has
+  `code-quality`'s bypass actors and status-check settings, and holds only the declared
+  checks. The applier creates or updates it from the declaration, and deletes it once
+  nothing is declared beyond the codified contexts. A repo that still has its own
+  `code-quality` copy also gets the entries merged into it, after the codified contexts.
+  A declared context that is already codified keeps the codified entry. The merge is an **allowlist**:
   only declared entries are added, so a hand-added live context that is not declared
   is still converged away. Logic: [`scripts/lib/required-checks.sh`](../scripts/lib/required-checks.sh).
 - **Fail closed.** If the declaration cannot be read (anything but HTTP 404) or is
   invalid (unknown `version`, empty `context`, missing or non-integer
   `integration_id`, unknown key, duplicate context), the applier does **not** update
-  `code-quality` on that repo, so declared gates are never silently dropped.
+  `code-quality` or `repo-required-checks` on that repo, so declared gates are never
+  silently dropped.
 - **The compliance audit enforces it in reverse** (`check_declared_required_checks`):
-  a declared check that the live `code-quality` does not require, or requires from a
-  different app, is an error finding, as is an unreadable or invalid declaration.
-- **Do not add a separate ruleset** for extra checks. Only `pr-quality` and
-  `code-quality` are sanctioned; `check_legacy_rulesets()` flags any other
-  default-branch ruleset. A legacy ruleset's uncovered checks migrate into the
+  a declared check that neither the live `code-quality` nor `repo-required-checks`
+  requires, or that they require from a different app, is an error finding, as is an
+  unreadable or invalid declaration.
+- **Do not add a separate ruleset by hand** for extra checks. Declare them, and the
+  applier maintains `repo-required-checks`. `check_legacy_rulesets()` flags any other
+  repo-level default-branch ruleset. A legacy ruleset's uncovered checks migrate into the
   declaration, after which the ruleset is deleted.
 - **Only declare checks every PR produces.** Like the codified contexts, a declared
   context that no job reports blocks every PR in that repo.
@@ -499,7 +544,9 @@ finding):
 | `code-scanning-rule-unreadable` | The branch rules could not be read (fail closed; the repo is marked inconclusive) |
 | `code-scanning-rule-source-invalid` | `code-quality.json` carries no `code_scanning` rule (fail closed) |
 
-**Remediation.** `GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/<repo> code-quality`,
+**Remediation.** `GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality`
+for the org ruleset. A repo that still has its own `code-quality` copy uses
+`GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/<repo> code-quality`,
 or the weekly `apply-repo-settings` self-heal on repos that carry its stub. A
 repo that sets its own rulesets adds the rule to one of them at the floor or
 stricter.

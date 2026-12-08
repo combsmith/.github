@@ -858,12 +858,14 @@ check_rulesets() {
     default_branch="main"
   fi
 
-  # Fetch the full ruleset list once (id + name + everything). We need ids to
-  # pull each ruleset's bypass_actors below, so we cannot use --jq '.[].name'.
-  # Use --paginate so all rulesets are fetched regardless of page count, then
-  # reconstitute the per-page arrays into one flat array with jq -s '[.[]]'.
+  # Fetch the full ruleset list once (ids are needed for bypass_actors below),
+  # all pages, flattened with jq -s. includes_parents=true also lists the org
+  # rulesets that apply (source_type Organization; pr-quality / code-quality after
+  # the #1668 cutover). A disabled org ruleset enforces nothing (the rollback
+  # state), so it is dropped and cannot hide a missing repo ruleset.
   local rulesets_json
-  rulesets_json=$(gh_api --paginate "repos/$ORG/$repo/rulesets" 2>/dev/null | jq -s '[.[][]]' 2>/dev/null || echo "[]")
+  rulesets_json=$(gh_api --paginate "repos/$ORG/$repo/rulesets?includes_parents=true" 2>/dev/null \
+    | jq -s '[.[][] | select(.source_type != "Organization" or (.enforcement // "active") == "active")]' 2>/dev/null || echo "[]")
   [[ -z "$rulesets_json" ]] && rulesets_json="[]"
 
   local names
@@ -871,13 +873,13 @@ check_rulesets() {
 
   if ! grep -qx "pr-quality" <<< "$names"; then
     add_finding "$repo" "rulesets" "missing-pr-quality" "error" \
-      "Missing \`pr-quality\` repository ruleset" \
+      "Missing \`pr-quality\` ruleset: neither the org ruleset nor a repository ruleset of that name applies to this repo" \
       "standards/github-settings.md#pr-quality--standard-ruleset-all-repositories"
   fi
 
   if ! grep -qx "code-quality" <<< "$names"; then
     add_finding "$repo" "rulesets" "missing-code-quality" "error" \
-      "Missing \`code-quality\` repository ruleset (required status checks)" \
+      "Missing \`code-quality\` ruleset (required status checks): neither the org ruleset nor a repository ruleset of that name applies to this repo" \
       "standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories"
   fi
 
@@ -924,6 +926,29 @@ check_rulesets() {
 # Missing-by-name is already reported by check_rulesets (missing-pr-quality /
 # missing-code-quality); this check stays silent in that case to avoid double
 # reporting, and instead audits the contents of the rulesets that DO exist.
+
+# _ruleset_pick <rulesets_json> <name> — echo "<id> <source_type>" for the
+# ruleset of that name the audit checks, or nothing when none applies. While a
+# repo copy and the org ruleset of the same name both exist (the cutover overlap,
+# #1668), the org one is picked: it is the copy that remains, and the stricter of
+# the two is enforced anyway. Picking one keeps the id a single value.
+_ruleset_pick() {
+  jq -r --arg n "$2" '
+    [.[]? | select(.name == $n)]
+    | (map(select(.source_type == "Organization")) + map(select(.source_type != "Organization")))[0]
+    // empty
+    | "\(.id) \(.source_type // "Repository")"' <<< "$1" 2>/dev/null || true
+}
+
+# _ruleset_remedy <repo> <name> <source_type> — the apply-rulesets.sh command that
+# converges the ruleset: --org for an org ruleset (org owner token), else --repo.
+_ruleset_remedy() {
+  if [[ "$3" = "Organization" ]]; then
+    printf 'scripts/apply-rulesets.sh --org %s' "$2"
+  else
+    printf 'scripts/apply-rulesets.sh --repo %s/%s' "$ORG" "$1"
+  fi
+}
 
 # Codified ruleset name → the rule `type` whose parameters we audit.
 RULESET_CONTENT_SPECS=(
@@ -997,9 +1022,10 @@ _ruleset_contents_one() {
 
   # --- Resolve the live ruleset id by name ----------------------------------
   # Absence-by-name is already reported by check_rulesets; stay silent here.
-  local rs_id
-  rs_id=$(echo "$rulesets_json" | jq -r --arg n "$name" '.[]? | select(.name==$n) | .id' 2>/dev/null || echo "")
+  local rs_id rs_source remedy
+  read -r rs_id rs_source <<< "$(_ruleset_pick "$rulesets_json" "$name")"
   [[ -z "$rs_id" ]] && return 0
+  remedy=$(_ruleset_remedy "$repo" "$name" "$rs_source")
 
   # --- Fetch the full live ruleset (fail closed on error/invalid JSON) ------
   local rs
@@ -1024,7 +1050,7 @@ _ruleset_contents_one() {
     has_req_type=$(echo "$rs" | jq --arg t "$req_type" 'any(.rules[]?; .type==$t)' 2>/dev/null || echo "false")
     if [[ "$has_req_type" != "true" ]]; then
       add_finding "$repo" "rulesets" "ruleset-drift-$name-missing-rule-$req_type" "error" \
-        "Ruleset \`$name\` is missing required \`$req_type\` rule codified in \`standards/rulesets/$name.json\`; run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` to converge." \
+        "Ruleset \`$name\` is missing required \`$req_type\` rule codified in \`standards/rulesets/$name.json\`; run \`$remedy\` to converge." \
         "$std_ref"
     fi
   done <<< "$req_types"
@@ -1034,7 +1060,7 @@ _ruleset_contents_one() {
   has_rule=$(echo "$rs" | jq --arg t "$rtype" 'any(.rules[]?; .type==$t)' 2>/dev/null || echo "false")
   if [[ "$has_rule" != "true" ]]; then
     add_finding "$repo" "rulesets" "ruleset-drift-$name-missing-rule" "error" \
-      "Ruleset \`$name\` exists but no longer carries a \`$rtype\` rule, so every codified parameter is unenforced. The codified standard (\`standards/rulesets/$name.json\`) requires it; run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` to converge." \
+      "Ruleset \`$name\` exists but no longer carries a \`$rtype\` rule, so every codified parameter is unenforced. The codified standard (\`standards/rulesets/$name.json\`) requires it; run \`$remedy\` to converge." \
       "$std_ref"
     return 0
   fi
@@ -1058,7 +1084,7 @@ _ruleset_contents_one() {
     slug=$(printf '%s' "$param" | tr '[:upper:]' '[:lower:]' | tr ' /' '--' | tr -cd 'a-z0-9_-')
     [[ -z "$slug" ]] && slug="param"
     add_finding "$repo" "rulesets" "ruleset-drift-$name-$slug" "error" \
-      "Ruleset \`$name\` parameter \`$param\` has drifted from the codified standard: expected \`$expected\`, actual \`$actual\`. The codified JSON (\`standards/rulesets/$name.json\`) is the source of truth (#575/#580); run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` to converge." \
+      "Ruleset \`$name\` parameter \`$param\` has drifted from the codified standard: expected \`$expected\`, actual \`$actual\`. The codified JSON (\`standards/rulesets/$name.json\`) is the source of truth (#575/#580); run \`$remedy\` to converge." \
       "$std_ref"
   done <<< "$drift"
 }
@@ -1086,11 +1112,17 @@ _ruleset_contents_one() {
 #     finding is not closed on a check that did not run.
 CODE_SCANNING_STANDARD_REF="standards/github-settings.md#code-scanning-merge-protection-all-repositories"
 
+# The repo-level ruleset apply-rulesets.sh keeps a repo's declared checks in once
+# code-quality is an org ruleset (#1668; ADDON_RULESET there).
+ADDON_RULESET="repo-required-checks"
+
 # check_declared_required_checks <repo> <rulesets_json>
 # A repo may declare extra required status checks in .github/required-checks.json
 # (standards/github-settings.md#repo-declared-required-checks, #1410), which
-# apply-rulesets.sh merges into `code-quality`. Enforce the declaration in reverse:
-# every declared check must be live in code-quality, pinned to its declared app.
+# apply-rulesets.sh merges into a repo-level `code-quality`, or, once code-quality
+# is an org ruleset, into the repo-level `repo-required-checks` add-on. Enforce the
+# declaration in reverse: every declared check must be live in one of the two,
+# pinned to its declared app.
 # No declaration (HTTP 404) is the common case and produces nothing. Fail closed:
 # an unreadable or invalid declaration is a finding, never a pass.
 check_declared_required_checks() {
@@ -1143,25 +1175,29 @@ check_declared_required_checks() {
   [[ "$declared" = "[]" ]] && return 0
 
   # Absence of code-quality is reported by check_rulesets (missing-code-quality).
-  # The declared checks cannot be verified without it, so keep any open
+  # The declared checks cannot be verified without it (or the add-on), so keep any open
   # declared-required-check-missing-* issue open. Only a repo that declares
   # checks is marked: marking every repo without code-quality would hold back
   # issue auto-closure fleet-wide.
-  local rs_id
-  rs_id=$(echo "$rulesets_json" | jq -r '.[]? | select(.name=="code-quality") | .id' 2>/dev/null || echo "")
-  if [[ -z "$rs_id" ]]; then
+  # Every code-quality (org and repo copy, during the cutover overlap) and the
+  # add-on: their rules are pooled, so a declared check enforced by any passes.
+  local ids rs_id rs live='{"rules":[]}'
+  ids=$(jq -r --arg a "$ADDON_RULESET" '.[]? | select(.name == "code-quality" or .name == $a) | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
+  if [[ -z "$ids" ]]; then
     mark_repo_inconclusive "$repo"
     return 0
   fi
 
-  local rs
-  rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
-  # An unfetchable code-quality ruleset is already a finding from
-  # check_ruleset_contents; do not report it twice.
-  if [[ -z "$rs" ]] || ! echo "$rs" | jq empty >/dev/null 2>&1; then
-    mark_repo_inconclusive "$repo"
-    return 0
-  fi
+  for rs_id in $ids; do
+    rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
+    # An unfetchable code-quality ruleset is already a finding from
+    # check_ruleset_contents; do not report it twice.
+    if [[ -z "$rs" ]] || ! echo "$rs" | jq empty >/dev/null 2>&1; then
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+    live=$(jq -c --argjson rs "$rs" '.rules += ($rs.rules // [])' <<< "$live")
+  done
 
   local context want have slug
   while IFS=$'\t' read -r context want have; do
@@ -1173,9 +1209,9 @@ check_declared_required_checks() {
       have="it is pinned to app \`$have\`"
     fi
     add_finding "$repo" "rulesets" "declared-required-check-missing-$slug" "error" \
-      "\`$RC_DECLARED_PATH\` requires \`$context\` from app \`$want\`, but in the live \`code-quality\` ruleset $have. Run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` to converge." \
+      "\`$RC_DECLARED_PATH\` requires \`$context\` from app \`$want\`, but in the live \`code-quality\` / \`$ADDON_RULESET\` rulesets $have. Run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` to converge." \
       "$std_ref"
-  done < <(rc_missing_from_live "$declared" "$rs")
+  done < <(rc_missing_from_live "$declared" "$live")
 }
 
 # check_code_scanning_rule <repo> <default_branch>
@@ -1212,7 +1248,7 @@ check_code_scanning_rule() {
     return 0
   fi
 
-  local remedy="Run \`scripts/apply-rulesets.sh --repo $ORG/$repo code-quality\` (it adds the rule to \`code-quality\` and never lowers a stricter threshold); a repo that sets its own rulesets adds it to one of them at this floor or stricter."
+  local remedy="Run \`scripts/apply-rulesets.sh --org code-quality\` for the org ruleset, or \`scripts/apply-rulesets.sh --repo $ORG/$repo code-quality\` where the repo still has its own copy (either adds the rule to \`code-quality\` and never lowers a stricter threshold); a repo that sets its own rulesets adds it to one of them at this floor or stricter."
   local tool field want have
   while IFS=$'\t' read -r tool field want have || [[ -n "$tool" ]]; do
     [[ -z "$tool" ]] && continue
@@ -1282,6 +1318,14 @@ check_ruleset_bypass_actors() {
     ' 2>/dev/null || echo "false")
     [[ "$targets_default" != "true" ]] && continue
 
+    # GitHub returns bypass_actors only to a caller with write access to the
+    # ruleset; for an org ruleset that is an org owner. Without the field the
+    # list is unknown, not empty, so do not report a missing actor (#1668).
+    # apply-rulesets.sh --org applies the codified bypass list.
+    if jq -e '.source_type == "Organization" and (has("bypass_actors") | not)' >/dev/null 2>&1 <<< "$rs"; then
+      continue
+    fi
+
     local rs_name
     rs_name=$(echo "$rs" | jq -r '.name' 2>/dev/null || echo "ruleset-$rs_id")
     # Stable, filesystem/label-safe slug for the finding id so findings don't
@@ -1339,10 +1383,15 @@ check_ruleset_bypass_actors() {
 # ---------------------------------------------------------------------------
 # Check: Legacy / non-sanctioned rulesets on the default branch
 # ---------------------------------------------------------------------------
-# `pr-quality` and `code-quality` are the ONLY sanctioned rulesets
-# (standards/github-settings.md § Repository Rulesets). Classic
+# The sanctioned rulesets are the codified ones that target a default branch
+# (`pr-quality`, `code-quality`, `nosonar-marker-gate`, `duplicate-decl-gate`) and
+# the `repo-required-checks` add-on that apply-rulesets.sh keeps a repo's declared
+# checks in once code-quality is an org ruleset (#1668)
+# (standards/github-settings.md § Repository Rulesets). Org rulesets are never
+# reported here: a repo admin cannot delete them, and their required checks count
+# as covered. Classic
 # `protect-branches` rules and ad-hoc `main` rulesets are deprecated and MUST be
-# migrated into the two sanctioned rulesets and deleted. A leftover legacy
+# migrated into the sanctioned rulesets and deleted. A leftover legacy
 # ruleset is drift: it duplicates protections, and — because GitHub evaluates
 # bypass per-ruleset — it is a second place every bypass actor must be kept in
 # sync (the exact trap that produced the inconsistent OrganizationAdmin /
@@ -1353,7 +1402,7 @@ check_ruleset_bypass_actors() {
 # drops a merge gate. This check computes that migration delta and reports it so
 # remediation is deterministic: "safe to delete" vs the exact checks to migrate
 # first.
-SANCTIONED_RULESETS=("pr-quality" "code-quality" "nosonar-marker-gate")
+SANCTIONED_RULESETS=("pr-quality" "code-quality" "nosonar-marker-gate" "duplicate-decl-gate" "$ADDON_RULESET")
 
 check_legacy_rulesets() {
   local repo="$1" default_branch="$2" rulesets_json="$3"
@@ -1384,6 +1433,7 @@ check_legacy_rulesets() {
   local sanctioned_ctx=""        # newline-separated contexts
   declare -A rs_cache=()         # rs_id -> full JSON (only default-branch ones)
   declare -A rs_name_cache=()    # rs_id -> name
+  declare -A rs_org_cache=()     # rs_id -> "true" for an org ruleset
   local rs_id rs targets rs_name
   for rs_id in $ids; do
     rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
@@ -1394,8 +1444,9 @@ check_legacy_rulesets() {
     rs_name=$(echo "$rs" | jq -r '.name' 2>/dev/null || echo "ruleset-$rs_id")
     rs_cache["$rs_id"]="$rs"
     rs_name_cache["$rs_id"]="$rs_name"
+    rs_org_cache["$rs_id"]=$(echo "$rs" | jq -r '.source_type == "Organization"' 2>/dev/null || echo "false")
 
-    if [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]]; then
+    if [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] || [[ "${rs_org_cache[$rs_id]}" = "true" ]]; then
       local ctx
       ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?.context] | .[]' 2>/dev/null || echo "")
       [[ -n "$ctx" ]] && sanctioned_ctx+="$ctx"$'\n'
@@ -1408,6 +1459,7 @@ check_legacy_rulesets() {
   for rs_id in "${!rs_cache[@]}"; do
     rs_name="${rs_name_cache[$rs_id]}"
     [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] && continue
+    [[ "${rs_org_cache[$rs_id]}" = "true" ]] && continue
 
     rs="${rs_cache[$rs_id]}"
     local slug
@@ -1426,13 +1478,13 @@ check_legacy_rulesets() {
 
     local migrate_note
     if [[ -n "$uncovered" ]]; then
-      migrate_note="**Migrate before deleting** — these required checks are not yet required by \`pr-quality\` or \`code-quality\`, so deleting this ruleset would drop them as merge gates: ${uncovered}Declare them in \`$RC_DECLARED_PATH\` (each with its \`integration_id\`) so \`scripts/apply-rulesets.sh\` merges them into \`code-quality\`, then delete this ruleset."
+      migrate_note="**Migrate before deleting** — these required checks are not yet required by a sanctioned or org ruleset, so deleting this ruleset would drop them as merge gates: ${uncovered}Declare them in \`$RC_DECLARED_PATH\` (each with its \`integration_id\`) so \`scripts/apply-rulesets.sh\` merges them into \`code-quality\` (or the \`$ADDON_RULESET\` add-on once code-quality is an org ruleset), then delete this ruleset."
     else
       migrate_note="Every required check it carries is already required by a sanctioned ruleset, so it is **safe to delete** (e.g. \`gh api -X DELETE repos/$ORG/$repo/rulesets/$rs_id\`)."
     fi
 
     add_finding "$repo" "rulesets" "legacy-ruleset-$slug" "error" \
-      "Legacy ruleset \`$rs_name\` (id $rs_id) targets the default branch. Only \`pr-quality\` and \`code-quality\` are sanctioned; classic \`protect-branches\` / ad-hoc \`main\` rulesets are deprecated and must be migrated into the two sanctioned rulesets and removed (a duplicate ruleset is a second place every bypass actor must be kept in sync). $migrate_note" \
+      "Legacy ruleset \`$rs_name\` (id $rs_id) targets the default branch. Only the sanctioned rulesets (${SANCTIONED_RULESETS[*]}) and org rulesets belong there; classic \`protect-branches\` / ad-hoc \`main\` rulesets are deprecated and must be migrated into the two sanctioned rulesets and removed (a duplicate ruleset is a second place every bypass actor must be kept in sync). $migrate_note" \
       "$std_ref"
   done
 }

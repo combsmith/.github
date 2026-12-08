@@ -23,13 +23,22 @@ weekly compliance audit (`check_ruleset_bypass_actors()` and
 > without waiting for the cron, dispatch it: `gh workflow run "Apply repo settings"
 > --repo combsmith/<repo>`. This runbook remains the path for **bypass-actor**
 > and **legacy-ruleset** findings, which `apply-rulesets.sh` does not cover.
+>
+> **Org rulesets (#1668).** After the cutover, `pr-quality` / `code-quality` (and the
+> targeted rulesets) are **org rulesets**. A finding on one of them is fixed once, at
+> the org, with `GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org <name>`,
+> not per repo. The self-heal no longer recreates per-repo copies of them. It only
+> maintains each repo's `repo-required-checks` add-on. Cutover and rollback:
+> [`rulesets/README.md` § Cutover](rulesets/README.md#cutover-to-org-rulesets-1668).
 
 See [`github-settings.md` § Repository Rulesets](github-settings.md#repository-rulesets)
 for the policy this enforces:
 
-- **`pr-quality` and `code-quality` are the only sanctioned rulesets.** Legacy
-  `protect-branches` and ad-hoc `main` rulesets are deprecated and must be
-  migrated into the two sanctioned rulesets and removed.
+- **Only the sanctioned rulesets belong on the default branch:** `pr-quality`,
+  `code-quality`, `duplicate-decl-gate`, `nosonar-marker-gate` (org rulesets) and
+  the per-repo `repo-required-checks` add-on. Legacy `protect-branches` and ad-hoc
+  `main` rulesets are deprecated and must be migrated into the sanctioned rulesets
+  and removed.
 - **Every ruleset targeting the default branch** must grant `bypass_mode: always`
   to both `OrganizationAdmin` and the `combsmith-dependabot-automrg` app
   (Integration `3167543`). GitHub evaluates bypass per ruleset, so a duplicate
