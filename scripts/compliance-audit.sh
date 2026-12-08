@@ -927,6 +927,19 @@ check_rulesets() {
 # missing-code-quality); this check stays silent in that case to avoid double
 # reporting, and instead audits the contents of the rulesets that DO exist.
 
+# _fetch_ruleset <repo> <rs_id> <rulesets_json> — print the full ruleset. An org
+# ruleset (source_type Organization) is not served by the repo endpoint (404), so
+# it is read from orgs/$ORG/rulesets/<id>.
+_fetch_ruleset() {
+  local repo="$1" rs_id="$2" rulesets_json="$3" src
+  src=$(jq -r --argjson id "$rs_id" '[.[]? | select(.id == $id) | .source_type][0] // "Repository"' <<< "$rulesets_json" 2>/dev/null || echo "Repository")
+  if [[ "$src" = "Organization" ]]; then
+    gh_api "orgs/$ORG/rulesets/$rs_id" 2>/dev/null || echo ""
+  else
+    gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo ""
+  fi
+}
+
 # _ruleset_pick <rulesets_json> <name> — echo "<id> <source_type>" for the
 # ruleset of that name the audit checks, or nothing when none applies. While a
 # repo copy and the org ruleset of the same name both exist (the cutover overlap,
@@ -1029,7 +1042,7 @@ _ruleset_contents_one() {
 
   # --- Fetch the full live ruleset (fail closed on error/invalid JSON) ------
   local rs
-  rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
+  rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
   if [[ -z "$rs" ]] || ! echo "$rs" | jq empty >/dev/null 2>&1; then
     add_finding "$repo" "rulesets" "ruleset-contents-unfetchable-$name" "error" \
       "Could not fetch or parse the \`$name\` ruleset (id $rs_id) to audit its contents against \`standards/rulesets/$name.json\`. Treating as drift, not a pass (fail closed): an error must never be conflated with \"no drift\"." \
@@ -1189,7 +1202,7 @@ check_declared_required_checks() {
   fi
 
   for rs_id in $ids; do
-    rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
+    rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
     # An unfetchable code-quality ruleset is already a finding from
     # check_ruleset_contents; do not report it twice.
     if [[ -z "$rs" ]] || ! echo "$rs" | jq empty >/dev/null 2>&1; then
@@ -1299,7 +1312,7 @@ check_ruleset_bypass_actors() {
   local rs_id
   for rs_id in $ids; do
     local rs
-    rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
+    rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
     [[ -z "$rs" ]] && continue
 
     # Does this ruleset target the default branch? Match the GitHub aliases
@@ -1436,7 +1449,7 @@ check_legacy_rulesets() {
   declare -A rs_org_cache=()     # rs_id -> "true" for an org ruleset
   local rs_id rs targets rs_name
   for rs_id in $ids; do
-    rs=$(gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo "")
+    rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
     [[ -z "$rs" ]] && continue
     targets=$(echo "$rs" | jq --arg db "refs/heads/$default_branch" "$targets_jq" 2>/dev/null || echo "false")
     [[ "$targets" != "true" ]] && continue

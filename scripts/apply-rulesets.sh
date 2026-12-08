@@ -195,8 +195,30 @@ apply_one() {
   else
     write_repo_ruleset "$repo" "$file" "$name" "$id" "$declared" || return 1
   fi
-  if [[ "$owned" = true ]] && [[ "$name" = "code-quality" ]]; then
-    apply_addon "$repo" "$file" "$declared" || return 1
+  if [[ "$name" = "code-quality" ]]; then
+    if [[ "$owned" = true ]]; then
+      apply_addon "$repo" "$file" "$declared" || return 1
+    else
+      # The org ruleset no longer owns code-quality (e.g. rollback): a leftover
+      # add-on would keep stale required checks blocking PRs, so remove it.
+      local addon_id addon_rc=0
+      addon_id="$(ruleset_id_by_name "$repo" "$ADDON_RULESET")" && addon_rc=0 || addon_rc=$?
+      if [[ "$addon_rc" -ne 0 ]]; then
+        echo "::error::failed to resolve ruleset ID for '${ADDON_RULESET}' on ${repo}" >&2
+        return "$addon_rc"
+      fi
+      if [[ -n "$addon_id" ]]; then
+        echo "  delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}: the org no longer owns code-quality"
+        if [[ "$DRY_RUN" = "true" ]]; then
+          echo "    [dry-run] DELETE repos/${repo}/rulesets/${addon_id}"
+        else
+          gh api --method DELETE "repos/${repo}/rulesets/${addon_id}" >/dev/null || {
+            echo "::error::failed to delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}" >&2
+            return 1
+          }
+        fi
+      fi
+    fi
   fi
   return 0
 }
