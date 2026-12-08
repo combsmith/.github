@@ -44,6 +44,32 @@ desired state, not any live ruleset, until the applier runs.
 GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh <repo> --dry-run
 ```
 
+### Org mode (`--org`)
+
+`--org` applies each file **once** at `/orgs/combsmith/rulesets` instead of copying it
+onto every repo (#1667, epic #1672). Which repos each one covers is set in the file's
+`conditions.repository_name`, using the name patterns from the
+[org-rulesets ADR](../../docs/initiatives/org-rulesets-adr.md#6-targeting-fleet-versus-meta-repos):
+
+| Ruleset | `conditions.repository_name` |
+|---------|------------------------------|
+| `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` |
+| `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
+| `nosonar-marker-gate` | `include: [".github"]` |
+
+```bash
+# Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org [<name>...]
+```
+
+With no name, `--org` applies every JSON here. It creates a missing org ruleset and
+PUTs an existing one by id, so re-running is idempotent. Like the repo mode, it never
+lowers a stricter live `code_scanning` threshold. It refuses a file with no repository
+targeting. It does **not** merge a repo's `.github/required-checks.json`, which stays
+repo-level. The repo modes (`--repo`, `--all`) strip the org-only repository conditions
+and send the same payload as before; they stay the live path until the cutover story.
+
 ## Scope boundary
 
 - **Org standards → here.** All ruleset definitions are org standards owned by
