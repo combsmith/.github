@@ -170,6 +170,25 @@ added `duplicate-decl-gate` required check (inspect the diff and confirm that is
 Any other difference, or that one on any other repo, stops the cutover. Do not go on
 until both hold.
 
+**4b. Compare tag protections (meta-repos only).** `summary` reads default-branch rules
+only, so it cannot see tag rules. Before deleting a `release-channel-tags` copy,
+snapshot its rules and compare them with the org JSON. The
+[ADR](../../docs/initiatives/org-rulesets-adr.md) records an extra `creation` rule on
+`.github` that the org JSON does not carry:
+
+```bash
+for r in .github .github-private; do
+  gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
+    --jq '.[] | select(.name == "release-channel-tags") | {name, rules: [.rules[].type] | sort}' \
+    > "$SNAP/$r.tags.before.json"
+done
+jq '{name, rules: [.rules[].type] | sort}' standards/rulesets/release-channel-tags.json
+```
+
+Any tag-rule difference (such as that `creation` rule) needs **explicit approval** before
+step 5 deletes the copy. It is separate from, and does not widen, step 4's approved
+`duplicate-decl-gate` addition. Without approval, keep the repo copy.
+
 **5. Delete the per-repo copies,** one repo at a time, re-running the step 4 check for
 that repo after each one:
 

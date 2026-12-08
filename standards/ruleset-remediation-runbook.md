@@ -98,6 +98,14 @@ gate.
 
 ### 3a. Migrate a missing check into `code-quality`
 
+> Once `code-quality` is an org ruleset, do **not** edit it per repo. Declare the check
+> (with its `integration_id`) in the repo's `.github/required-checks.json` and run
+> `apply-rulesets.sh <repo> code-quality`: it lands in the repo's `repo-required-checks`
+> add-on, which the guard in 3b includes. The manual `PUT` below applies only while a
+> repo-level `code-quality` copy still exists. Org rulesets are not in the repo's own
+> list (`gh api repos/$ORG/$repo/rulesets` omits them); also read
+> `?includes_parents=true` when checking coverage by an org ruleset.
+
 Rebuild the `PUT` body from the live `GET`. Required-check entries are bare
 `{"context":"..."}` — do **not** add an `integration_id` field; the API rejects
 it with `422 Invalid request`.
@@ -121,7 +129,7 @@ gh api "repos/$ORG/$repo/rulesets/$cqid" | jq --arg c "$new_check" '{
 repo=<repo>; lname=<protect-branches|main>
 list=$(gh api "repos/$ORG/$repo/rulesets")
 lid=$(echo "$list" | jq -r --arg n "$lname" '.[]|select(.name==$n)|.id')
-sanctioned=$(for sid in $(echo "$list" | jq -r '.[]|select(.name=="pr-quality" or .name=="code-quality")|.id'); do
+sanctioned=$(for sid in $(echo "$list" | jq -r '.[]|select(.enforcement=="active" and (.name=="pr-quality" or .name=="code-quality" or .name=="repo-required-checks"))|.id'); do
   gh api "repos/$ORG/$repo/rulesets/$sid" --jq '[.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?.context]|.[]'; done)
 uncovered=""
 while IFS= read -r c; do

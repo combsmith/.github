@@ -1192,7 +1192,7 @@ check_declared_required_checks() {
   # Every code-quality (org and repo copy, during the cutover overlap) and the
   # add-on: their rules are pooled, so a declared check enforced by any passes.
   local ids rs_id rs live='{"rules":[]}'
-  ids=$(jq -r --arg a "$ADDON_RULESET" '.[]? | select(.name == "code-quality" or .name == $a) | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
+  ids=$(jq -r --arg a "$ADDON_RULESET" '.[]? | select(.name == "code-quality" or .name == $a or .source_type == "Organization") | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
   if [[ -z "$ids" ]]; then
     mark_repo_inconclusive "$repo"
     return 0
@@ -1210,13 +1210,14 @@ check_declared_required_checks() {
     if ! jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
       continue
     fi
-    # The add-on is repo-owned and has no contents audit, so it only counts when
-    # it targets the default branch (included, and not excluded).
-    if [[ "$(jq -r '.name' <<< "$rs")" = "$ADDON_RULESET" ]] \
-      && ! jq -e --arg b "refs/heads/$default_branch" '
-        (.conditions.ref_name // {}) as $r
+    # Every pooled ruleset (repo or org copy, the add-on, other org rulesets) only
+    # counts when it is a branch ruleset that targets the default branch
+    # (included, and not excluded): a copy scoped to another branch enforces nothing here.
+    if ! jq -e --arg b "refs/heads/$default_branch" '
+        (.target // "branch") == "branch"
+        and (.conditions == null or ((.conditions.ref_name // {}) as $r
         | (($r.include // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b))
-          and (($r.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b) | not)' \
+          and (($r.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b) | not)))' \
         >/dev/null 2>&1 <<< "$rs"; then
       continue
     fi
@@ -1478,7 +1479,7 @@ check_legacy_rulesets() {
     if { [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] || [[ "${rs_org_cache[$rs_id]}" = "true" ]]; } \
       && jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
       local ctx
-      ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?.context] | .[]' 2>/dev/null || echo "")
+      ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | "\(.context)\t\(.integration_id // "")"] | .[]' 2>/dev/null || echo "")
       [[ -n "$ctx" ]] && sanctioned_ctx+="$ctx"$'\n'
     fi
   done
@@ -1497,13 +1498,19 @@ check_legacy_rulesets() {
     [[ -z "$slug" ]] && slug="$rs_id"
 
     local legacy_ctx uncovered=""
-    legacy_ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?.context] | .[]' 2>/dev/null || echo "")
-    local c
-    while IFS= read -r c; do
-      [[ -z "$c" ]] && continue
-      if ! grep -qxF "$c" <<< "$sanctioned_ctx"; then
-        uncovered+="\`$c\` "
+    legacy_ctx=$(echo "$rs" | jq -r '[.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | "\(.context)\t\(.integration_id // "")"] | .[]' 2>/dev/null || echo "")
+    local c lctx lapp
+    while IFS=$'\t' read -r lctx lapp; do
+      [[ -z "$lctx" ]] && continue
+      # Covered by the same context and, when the legacy entry is app-pinned,
+      # the same app (an unpinned legacy entry accepts any app).
+      if [[ -n "$lapp" ]]; then
+        c="$lctx"$'\t'"$lapp"
+        grep -qxF "$c" <<< "$sanctioned_ctx" && continue
+      else
+        awk -F'\t' -v k="$lctx" '$1 == k { f = 1 } END { exit !f }' <<< "$sanctioned_ctx" && continue
       fi
+      uncovered+="\`$lctx\`${lapp:+ (app $lapp)} "
     done <<< "$legacy_ctx"
 
     local migrate_note
