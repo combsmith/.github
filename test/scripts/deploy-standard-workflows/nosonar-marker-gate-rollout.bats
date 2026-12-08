@@ -61,6 +61,9 @@ if [ "${1:-}" = "api" ]; then
         exit 0
       fi
       exit 1 ;;
+    repos/*/markets)
+      # Repository-access probe in probe_agent_ingress (after a 404 on agent-ingress).
+      printf 'markets\n'; exit 0 ;;
   esac
 fi
 printf 'gh: unexpected call: %s %s\n' "$1" "$2" >&2

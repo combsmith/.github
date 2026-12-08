@@ -627,7 +627,7 @@ is_already_compliant() {
      || { is_full_body_compare_repo "$repo" && ! is_body_preserving_workflow "$workflow"; }; then
     stub_body_matches_template "$existing_content" "$template" "$repo" || return 1
   fi
-  if ! is_skipped_repo "$repo" \
+  if { ! is_skipped_repo "$repo" || repo_opts_into "$repo" "$workflow"; } \
      && stub_any_surface_drift "$workflow" "$(< "$template")" "$existing_content"; then
     return 1
   fi
