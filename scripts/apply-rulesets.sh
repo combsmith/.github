@@ -113,12 +113,12 @@ read_declared_checks() {
 ruleset_id_by_name() {
   local repo="$1" name="$2"
   local output rc=0
-  output=$(gh api --paginate "repos/${repo}/rulesets" 2>/dev/null) && rc=0 || rc=$?
+  output=$(gh api --paginate "repos/${repo}/rulesets?includes_parents=false" 2>/dev/null) && rc=0 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     echo "::error::failed to fetch rulesets for ${repo} (exit code ${rc})" >&2
     return "$rc"
   fi
-  echo "$output" | jq -r --arg n "$name" 'if type=="array" then .[] else . end | select(.name==$n) | .id'
+  echo "$output" | jq -r --arg n "$name" 'if type=="array" then .[] else . end | select(.name==$n and (.source_type // "Repository") == "Repository") | .id'
 }
 
 # apply_one <repo> <json_file> — create or update the ruleset described by json_file.
@@ -245,6 +245,7 @@ apply_repo() {
 # a required check.
 org_payload() {
   local file="$1"
+  jq empty "$file" >/dev/null || return 1
   jq -ce --argjson k "$REPO_TARGETING_KEYS" \
     'select((.conditions | type) == "object" and (.conditions | keys | any(. as $x | $k | index($x))))' "$file" 2>/dev/null || {
     echo "::error::${file} has no repository targeting (conditions.repository_name, repository_property or repository_id); not applying it as an org ruleset" >&2
@@ -256,7 +257,7 @@ org_payload() {
 # or empty. Fails when the list cannot be read or more than one matches.
 org_ruleset_id_by_name() {
   local name="$1" output ids rc=0
-  output=$(gh api --paginate "orgs/${ORG}/rulesets" 2>/dev/null) && rc=0 || rc=$?
+  output=$(gh api --paginate "orgs/${ORG}/rulesets") && rc=0 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     echo "::error::failed to fetch org rulesets for ${ORG} (exit code ${rc})" >&2
     return "$rc"
