@@ -14,7 +14,7 @@
 #
 # Consumer repos may NOT add `merge_group` themselves (the stubs forbid editing
 # trigger events), so the trigger belongs in the template. This guard fails in CI
-# the moment either required-check stub loses its `merge_group` trigger or renames
+# the moment any required-check stub loses its `merge_group` trigger or renames
 # the job that provides the required-status-check context.
 
 REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"

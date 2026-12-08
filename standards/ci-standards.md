@@ -939,7 +939,8 @@ when `before` is unreachable).
 - It pins the moving `nosonar-marker-gate/v1-stable` channel tag with the inline
   S7637 marker (see the next section). The reusable is released through the
   canary rings in [`canary-rings.json`](canary-rings.json) like the other
-  reusables. A change to either script cuts a new candidate (`agent_ref_paths`).
+  reusables. A change to any of the three gate scripts cuts a new candidate
+  (`agent_ref_paths`).
 - The job id `nosonar-marker-gate` plus the reusable's job name give the check
   `nosonar-marker-gate / nosonar-marker-gate`. Apply the ruleset only after the
   workflow runs there: a required check that never reports blocks every merge.
