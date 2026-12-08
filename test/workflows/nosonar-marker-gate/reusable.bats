@@ -252,23 +252,12 @@ run_gate_step() {
   [ "$status" -eq 1 ]
 }
 
-@test "caller: a transitional job keeps the legacy 'nosonar-marker-gate' context reporting" {
-  # Until the re-applied ruleset requires the new context, the old bare context
-  # must still report, and only pass when the reusable job passed.
-  local legacy
-  legacy="$(yq -r '.jobs | to_entries[] | select(.value.name == "nosonar-marker-gate") | .key' "$CALLER")"
-  [ -n "$legacy" ]
-  [ "$(yq -r ".jobs[\"$legacy\"].needs" "$CALLER")" = "nosonar-marker-gate" ]
-  # shellcheck disable=SC2016 # a literal GitHub expression, not a shell expansion
-  [ "$(yq -r ".jobs[\"$legacy\"].if" "$CALLER")" = '${{ always() }}' ]
-  local script
-  script="$(yq -r ".jobs[\"$legacy\"].steps[0].run" "$CALLER")"
-  run env RESULT=success bash -e -c "$script"
-  [ "$status" -eq 0 ]
-  for r in failure cancelled skipped; do
-    run env RESULT="$r" bash -e -c "$script"
-    [ "$status" -ne 0 ] || { echo "result '$r' passed the legacy context"; return 1; }
-  done
+@test "caller: the retired bare 'nosonar-marker-gate' context is no longer published" {
+  # The ruleset was re-applied with `nosonar-marker-gate / nosonar-marker-gate`
+  # on 2026-12-08, so the transitional job that kept the bare context reporting
+  # is gone. A job named exactly `nosonar-marker-gate` would publish it again.
+  [ -z "$(yq -r '.jobs | to_entries[] | select(.value.name == "nosonar-marker-gate") | .key' "$CALLER")" ]
+  [ "$(jq -r '.rules[].parameters.required_status_checks[].context' "$REPO_ROOT/standards/rulesets/nosonar-marker-gate.json")" = "nosonar-marker-gate / nosonar-marker-gate" ]
 }
 
 @test "ruleset: requires the new 'nosonar-marker-gate / nosonar-marker-gate' context" {

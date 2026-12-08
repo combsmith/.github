@@ -14,9 +14,8 @@ name: nosonar-marker-gate
 # seconds.
 #
 # Required check: `nosonar-marker-gate / nosonar-marker-gate`, codified in
-# standards/rulesets/nosonar-marker-gate.json. Maintainer action after this lands:
-#   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github nosonar-marker-gate
-# then remove the transitional `legacy-required-check` job below.
+# standards/rulesets/nosonar-marker-gate.json and applied to this repo on
+# 2026-12-08 (ruleset 28909734).
 
 on:
   pull_request:
@@ -37,25 +36,3 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/nosonar-marker-gate-reusable.yml  # local ref — always current (ring0 dogfood)
-
-  # TRANSITIONAL (#1669): the live ruleset still requires the bare
-  # `nosonar-marker-gate` context the pre-reusable inline job published. This job
-  # keeps publishing it, passing only when the reusable job passed, so the
-  # required check keeps working until the ruleset is re-applied with the new
-  # `nosonar-marker-gate / nosonar-marker-gate` context. Delete it after that.
-  legacy-required-check:
-    name: nosonar-marker-gate
-    needs: nosonar-marker-gate
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - env:
-          RESULT: ${{ needs.nosonar-marker-gate.result }}
-        run: |
-          if [ "${RESULT}" != "success" ]; then
-            echo "::error::nosonar-marker-gate / nosonar-marker-gate finished '${RESULT}'"
-            exit 1
-          fi
-          echo "nosonar-marker-gate / nosonar-marker-gate passed"
