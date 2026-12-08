@@ -1,6 +1,6 @@
 # ADR: Organization Rulesets on the Team Plan — Capabilities and Fleet Inventory
 
-- **Status:** Proposed. Two items still need an org-owner token to confirm, see §8.
+- **Status:** Proposed. The `workflows` probe returned 201 on 2026-12-07 (§8.1). Two items still need an org-owner token to confirm, see §8: the bypass probe and the custom-property schema. Enforcement of the `workflows` rule is not yet proven.
 - **Date:** 2026-12-07
 - **Epic:** [#1672](https://github.com/combsmith/.github/issues/1672)
 - **Story:** [#1666](https://github.com/combsmith/.github/issues/1666). This story only records the decision.
@@ -42,11 +42,14 @@ That premise is now out of date:
    pull-request, required status checks, code scanning, deletion, non-fast-forward,
    and tag update/deletion/creation. Every live repo ruleset in §5 can be expressed
    as an org ruleset.
-2. **Do not assume the `workflows` rule ("Require workflows to pass before merging")
-   is available on Team.** GitHub documents it only in the **Enterprise Cloud** docs.
-   The Free/Pro/Team version of the same page leaves it out (§3.1). The REST schema
-   lists the rule type but carries no plan note. The epic should **keep caller stubs**
-   as the gate mechanism unless the disabled test ruleset in §8 succeeds.
+2. **The `workflows` rule ("Require workflows to pass before merging") is accepted
+   by the org rulesets API on Team.** GitHub documents it only in the **Enterprise
+   Cloud** docs, and the Free/Pro/Team version of the page leaves it out (§3.1). But
+   the org owner ran the §8.1 probe on 2026-12-07 and got `201 Created`, with the
+   stored rule keeping `type: workflows`. Acceptance by the API does not prove
+   GitHub enforces the rule on an active ruleset, so **canary it on one repo first**.
+   Track B (#1669) should plan for the `workflows` rule rather than caller stubs,
+   keeping stubs as the fallback if the canary shows no enforcement.
 3. **All three bypass actors are valid org-ruleset actor types** (§3.2):
    `OrganizationAdmin`, the Dependabot auto-merge App (Integration `3167543`), and the
    release-manager App (Integration `4193127`). Whether each one actually bypasses an
@@ -83,12 +86,18 @@ That premise is now out of date:
 feature. Its absence from the Free/Pro/Team rule list is deliberate: the same pages
 show other Enterprise-only items, such as `evaluate` enforcement (*"evaluate is only
 available with GitHub Enterprise"* in the REST schema), only in the Enterprise Cloud
-version. The docs therefore indicate the rule is **not available on Team**.
+version. The docs therefore suggested the rule is **not available on Team**.
 
-**Not confirmed empirically.** This story's token has no `admin:org`, so it could not
-create the disabled test ruleset the issue asks for. §8 gives the exact one-shot
-probe for an org owner. Until that probe succeeds, the epic must not plan on
-running `.github`'s gate across repos without caller stubs.
+**Empirical result overrides the docs.** This story's token has no `admin:org`, so
+the probe was run afterwards by the org owner (§8.1). `POST /orgs/combsmith/rulesets`
+with a `workflows` rule returned **201 Created** and the stored rule kept
+`type: workflows`. The test ruleset was then deleted. By the probe's own rule, the
+rule is **available on Team** at the API level.
+
+**Caveat.** The probe used `enforcement: disabled`. Acceptance by the API does not
+prove GitHub enforces the rule on an active ruleset. Before the epic drops caller
+stubs, run a canary: apply an active `workflows` ruleset to one repo and confirm a
+PR is blocked when the required workflow fails.
 
 ### 3.2 Bypass actors in org rulesets
 
@@ -298,8 +307,8 @@ from name patterns, where a new repo is included by default.
 - The JSON files remain the source of truth. Their `rules` and `bypass_actors` can
   be posted to `/orgs/combsmith/rulesets` unchanged. Only `conditions` gains a
   `repository_name` block (§6).
-- Caller stubs remain the cross-repo gate mechanism unless §8's probe shows the
-  `workflows` rule works on Team.
+- The `workflows` rule was accepted on Team (§8.1, 201). Plan Track B (#1669) around
+  it, but keep caller stubs in place until a one-repo canary confirms enforcement.
 - Without `evaluate` mode, cutover is "create active org ruleset → verify through
   `includes_parents` → delete repo copy", one repo or ruleset at a time.
 
@@ -310,7 +319,10 @@ from name patterns, where a new repo is included by default.
 These could not be closed from inside CI because the token lacks `admin:org`. An
 org owner should run them and append the results here.
 
-1. **`workflows` rule probe (decisive for §3.1).** Create a **disabled** org
+1. **`workflows` rule probe (decisive for §3.1). Done 2026-12-07: 201 Created.**
+   The org owner ran the probe below as written; the stored rule kept
+   `type: workflows`, and the test ruleset was deleted. Next step: canary on one
+   repo with an active ruleset to prove enforcement. Probe as run: create a **disabled** org
    ruleset that targets no real repo, then read the response:
 
    ```bash
@@ -335,7 +347,7 @@ org owner should run them and append the results here.
    JSON
    # 201 → available on Team. Delete it straight away:
    #   gh api --method DELETE /orgs/combsmith/rulesets/<id>
-   # 422 / 403 naming the plan → Enterprise-only; §2.2 stands.
+   # 422 / 403 naming the plan → Enterprise-only; keep caller stubs.
    ```
 
    Look up the repository id with `gh api repos/combsmith/.github --jq .id`. Do not
