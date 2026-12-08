@@ -1,0 +1,100 @@
+# Reusable suppression-marker gate (nosonar-marker-gate) — the single source of truth for the org (#1669).
+# Each repo's nosonar-marker-gate.yml (standards/workflows/nosonar-marker-gate.yml)
+# calls this at the `nosonar-marker-gate/v<M>-<tier>` channel; .github calls it by
+# a local ref (ring0 dogfood). Rings: standards/canary-rings.json.
+#
+# Fails a change that ADDS an inline SonarCloud suppression marker which does not
+# name its rule in the analyzer's syntax or give a reason, or that adds a
+# deprecated sonar.issue.ignore.* key (#1613). Only added lines are checked, so
+# existing markers never block an unrelated PR; the compliance audit's
+# check_nosonar_markers sweeps those.
+# Standard: standards/ci-standards.md → "SonarCloud Suppression Policy".
+#
+# The rule lives in scripts/lib/nosonar-markers.sh and the gate in
+# scripts/check-nosonar-markers.sh (bats-gated by nosonar-markers-tests.yml). Both
+# are checked out from combsmith/.github at this reusable's own commit
+# (`job.workflow_sha`), so a caller runs the gate of the channel it pinned and
+# copies no scripts. Under the local ref in .github that commit is the pull
+# request's, so a change to the gate is exercised on its own pull request.
+#
+# The job name is the right half of the required check
+# `nosonar-marker-gate / nosonar-marker-gate` — do not rename it.
+
+name: NOSONAR Marker Gate (Reusable)
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  nosonar-marker-gate:
+    name: nosonar-marker-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        # An empty ref would check out the default branch, so a caller would quietly
+        # run main's copy instead of its pinned channel.
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the gate"
+            exit 1
+          fi
+          echo "nosonar-marker-gate: running the gate at combsmith/.github@${WORKFLOW_SHA}"
+
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The gate diffs against HEAD^1 on a pull_request (the checkout is the
+          # merge commit, whose first parent is the base tip) and on a merge-queue
+          # ref, and against the push event's `before` SHA on a push, so a
+          # multi-commit push is checked in full. Full history keeps `before`
+          # reachable.
+          fetch-depth: 0
+
+      # Checked out after the caller, into an untracked directory of its workspace:
+      # the gate lists files with git, so the tooling is never scanned as caller content.
+      - name: Check out the gate scripts at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          # `job.workflow_sha`, not `github.job_workflow_sha`, which is empty at step level (#839).
+          ref: ${{ job.workflow_sha }}
+          path: .nosonar-marker-gate-tooling
+          # Cone mode: scripts/lib/ plus the files directly under scripts/
+          # (check-nosonar-markers.sh and lib/nosonar-markers.sh).
+          sparse-checkout: scripts/lib
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Reject invalid suppression markers
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          gate=.nosonar-marker-gate-tooling/scripts/check-nosonar-markers.sh
+          # The base-selection policy is the pure function in scripts/lib/nosonar-gate-base.sh
+          # (unit-tested); this step only gathers the git facts and acts on the verdict.
+          # shellcheck source=/dev/null
+          . .nosonar-marker-gate-tooling/scripts/lib/nosonar-gate-base.sh
+          before_ok=false
+          if [ -n "${PUSH_BEFORE:-}" ] && git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
+            before_ok=true
+          fi
+          head1_ok=false
+          if git rev-parse --verify --quiet "HEAD^1^{commit}" > /dev/null; then
+            head1_ok=true
+          fi
+          verdict="$(nosonar_gate_select_base "${GITHUB_EVENT_NAME}" "${PUSH_BEFORE:-}" "${before_ok}" "${head1_ok}")"
+          mode="${verdict%%|*}"
+          detail="${verdict#*|}"
+          case "${mode}" in
+            diff) bash "${gate}" --base "${detail}" ;;
+            tree) echo "${detail}"; bash "${gate}" ;;
+            *) echo "::error::${detail}"; exit 1 ;;
+          esac
