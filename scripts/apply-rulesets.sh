@@ -72,11 +72,14 @@ DRY_RUN="${DRY_RUN:-false}"
 # wide — it is applied only when named explicitly (e.g. `--repo <meta> release-channel-tags`).
 readonly FLEET_RULESETS=(code-quality pr-quality)
 
-# Repos --all leaves alone. They have no dependency-audit workflow, so the
-# code-quality ruleset's required `dependency-audit / Audit gate` check would
-# never report and would block every merge; they keep their existing rulesets.
+# Repos --all leaves alone, because a code-quality required check would never
+# report there and would block every merge. They keep their existing rulesets.
+#   software-factory, software-factory-canary: no dependency-audit workflow
+#     (`dependency-audit / Audit gate`).
+#   software-factory-control-room: no sonarcloud.yml (`SonarCloud`); it is a
+#     derived public history repo with no pr-quality/code-quality today (#1668).
 # An explicit --repo still applies to them.
-readonly FLEET_EXCLUDE=(software-factory software-factory-canary)
+readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room)
 
 # The code-scanning threshold floor (cs_floor_payload): code-quality.json's
 # code_scanning rule is a minimum, so an update keeps any stricter live threshold.
@@ -451,7 +454,7 @@ main() {
         apply)    repos+=("$repo") ;;
         archived) ;;
         ghsa)     echo "[apply-rulesets] skip ${ORG}/${repo}: GHSA temporary private fork" ;;
-        excluded) echo "[apply-rulesets] skip ${ORG}/${repo}: in FLEET_EXCLUDE (no dependency-audit workflow)" ;;
+        excluded) echo "[apply-rulesets] skip ${ORG}/${repo}: in FLEET_EXCLUDE (a code-quality required check would never report)" ;;
       esac
     done <<< "$classified"
     [[ "${#repos[@]}" -gt 0 ]] || { echo "::error::no repositories found in ${ORG} — check GH_TOKEN" >&2; return 1; }
