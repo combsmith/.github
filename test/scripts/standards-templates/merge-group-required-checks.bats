@@ -4,15 +4,17 @@
 #
 # A GitHub merge queue only merges a PR once its required status checks report on
 # the queue's temporary `gh-readonly-queue/*` ref, which means every workflow that
-# provides a required check MUST trigger on the `merge_group` event. Two org
+# provides a required check MUST trigger on the `merge_group` event. Three org
 # required-check stubs are owned here as thin caller stubs:
 #
 #   - agent-shield.yml       → required check `agent-shield / AgentShield`
 #   - dependency-audit.yml   → required check `dependency-audit / Audit gate`
+#   - nosonar-marker-gate.yml → required check
+#                              `nosonar-marker-gate / nosonar-marker-gate` (#1669)
 #
 # Consumer repos may NOT add `merge_group` themselves (the stubs forbid editing
 # trigger events), so the trigger belongs in the template. This guard fails in CI
-# the moment either required-check stub loses its `merge_group` trigger or renames
+# the moment any required-check stub loses its `merge_group` trigger or renames
 # the job that provides the required-status-check context.
 
 REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"
@@ -23,6 +25,7 @@ WF_DIR="${REPO_ROOT}/standards/workflows"
 REQUIRED_CHECK_STUBS=(
   "agent-shield.yml:agent-shield"
   "dependency-audit.yml:dependency-audit"
+  "nosonar-marker-gate.yml:nosonar-marker-gate"
 )
 
 # Print the top-level `merge_group` trigger key line ONLY when it is a direct
