@@ -369,6 +369,7 @@ filename doesn't carry the `-reusable.yml` suffix (grandfathered exception:
 | [`dependabot-rebase.yml`](workflows/dependabot-rebase.yml) | 1 | Update and auto-merge eligible Dependabot PRs on every push to `main` |
 | [`dismiss-stale-bot-reviews.yml`](workflows/dismiss-stale-bot-reviews.yml) | 1 | Automatically dismiss stale allow-listed bot reviews on superseded commits (#1115); a PR carrying a hold label (`needs-human-review`, `dev-lead:needs-human`, `dev-lead:hands-off`) is skipped |
 | [`dependency-audit.yml`](workflows/dependency-audit.yml) | 1 | Multi-ecosystem audit (npm, pnpm, gomod, cargo, pip) |
+| [`nosonar-marker-gate.yml`](workflows/nosonar-marker-gate.yml) | 1 | Rejects added SonarCloud suppression markers without a named rule or reason, and added `sonar.issue.ignore.*` keys — required check `nosonar-marker-gate / nosonar-marker-gate` ([Suppression Policy](#sonarcloud-suppression-policy)) |
 | [`feature-ideation.yml`](workflows/feature-ideation.yml) | 1 | Weekly ideation pipeline — **required org-wide** (#844). Its `project_context` MUST be a real per-repo description, not the seed `TODO:`/`Example:` placeholder. |
 | [`pr-auto-review.yml`](workflows/pr-auto-review.yml) | 1 | Automated AI code review on PRs — **required org-wide** (#844) |
 | [`initiative-driver.yml`](workflows/initiative-driver.yml) | 1 | Dispatches the central initiative-driver to release ready sub-issues of `initiative:auto` epics to dev-lead — **required org-wide** (#844) |
@@ -909,7 +910,7 @@ Decision record: [`docs/initiatives/sonarcloud-suppression-adr.md`](../docs/init
 
 | Where | What it checks | Result |
 |-------|----------------|--------|
-| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by this repo's `nosonar-marker-gate.yml` | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the required `nosonar-marker-gate` check ([ruleset](rulesets/nosonar-marker-gate.json)) |
+| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by the reusable [`nosonar-marker-gate-reusable.yml`](../.github/workflows/nosonar-marker-gate-reusable.yml) through each repo's `nosonar-marker-gate.yml` caller stub | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the required `nosonar-marker-gate / nosonar-marker-gate` check ([ruleset](rulesets/nosonar-marker-gate.json)) |
 | Org-wide: the compliance audit's `check_nosonar_markers` | Every file that mentions the keyword, in each SonarCloud-gated repo | `nosonar-marker-invalid` (warning) and `sonar-issue-ignore-deprecated` (warning) |
 
 A marker is any comment that contains the keyword, so prose comments must not
@@ -919,14 +920,32 @@ comments: code that greps for a marker is not flagged. Scanned file types:
 shell, YAML, Python, Ruby, R, Dockerfile, Terraform/HCL (`#`, `//`, `/* */`),
 SQL (`--`, `/* */`), HTML/XML/SVG/Vue (`<!-- -->`) and C-style languages
 (JS/TS, Java, Kotlin, Go, C/C++, C#, Swift, Scala, PHP, Groovy, Rust, Dart, CSS).
-Markdown and other prose formats are not scanned. Downstream repos adopt
-the PR-time check by copying `nosonar-marker-gate.yml` into their
-`.github/workflows/` directory, together with
-`scripts/check-nosonar-markers.sh` and `scripts/lib/nosonar-markers.sh` into
-their `scripts/` directory (keep all three files in sync with this repo; checkout
-needs `fetch-depth: 0`). Apply the ruleset only after the workflow runs there:
-a required check that never reports blocks every merge. Running
+Markdown and other prose formats are not scanned. Running
 `scripts/check-nosonar-markers.sh` without `--base` checks a whole tree.
+
+**Adopting the PR-time check (#1669).** A repo copies the Tier-1 caller stub
+[`workflows/nosonar-marker-gate.yml`](workflows/nosonar-marker-gate.yml)
+verbatim into `.github/workflows/`. **No scripts are copied:** the reusable checks
+out the caller with `fetch-depth: 0` and fetches `scripts/check-nosonar-markers.sh`
+and `scripts/lib/nosonar-markers.sh` from `combsmith/.github` at its own commit
+(`job.workflow_sha`), so every repo runs the gate of the channel it pins. The diff
+base is the same everywhere: `HEAD^1` on a pull request or merge-queue run, the
+push event's `before` SHA on a push (the whole tree for a new ref, and a failure
+when `before` is unreachable).
+
+- The stub triggers on `pull_request`, `push` to the default branch and
+  `merge_group`, with **no paths filter**. A required check that is path-skipped
+  never reports and blocks the merge.
+- It pins the moving `nosonar-marker-gate/v1-stable` channel tag with the inline
+  S7637 marker (see the next section). The reusable is released through the
+  canary rings in [`canary-rings.json`](canary-rings.json) like the other
+  reusables. A change to either script cuts a new candidate (`agent_ref_paths`).
+- The job id `nosonar-marker-gate` plus the reusable's job name give the check
+  `nosonar-marker-gate / nosonar-marker-gate`. Apply the ruleset only after the
+  workflow runs there: a required check that never reports blocks every merge.
+- `.github` calls the reusable by a local ref (ring0 dogfood). Its caller keeps a
+  transitional job that still publishes the pre-#1669 bare `nosonar-marker-gate`
+  context until the re-applied ruleset requires the new one.
 
 #### SonarCloud Exemption: First-Party Reusable-Ref S7637
 

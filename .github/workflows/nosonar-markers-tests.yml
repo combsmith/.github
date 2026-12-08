@@ -1,9 +1,10 @@
 # Tests for the SonarCloud suppression-marker checker (#1613): the shared rule in
 # scripts/lib/nosonar-markers.sh and the PR-time gate
-# scripts/check-nosonar-markers.sh that nosonar-marker-gate.yml runs. The compliance
-# audit's check_nosonar_markers is tested by compliance-audit-tests.yml.
-# Gates: shellcheck + bats (marker rule, diff/tree gate modes, and the guard that
-# this repo's own tree has no invalid markers).
+# scripts/check-nosonar-markers.sh that nosonar-marker-gate-reusable.yml runs, plus
+# the reusable, its caller stub template and this repo's caller (#1669). The
+# compliance audit's check_nosonar_markers is tested by compliance-audit-tests.yml.
+# Gates: shellcheck + bats (marker rule, diff/tree gate modes, the guard that this
+# repo's own tree has no invalid markers, and the reusable's real gate step).
 name: NOSONAR Markers Tests
 
 on:
@@ -13,6 +14,11 @@ on:
       - 'scripts/lib/nosonar-markers.sh'
       - 'test/scripts/nosonar-markers/**'
       - '.github/workflows/nosonar-marker-gate.yml'
+      - '.github/workflows/nosonar-marker-gate-reusable.yml'
+      - 'standards/workflows/nosonar-marker-gate.yml'
+      - 'standards/rulesets/nosonar-marker-gate.json'
+      - 'standards/canary-rings.json'
+      - 'test/workflows/nosonar-marker-gate/**'
       - '.github/workflows/nosonar-markers-tests.yml'
   push:
     branches: [main]
@@ -21,6 +27,11 @@ on:
       - 'scripts/lib/nosonar-markers.sh'
       - 'test/scripts/nosonar-markers/**'
       - '.github/workflows/nosonar-marker-gate.yml'
+      - '.github/workflows/nosonar-marker-gate-reusable.yml'
+      - 'standards/workflows/nosonar-marker-gate.yml'
+      - 'standards/rulesets/nosonar-marker-gate.json'
+      - 'standards/canary-rings.json'
+      - 'test/workflows/nosonar-marker-gate/**'
       - '.github/workflows/nosonar-markers-tests.yml'
 
 permissions: {}
@@ -42,7 +53,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install bats and shellcheck
+      - name: Install bats and shellcheck (yq is preinstalled on the runner)
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
@@ -61,4 +72,4 @@ jobs:
         run: shellcheck --severity=warning -x scripts/check-nosonar-markers.sh scripts/lib/nosonar-markers.sh
 
       - name: bats
-        run: bats --print-output-on-failure test/scripts/nosonar-markers/
+        run: bats --print-output-on-failure test/scripts/nosonar-markers/ test/workflows/nosonar-marker-gate/
