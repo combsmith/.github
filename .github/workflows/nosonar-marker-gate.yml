@@ -1,21 +1,22 @@
 name: nosonar-marker-gate
 
-# Required CI gate for inline SonarCloud suppression markers (#1613). Fails a
-# change that ADDS a marker which does not name its rule in the analyzer's
-# syntax or give a reason, or that adds a deprecated sonar.issue.ignore.* key.
-# Only added lines are checked, so existing markers never block an unrelated PR;
-# the compliance audit's check_nosonar_markers sweeps those.
-# Standard: standards/ci-standards.md → "SonarCloud Suppression Policy".
+# Required CI gate for inline SonarCloud suppression markers (#1613). This repo's
+# caller for the org-level reusable (#1669); other repos adopt the stub template
+# standards/workflows/nosonar-marker-gate.yml, which pins the
+# `nosonar-marker-gate/v<M>-stable` channel. Here the reusable is called by a
+# local ref, so a change to the gate runs on its own pull request (ring0 dogfood).
+# Reusable: .github/workflows/nosonar-marker-gate-reusable.yml (the logic and its
+# header live there). Standard: standards/ci-standards.md → "SonarCloud
+# Suppression Policy".
 #
 # Runs on EVERY pull request — no paths filter — because a required check that is
 # path-skipped never reports and blocks the merge forever; the check itself costs
-# seconds. The rule lives in scripts/lib/nosonar-markers.sh and the gate in
-# scripts/check-nosonar-markers.sh (bats-gated by nosonar-markers-tests.yml);
-# this workflow is thin glue.
+# seconds.
 #
-# Maintainer action after this lands: the `nosonar-marker-gate` required status
-# check is codified in standards/rulesets/nosonar-marker-gate.json — apply it:
+# Required check: `nosonar-marker-gate / nosonar-marker-gate`, codified in
+# standards/rulesets/nosonar-marker-gate.json. Maintainer action after this lands:
 #   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github nosonar-marker-gate
+# then remove the transitional `legacy-required-check` job below.
 
 on:
   pull_request:
@@ -33,46 +34,28 @@ concurrency:
 
 jobs:
   nosonar-marker-gate:
-    name: nosonar-marker-gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       contents: read
+    uses: ./.github/workflows/nosonar-marker-gate-reusable.yml  # local ref — always current (ring0 dogfood)
+
+  # TRANSITIONAL (#1669): the live ruleset still requires the bare
+  # `nosonar-marker-gate` context the pre-reusable inline job published. This job
+  # keeps publishing it, passing only when the reusable job passed, so the
+  # required check keeps working until the ruleset is re-applied with the new
+  # `nosonar-marker-gate / nosonar-marker-gate` context. Delete it after that.
+  legacy-required-check:
+    name: nosonar-marker-gate
+    needs: nosonar-marker-gate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The gate diffs against HEAD^1 on a pull_request (the checkout is the
-          # merge commit, whose first parent is the base tip) and on a merge-queue
-          # ref, and against the push event's `before` SHA on a push, so a
-          # multi-commit push is checked in full. Full history keeps `before`
-          # reachable.
-          fetch-depth: 0
-      - name: Reject invalid suppression markers
-        env:
-          PUSH_BEFORE: ${{ github.event.before }}
+      - env:
+          RESULT: ${{ needs.nosonar-marker-gate.result }}
         run: |
-          base=HEAD^1
-          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if [ -z "${PUSH_BEFORE:-}" ] || [ "${PUSH_BEFORE}" = "0000000000000000000000000000000000000000" ]; then
-              # A new ref has no previous tip: check the whole tree.
-              echo "Push has no previous tip; checking the whole tree."
-              bash scripts/check-nosonar-markers.sh
-              exit $?
-            fi
-            if git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
-              base="${PUSH_BEFORE}"
-            else
-              # Falling back to HEAD^1 would check only the last commit of the
-              # push and could report OK while an earlier commit added a bad
-              # marker. Fail so the gap is visible.
-              echo "::error::push 'before' SHA ${PUSH_BEFORE} is not reachable; cannot check every commit in the pushed range."
-              exit 1
-            fi
+          if [ "${RESULT}" != "success" ]; then
+            echo "::error::nosonar-marker-gate / nosonar-marker-gate finished '${RESULT}'"
+            exit 1
           fi
-          if git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
-            bash scripts/check-nosonar-markers.sh --base "${base}"
-          else
-            echo "No parent commit to diff against; checking the whole tree."
-            bash scripts/check-nosonar-markers.sh
-          fi
+          echo "nosonar-marker-gate / nosonar-marker-gate passed"
