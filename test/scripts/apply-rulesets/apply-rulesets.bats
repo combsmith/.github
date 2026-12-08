@@ -458,12 +458,14 @@ _live_cq() {
 }
 
 @test "apply --repo: update over a live ruleset with no code_scanning rule PUTs the file as is" {
+  # "As is" minus the org-only repository targeting (#1667), which repo-level
+  # rulesets do not take; repo_payload strips it.
   _stub_gh
   export RULESETS_LIST='[{"id":7,"name":"code-quality"}]'
   export RULESET_DETAIL='{"id":7,"name":"code-quality","rules":[{"type":"required_status_checks","parameters":{}}]}'
   run bash "$APPLY" --repo combsmith/acme code-quality
   [ "$status" -eq 0 ]
-  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(_put_body | jq -cS .)" = "$(jq -cS 'del(.conditions.repository_name)' "$RULESETS_DIR/code-quality.json")" ]
 }
 
 @test "apply --repo: an unreadable live ruleset is not updated (nothing stricter is lowered)" {
@@ -563,4 +565,226 @@ _contexts() { jq -c '[.rules[] | select(.type=="required_status_checks") | .para
   [ "$status" -eq 0 ]
   [ ! -f "$CALLS" ]
   [[ "$output" == *"declared required checks"*"mutation (all)"* ]]
+}
+
+# ── org mode: one org ruleset per JSON at /orgs/$ORG/rulesets (#1667) ─────────
+# Targeting lives in each JSON's conditions.repository_name, following the
+# name patterns in docs/initiatives/org-rulesets-adr.md §6. The repo-level mode
+# strips those org-only conditions, so its payloads are unchanged.
+_FLEET_TARGET='{"include":["~ALL"],"exclude":["software-factory","software-factory-canary","*-ghsa-????-????-????"]}'
+_META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
+
+@test "pr-quality.json + code-quality.json: target the fleet (all repos minus FLEET_EXCLUDE and GHSA forks)" {
+  local f
+  for f in pr-quality code-quality; do
+    run jq -cS '.conditions.repository_name' "$RULESETS_DIR/$f.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(jq -cS . <<< "$_FLEET_TARGET")" ]
+  done
+}
+
+@test "fleet targeting excludes exactly the applier's FLEET_EXCLUDE list (plus the GHSA shape)" {
+  run bash -c "source '$APPLY' && printf '%s\n' \"\${FLEET_EXCLUDE[@]}\" '*-ghsa-????-????-????' | jq -Rsc 'split(\"\n\") | map(select(length > 0)) | sort'"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(jq -c '.conditions.repository_name.exclude | sort' "$RULESETS_DIR/code-quality.json")" ]
+}
+
+@test "release-channel-tags.json + duplicate-decl-gate.json: target only the meta-repos" {
+  local f
+  for f in release-channel-tags duplicate-decl-gate; do
+    run jq -cS '.conditions.repository_name' "$RULESETS_DIR/$f.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(jq -cS . <<< "$_META_TARGET")" ]
+  done
+}
+
+@test "nosonar-marker-gate.json: targets only .github (where nosonar-marker-gate.yml runs)" {
+  run jq -cS '.conditions.repository_name' "$RULESETS_DIR/nosonar-marker-gate.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"exclude":[],"include":[".github"]}' ]
+}
+
+@test "every ruleset JSON carries repository targeting (org mode applies them all)" {
+  local f
+  for f in "$RULESETS_DIR"/*.json; do
+    jq -e '.conditions | has("repository_name") or has("repository_property") or has("repository_id")' "$f" >/dev/null
+  done
+}
+
+@test "repo_payload: strips the org-only repository conditions, keeps everything else" {
+  run bash -c "source '$APPLY' && repo_payload '$RULESETS_DIR/code-quality.json'"
+  [ "$status" -eq 0 ]
+  [ "$(jq -cS . <<< "$output")" = "$(jq -cS 'del(.conditions.repository_name)' "$RULESETS_DIR/code-quality.json")" ]
+}
+
+@test "apply --repo: POST payload carries no repository targeting (repo rulesets take ref_name only)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/acme pr-quality
+  [ "$status" -eq 0 ]
+  _put_body | jq -e '.conditions | (has("repository_name") or has("repository_property") or has("repository_id")) | not'
+  [ "$(_put_body | jq -cS .conditions)" = '{"ref_name":{"exclude":[],"include":["~DEFAULT_BRANCH"]}}' ]
+}
+
+@test "org_payload: is the file as is, targeting included" {
+  run bash -c "source '$APPLY' && org_payload '$RULESETS_DIR/release-channel-tags.json'"
+  [ "$status" -eq 0 ]
+  [ "$(jq -cS . <<< "$output")" = "$(jq -cS . "$RULESETS_DIR/release-channel-tags.json")" ]
+}
+
+@test "org_payload: refuses a ruleset with no repository targeting (never all repos by accident)" {
+  local d; d="$(mktemp -d)"
+  jq 'del(.conditions.repository_name)' "$RULESETS_DIR/pr-quality.json" > "$d/pr-quality.json"
+  run bash -c "source '$APPLY' && org_payload '$d/pr-quality.json'"
+  rm -rf "$d"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no repository targeting"* ]]
+}
+
+@test "apply --org: creates each absent ruleset with one POST to orgs/<org>/rulesets" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 5 ]
+  ! grep -q 'method PUT' "$CALLS"
+  ! grep -q 'repos/' "$GH_LOG"
+  [[ "$output" == *"done (5 org ruleset(s))"* ]]
+}
+
+@test "apply --org: POST payload carries the JSON's targeting" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org duplicate-decl-gate
+  [ "$status" -eq 0 ]
+  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/duplicate-decl-gate.json")" ]
+}
+
+@test "apply --org: updates a present org ruleset with a PUT by id" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  RULESET_DETAIL="$(jq -c '.id = 11' "$RULESETS_DIR/pr-quality.json")"; export RULESET_DETAIL
+  run bash "$APPLY" --org pr-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method PUT orgs/combsmith/rulesets/11' "$CALLS"
+  ! grep -q 'method POST' "$CALLS"
+  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/pr-quality.json")" ]
+}
+
+@test "apply --org: re-running against an in-sync org ruleset converges to the same payload (idempotent)" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  RULESET_DETAIL="$(jq -c '.id = 11' "$RULESETS_DIR/pr-quality.json")"; export RULESET_DETAIL
+  run bash "$APPLY" --org pr-quality
+  [ "$status" -eq 0 ]
+  local first; first="$(_put_body | jq -cS .)"
+  rm -f "$CALLS"
+  run bash "$APPLY" --org pr-quality
+  [ "$status" -eq 0 ]
+  [ "$(_put_body | jq -cS .)" = "$first" ]
+  ! grep -q 'method POST' "$CALLS"
+}
+
+@test "apply --org: --dry-run makes no writes and prints each ruleset's targeting" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  RULESET_DETAIL="$(jq -c '.id = 11' "$RULESETS_DIR/pr-quality.json")"; export RULESET_DETAIL
+  run bash "$APPLY" --org --dry-run
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"[dry-run] PUT orgs/combsmith/rulesets/11"* ]]
+  [[ "$output" == *"[dry-run] POST orgs/combsmith/rulesets"* ]]
+  [[ "$output" == *'targets repository_name {"include":[".github"],"exclude":[]}'* ]]
+}
+
+@test "apply --org: a name filter applies only that ruleset" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org release-channel-tags --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"release-channel-tags"* ]]
+  [[ "$output" != *"pr-quality"* ]]
+  [[ "$output" == *"done (1 org ruleset(s))"* ]]
+}
+
+@test "apply --org: unknown ruleset name errors" {
+  _stub_gh
+  run bash "$APPLY" --org no-such-ruleset
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no ruleset file no-such-ruleset.json"* ]]
+}
+
+@test "apply --org: a JSON without repository targeting is refused, nothing written" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  local d; d="$(mktemp -d)"
+  jq 'del(.conditions.repository_name)' "$RULESETS_DIR/pr-quality.json" > "$d/pr-quality.json"
+  RULESETS_DIR="$d" run bash "$APPLY" --org pr-quality
+  rm -rf "$d"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no repository targeting"* ]]
+  [ ! -f "$CALLS" ]
+}
+
+@test "org_ruleset_id_by_name: ignores entries not sourced from the org" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":3,"name":"pr-quality","source_type":"Repository"},{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  run bash -c "source '$APPLY' && org_ruleset_id_by_name pr-quality"
+  [ "$status" -eq 0 ]; [ "$output" = "11" ]
+}
+
+@test "apply --org: two org rulesets with the same name fail instead of writing" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12,"name":"pr-quality","source_type":"Organization"}]'
+  run bash "$APPLY" --org pr-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"2 org rulesets named 'pr-quality'"* ]]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --org: a failed org rulesets list fails the run" {
+  _stub_gh
+  export RULESETS_FAIL='orgs/combsmith'
+  run bash "$APPLY" --org pr-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"failed to fetch org rulesets for combsmith"* ]]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --org: update keeps a stricter live code_scanning threshold" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Organization"}]'
+  RULESET_DETAIL="$(_live_cq all errors)"; export RULESET_DETAIL
+  run bash "$APPLY" --org code-quality
+  [ "$status" -eq 0 ]
+  run jq -c '.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[0]' < <(_put_body)
+  [ "$output" = '{"tool":"CodeQL","security_alerts_threshold":"all","alerts_threshold":"errors"}' ]
+  _put_body | jq -e '.conditions.repository_name.include == ["~ALL"]'
+}
+
+@test "apply --org: an unreadable live org ruleset is not updated" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Organization"}]' RULESET_DETAIL='FAIL'
+  run bash "$APPLY" --org code-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not updating it"* ]]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --org: never reads a repo's declared checks (those stay repo-level)" {
+  _stub_gh
+  export RULESETS_LIST='[]' DECLARED="$_mut"
+  run bash "$APPLY" --org code-quality
+  [ "$status" -eq 0 ]
+  [ ! -f "$READS" ]
+}
+
+@test "apply: --org is mutually exclusive with --repo, --all and a bare repo" {
+  _stub_gh
+  run bash "$APPLY" --org --repo combsmith/acme
+  [ "$status" -eq 2 ]; [[ "$output" == *"mutually exclusive"* ]]
+  run bash "$APPLY" --org --all
+  [ "$status" -eq 2 ]; [[ "$output" == *"mutually exclusive"* ]]
+  run bash "$APPLY" acme --org
+  [ "$status" -eq 2 ]; [[ "$output" == *"mutually exclusive"* ]]
 }
