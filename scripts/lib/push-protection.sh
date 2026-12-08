@@ -42,7 +42,7 @@
 PP_REQUIRED_SA_SETTINGS=(
   "secret_scanning:enabled:error:Secret scanning must be enabled"
   "secret_scanning_push_protection:enabled:error:Secret scanning push protection must be enabled"
-  "secret_scanning_ai_detection:enabled:warning:Secret scanning AI detection should be enabled (requires GitHub Copilot subscription; absent means the feature is unavailable for the current org plan)"
+  "secret_scanning_ai_detection:enabled:warning:Secret scanning AI detection should be enabled (requires GitHub Advanced Security / Secret Protection)"
   "secret_scanning_non_provider_patterns:enabled:warning:Secret scanning non-provider patterns should be enabled (requires GitHub Advanced Security)"
   "dependabot_security_updates:enabled:warning:Dependabot security updates should be enabled"
 )
@@ -61,9 +61,25 @@ PP_PLAN_GATED_KEYS=(
 # them (HTTP 200, no change). A non-compliant status is therefore non-actionable
 # whenever security_and_analysis.advanced_security.status is not "enabled", so
 # the finding must be suppressed to avoid a recurring, un-fixable audit warning.
+# secret_scanning_ai_detection (Copilot secret scanning) behaves the same way,
+# except GitHub rejects the enable PATCH outright (HTTP 422 "Failed to toggle
+# enablement of usage of an AI model to find secrets") — which also fails every
+# other key in the same request — so the apply path must not send it either (#1651).
 PP_GHAS_GATED_KEYS=(
+  "secret_scanning_ai_detection"
   "secret_scanning_non_provider_patterns"
 )
+
+# Returns 0 when $1 is listed in PP_GHAS_GATED_KEYS.
+pp_is_ghas_gated() {
+  local candidate="$1" ghas_key
+  for ghas_key in "${PP_GHAS_GATED_KEYS[@]}"; do
+    if [[ "$candidate" = "$ghas_key" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
 
 # Canonical marker lines wrapping the org-managed L1 secrets baseline block in
 # every repo's .gitignore. The block between (and including) these markers is
@@ -106,19 +122,28 @@ pp_apply_security_and_analysis() {
     # Cannot read the current security_and_analysis state — the token may lack
     # admin or security_events scope, or the settings have not yet been
     # configured.  Apply all required settings unconditionally: every required
-    # value is "enabled", so this is idempotent and safe.
+    # value is "enabled", so this is idempotent and safe. (GHAS-gated keys are
+    # still omitted below, since GHAS cannot be confirmed as enabled.)
     info "  security_and_analysis is currently unreadable — applying all required settings"
   fi
 
   local needs_patch=false
   local payload="{}"
 
+  # GHAS-gated keys cannot be enabled without GitHub Advanced Security, and
+  # sending them can make GitHub reject the whole PATCH (HTTP 422), so leave
+  # them out unless GHAS is enabled.
+  local pre_ghas_status
+  pre_ghas_status=$(echo "$current" | jq -r '.advanced_security.status // "null"' 2>/dev/null || echo "null")
+
   local entry key expected actual
   for entry in "${PP_REQUIRED_SA_SETTINGS[@]}"; do
     IFS=':' read -r key expected _ _ <<< "$entry"
     actual=$(echo "$current" | jq -r ".\"$key\".status // \"null\"")
 
-    if [[ "$actual" != "$expected" ]]; then
+    if [[ "$actual" != "$expected" ]] && pp_is_ghas_gated "$key" && [[ "$pre_ghas_status" != "enabled" ]]; then
+      skip "  $key: $actual — GitHub Advanced Security not enabled, not requesting"
+    elif [[ "$actual" != "$expected" ]]; then
       info "  $key: $actual → $expected"
       needs_patch=true
       payload=$(echo "$payload" | jq --arg k "$key" --arg v "$expected" '. + {($k): {status: $v}}')
@@ -173,8 +198,8 @@ pp_apply_security_and_analysis() {
     # disabled) or a CORE key still not applied is a genuine failure — the
     # security-critical setting did not take — so return non-zero after checking
     # every key. GHAS-gated keys are excepted when GHAS itself is not enabled.
-    local post_entry post_key post_expected post_actual is_plan_gated is_ghas_gated
-    local plan_key ghas_key verify_failed=false
+    local post_entry post_key post_expected post_actual is_plan_gated
+    local plan_key verify_failed=false
     for post_entry in "${PP_REQUIRED_SA_SETTINGS[@]}"; do
       post_key="${post_entry%%:*}"
       post_expected="${post_entry#*:}"
@@ -201,14 +226,7 @@ pp_apply_security_and_analysis() {
       # GHAS-gated keys are skipped when GHAS itself is not enabled, since GitHub
       # silently ignores enable requests when GHAS is unavailable. Preserve the
       # secret_scanning_non_provider_patterns exception via this check.
-      is_ghas_gated=false
-      for ghas_key in "${PP_GHAS_GATED_KEYS[@]}"; do
-        if [[ "$post_key" = "$ghas_key" ]]; then
-          is_ghas_gated=true
-          break
-        fi
-      done
-      if [[ "$is_ghas_gated" = true ]] && [[ "$post_ghas_status" != "enabled" ]]; then
+      if pp_is_ghas_gated "$post_key" && [[ "$post_ghas_status" != "enabled" ]]; then
         skip "  $post_key still $post_actual after PATCH — GitHub Advanced Security not enabled, skipping"
         continue
       fi
@@ -275,7 +293,7 @@ pp_check_security_and_analysis() {
   local ghas_status
   ghas_status=$(echo "$sa" | jq -r '.advanced_security.status // "null"')
 
-  local entry key expected severity detail actual is_plan_gated is_ghas_gated
+  local entry key expected severity detail actual is_plan_gated plan_key
   for entry in "${PP_REQUIRED_SA_SETTINGS[@]}"; do
     IFS=':' read -r key expected severity detail <<< "$entry"
     actual=$(echo "$sa" | jq -r ".\"$key\".status // \"null\"")
@@ -299,14 +317,7 @@ pp_check_security_and_analysis() {
     # "disabled") is non-actionable when GHAS itself is unavailable — GitHub
     # accepts but silently ignores PATCHes to enable it, so flagging it would
     # produce a recurring finding that can never be remediated on this plan.
-    is_ghas_gated=false
-    for ghas_key in "${PP_GHAS_GATED_KEYS[@]}"; do
-      if [[ "$key" = "$ghas_key" ]]; then
-        is_ghas_gated=true
-        break
-      fi
-    done
-    if [[ "$is_ghas_gated" = true ]] && [[ "$ghas_status" != "enabled" ]]; then
+    if pp_is_ghas_gated "$key" && [[ "$ghas_status" != "enabled" ]]; then
       continue
     fi
     add_finding "$repo" "push-protection" "$key" "$severity" \

@@ -97,6 +97,15 @@ compliance audit checks these flags via `GET /repos/{owner}/{repo}`:
 | Secret scanning non-provider patterns | `security_and_analysis.secret_scanning_non_provider_patterns.status` | `enabled` |
 | Dependabot security updates | `security_and_analysis.dependabot_security_updates.status` | `enabled` |
 
+**GHAS-gated settings.** Secret scanning AI detection and non-provider patterns
+require GitHub Advanced Security (Secret Protection). Without it, GitHub reports
+them as `disabled`, not absent. GitHub rejects the AI-detection enable request
+with HTTP 422 and silently ignores the non-provider-patterns one. The audit and
+`pp_apply_security_and_analysis` therefore treat both keys as non-actionable,
+and the apply script does not request them, unless
+`security_and_analysis.advanced_security.status` is `enabled` (the
+`PP_GHAS_GATED_KEYS` list in `scripts/lib/push-protection.sh`).
+
 Apply per repo via:
 
 ```bash
