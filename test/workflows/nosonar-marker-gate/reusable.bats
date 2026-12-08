@@ -289,9 +289,9 @@ run_gate_step() {
   [ "$(jq -c '.agents["nosonar-marker-gate"].rings' "$RINGS")" = "$(jq -c '.agents["agent-shield"].rings' "$RINGS")" ]
 }
 
-@test "registry: the agent watches exactly the two gate scripts, and both exist" {
+@test "registry: the agent watches exactly the three gate scripts, and all exist" {
   run jq -r '.agents["nosonar-marker-gate"] | (.agent_ref_paths + .autocut.watched_paths) | unique | join(",")' "$RINGS"
-  [ "$output" = "scripts/check-nosonar-markers.sh,scripts/lib/nosonar-markers.sh" ]
+  [ "$output" = "scripts/check-nosonar-markers.sh,scripts/lib/nosonar-gate-base.sh,scripts/lib/nosonar-markers.sh" ]
   local p
   while IFS= read -r p; do
     [ -f "$REPO_ROOT/$p" ] || { echo "missing: $p"; return 1; }

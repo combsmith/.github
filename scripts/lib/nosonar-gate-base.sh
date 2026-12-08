@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nosonar-gate-base.sh — pure base-selection policy for the NOSONAR marker gate
+# nosonar-gate-base.sh — pure base-selection policy for the suppression-marker gate
 # (#1669). Sourced by .github/workflows/nosonar-marker-gate-reusable.yml, which
 # gathers the git facts and acts on the verdict; this function does no I/O.
 #

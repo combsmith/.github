@@ -1204,11 +1204,13 @@
       "run_workflow": "nosonar-marker-gate",
       "agent_ref_paths": [
         "scripts/lib/nosonar-markers.sh",
+        "scripts/lib/nosonar-gate-base.sh",
         "scripts/check-nosonar-markers.sh"
       ],
       "autocut": {
         "watched_paths": [
           "scripts/lib/nosonar-markers.sh",
+          "scripts/lib/nosonar-gate-base.sh",
           "scripts/check-nosonar-markers.sh"
         ]
       },
