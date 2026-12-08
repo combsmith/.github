@@ -902,7 +902,7 @@ deploy_repo() {
           printf '%s\n' "$merged_body" > "$repin_source"
         fi
       fi
-    elif [[ -n "$existing_sha" ]] && ! is_skipped_repo "$repo" && ! is_body_preserving_workflow "$workflow" \
+    elif [[ -n "$existing_sha" ]] && (! is_skipped_repo "$repo" || repo_opts_into "$repo" "$workflow") && ! is_body_preserving_workflow "$workflow" \
          && stub_has_only_surface_drift "$workflow" "$template" "$existing_content" "$repo"; then
       # Surface drift detected but pin and marker are correct (#1236): merge the
       # template's canonical guarded surfaces (on:/permissions/concurrency) into the

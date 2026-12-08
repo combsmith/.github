@@ -126,6 +126,19 @@ REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml 
 # function below verifies the API state and treats stray codeql.yml files
 # as drift to be removed. See standards/ci-standards.md#2-codeql-analysis-github-managed-default-setup.
 
+# Engine-host repo (self-manages its workflow fleet and hosts reusable engines).
+readonly ENGINE_HOST_REPO=".github-private"
+
+# Per-workflow opt-ins for otherwise-skipped repos. Keyed by workflow filename;
+# value is the SKIP_REPO that should still receive it. Workflows in SKIP_OVERRIDES
+# must still pass surface-drift checks in the audit and be re-synced by the deploy
+# sweep if their triggers/permissions/concurrency have drifted.
+declare -A SKIP_OVERRIDES=(
+  ["add-to-project.yml"]="$ENGINE_HOST_REPO"
+  ["pr-auto-review.yml"]="$ENGINE_HOST_REPO"
+  ["nosonar-marker-gate.yml"]="$ENGINE_HOST_REPO"
+)
+
 # The fixed label set (STANDARD_LABEL_SPECS) and the derived <id>:hands-off
 # persona opt-out family (persona_opt_out_label_configs) live in
 # scripts/lib/labels.sh, the single source of truth shared with
@@ -2519,13 +2532,26 @@ check_dev_lead_stub() {
 # this check owns dev-lead's previously-unguarded `on:` surface only, plus all
 # three surfaces for the RING shims (whose permissions/concurrency were unguarded).
 # ---------------------------------------------------------------------------
+# workflow_is_skip_override <workflow> <repo> — return 0 if <workflow> is opt-in
+# deployed to <repo> via SKIP_OVERRIDES.
+workflow_is_skip_override() {
+  local wf="$1" repo="$2"
+  [[ "${SKIP_OVERRIDES[$wf]:-}" == "$repo" ]]
+}
+
 check_stub_surface_drift() {
   local repo="$1"
 
-  # .github is the source of truth for the templates; .github-private runs these
-  # workflows inline rather than as caller stubs.
+  # .github is the source of truth for the templates; its own callers use local refs.
   [[ "$repo" = ".github" ]] && return 0
-  [[ "$repo" = ".github-private" ]] && return 0
+
+  # .github-private self-manages most workflows inline; check only those opt-in
+  # deployed via SKIP_OVERRIDES, which must pass surface-drift guards like any
+  # other caller stub.
+  local check_all_workflows=true
+  if [[ "$repo" = ".github-private" ]]; then
+    check_all_workflows=false
+  fi
 
   # Enrolled shims ("workflow.yml:comma-separated-surfaces") come from
   # STUB_SURFACE_SHIMS in lib/stub-surface.sh, shared with the deploy sweep.
@@ -2533,6 +2559,11 @@ check_stub_surface_drift() {
   local -a surface_list
   for entry in "${STUB_SURFACE_SHIMS[@]}"; do
     IFS=':' read -r wf surfaces <<< "$entry"
+
+    # Skip .github-private workflows unless they're opt-in deployed via SKIP_OVERRIDES
+    if [[ "$check_all_workflows" = false ]] && ! workflow_is_skip_override "$wf" "$repo"; then
+      continue
+    fi
 
     template="$STANDARDS_WF_DIR/$wf"
     if [[ ! -f "$template" ]]; then

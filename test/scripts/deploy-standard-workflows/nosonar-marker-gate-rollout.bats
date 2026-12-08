@@ -63,7 +63,8 @@ if [ "${1:-}" = "api" ]; then
       exit 1 ;;
   esac
 fi
-exit 0
+printf 'gh: unexpected call: %s %s\n' "$1" "$2" >&2
+exit 1
 STUB
   chmod +x "$bin/gh"
   PATH="${bin}:${PATH}"; export PATH
