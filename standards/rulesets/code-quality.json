@@ -16,7 +16,7 @@
   "conditions": {
     "repository_name": {
       "include": ["~ALL"],
-      "exclude": ["software-factory", "software-factory-canary", "*-ghsa-????-????-????"]
+      "exclude": ["software-factory", "software-factory-canary", "software-factory-control-room", "*-ghsa-????-????-????"]
     },
     "ref_name": {
       "include": ["~DEFAULT_BRANCH"],
