@@ -14,6 +14,10 @@
     }
   ],
   "conditions": {
+    "repository_name": {
+      "include": ["~ALL"],
+      "exclude": ["software-factory", "software-factory-canary", "*-ghsa-????-????-????"]
+    },
     "ref_name": {
       "include": ["~DEFAULT_BRANCH"],
       "exclude": []
