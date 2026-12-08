@@ -78,27 +78,23 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           gate=.nosonar-marker-gate-tooling/scripts/check-nosonar-markers.sh
-          base=HEAD^1
-          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            if [ -z "${PUSH_BEFORE:-}" ] || [ "${PUSH_BEFORE}" = "0000000000000000000000000000000000000000" ]; then
-              # A new ref has no previous tip: check the whole tree.
-              echo "Push has no previous tip; checking the whole tree."
-              bash "${gate}"
-              exit $?
-            fi
-            if git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
-              base="${PUSH_BEFORE}"
-            else
-              # Falling back to HEAD^1 would check only the last commit of the
-              # push and could report OK while an earlier commit added a bad
-              # marker. Fail so the gap is visible.
-              echo "::error::push 'before' SHA ${PUSH_BEFORE} is not reachable; cannot check every commit in the pushed range."
-              exit 1
-            fi
+          # The base-selection policy is the pure function in scripts/lib/nosonar-gate-base.sh
+          # (unit-tested); this step only gathers the git facts and acts on the verdict.
+          # shellcheck source=/dev/null
+          . .nosonar-marker-gate-tooling/scripts/lib/nosonar-gate-base.sh
+          before_ok=false
+          if [ -n "${PUSH_BEFORE:-}" ] && git rev-parse --verify --quiet "${PUSH_BEFORE}^{commit}" > /dev/null; then
+            before_ok=true
           fi
-          if git rev-parse --verify --quiet "${base}^{commit}" > /dev/null; then
-            bash "${gate}" --base "${base}"
-          else
-            echo "No parent commit to diff against; checking the whole tree."
-            bash "${gate}"
+          head1_ok=false
+          if git rev-parse --verify --quiet "HEAD^1^{commit}" > /dev/null; then
+            head1_ok=true
           fi
+          verdict="$(nosonar_gate_select_base "${GITHUB_EVENT_NAME}" "${PUSH_BEFORE:-}" "${before_ok}" "${head1_ok}")"
+          mode="${verdict%%|*}"
+          detail="${verdict#*|}"
+          case "${mode}" in
+            diff) bash "${gate}" --base "${detail}" ;;
+            tree) echo "${detail}"; bash "${gate}" ;;
+            *) echo "::error::${detail}"; exit 1 ;;
+          esac
