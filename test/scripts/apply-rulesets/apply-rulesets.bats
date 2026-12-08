@@ -48,6 +48,7 @@ case "\$args" in
   *"repo list"*) printf '%s' "\${REPO_LIST:-}" ;;
   *"\${RULESETS_FAIL:-//none//}"*"rulesets"*)
     echo "failed to fetch rulesets: failed to resolve ruleset ID (HTTP 404)" >&2; exit 1 ;;
+  *"/rules/branches/"*) printf '%s' "\${ORG_RULES:-[]}" ;;
   *"rulesets?includes_parents=true"*)
     [ -n "\${PARENTS_FAIL:-}" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     printf '%s' "\${RULESETS_LIST:-[]}" ;;
@@ -858,9 +859,19 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
 @test "apply --repo: declared checks that are all codified need no add-on" {
   _stub_gh
   export RULESETS_LIST="$_ORG_OWNED" DECLARED='{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}'
+  export ORG_RULES='[{"type":"required_status_checks","ruleset_source_type":"Organization","parameters":{"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}}]'
   run bash "$APPLY" --repo combsmith/acme code-quality
   [ "$status" -eq 0 ]
   [ ! -f "$CALLS" ]
+}
+
+@test "apply --repo: a declared check the live org ruleset does not enforce stays in the add-on" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED='{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 1 ]
+  _put_body | jq -e '.rules[0].parameters.required_status_checks | map(.context) == ["CodeQL"]'
 }
 
 @test "apply --repo: org-owned code-quality + unreadable declaration → nothing written, run fails" {

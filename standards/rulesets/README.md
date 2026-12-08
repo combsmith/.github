@@ -100,7 +100,14 @@ before deleting anything.
 **0. Pre-flight.**
 
 - Merge the applier change first (it stops the self-heal from recreating deleted
-  copies). The self-heal runs the applier from `combsmith/.github`.
+  copies), then **publish it to every consumer channel** and verify it. The standard
+  `apply-repo-settings` stub pins the reusable and its `checkout_ref` to
+  `apply-repo-settings/v1-stable`, so until that channel (and any other channel a
+  consumer pins) points at a commit with the fix, consumers still run the old applier,
+  which recreates deleted copies. Promote with
+  `cut-release.sh apply-repo-settings <version> --channel <name>`, then confirm each
+  channel's `scripts/apply-rulesets.sh` contains `org_owns_ruleset`. Do not delete any
+  per-repo copy before that.
 - Check that the fleet pattern (`~ALL` minus `FLEET_EXCLUDE` and the GHSA shape) covers
   exactly the repos you expect. `software-factory-control-room` is matched by `~ALL`,
   so decide whether it is in the fleet ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)).
@@ -127,7 +134,10 @@ summary() {  # rules on <repo>'s default branch → comparable summary
 for r in $REPOS; do summary "$r" > "$SNAP/$r.before.json"; done
 ```
 
-**2. Apply the org rulesets.**
+**2. Apply the org rulesets.** Applying every JSON also activates rulesets that no
+repo has today. `duplicate-decl-gate` is live on no repository, so on `.github` and
+`.github-private` it adds a required check. That is an **approved delta**, not a
+migration regression: step 4 expects it on those two repos only and nothing else.
 
 ```bash
 GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run
@@ -154,8 +164,11 @@ done
 ```
 
 Every fleet repo must list `code-quality,pr-quality`, and `.github` / `.github-private`
-must also list their targeted rulesets. No repo may print an error. Do not go on until
-both hold.
+must also list their targeted rulesets. No repo may print an error, with one approved
+exception: on `.github` and `.github-private` the only permitted difference is the
+added `duplicate-decl-gate` required check (inspect the diff and confirm that is all).
+Any other difference, or that one on any other repo, stops the cutover. Do not go on
+until both hold.
 
 **5. Delete the per-repo copies,** one repo at a time, re-running the step 4 check for
 that repo after each one:

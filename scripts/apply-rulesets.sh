@@ -306,12 +306,32 @@ addon_payload() {
     }' "$1"
 }
 
+# org_live_rules <repo> — echo {"rules":[...]}: the rules on <repo>'s default branch
+# that come from an Organization ruleset, as GET repos/<repo>/rules/branches/<b>
+# reports them (readable without org-owner scope). Fails when the read fails.
+org_live_rules() {
+  local repo="$1" branch out rc=0
+  branch="$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null)" || return 1
+  [[ -n "$branch" && "$branch" != "null" ]] || branch="main"
+  out="$(gh api --paginate "repos/${repo}/rules/branches/${branch}" 2>/dev/null)" && rc=0 || rc=$?
+  [[ "$rc" -eq 0 ]] || return 1
+  jq -c -s '{rules: ([.[] | if type == "array" then .[] else empty end]
+    | map(select(.ruleset_source_type == "Organization")))}' <<< "$out"
+}
+
 # apply_addon <repo> <code_quality_json_file> <declared_checks_json> — converge the
 # repo's ADDON_RULESET to its declared checks (minus those code-quality already
 # requires): create or update it, or delete it when nothing is left to carry.
 apply_addon() {
-  local repo="$1" file="$2" declared="$3" checks id id_rc=0 body
-  checks="$(rc_drop_codified "$(jq -c . "$file")" "$declared")" && [[ -n "$checks" ]] || {
+  local repo="$1" file="$2" declared="$3" checks id id_rc=0 body live_org
+  # Drop a declared check only when the LIVE org ruleset enforces it. The local
+  # code-quality.json may be ahead of what the org owner has applied; pruning
+  # against it would remove the add-on's gate before the org one exists.
+  live_org="$(org_live_rules "$repo")" || {
+    echo "::error::failed to read the org rules that apply to ${repo}; not changing '${ADDON_RULESET}', so no declared check is dropped" >&2
+    return 1
+  }
+  checks="$(rc_drop_codified "$live_org" "$declared")" && [[ -n "$checks" ]] || {
     echo "::error::failed to work out the declared required checks for '${ADDON_RULESET}' on ${repo}" >&2
     return 1
   }

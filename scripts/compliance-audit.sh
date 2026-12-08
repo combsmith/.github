@@ -1209,6 +1209,10 @@ check_declared_required_checks() {
       mark_repo_inconclusive "$repo"
       return 0
     fi
+    # A disabled (or evaluate-only) ruleset gates nothing: its checks do not count.
+    if ! jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
+      continue
+    fi
     live=$(jq -c --argjson rs "$rs" '.rules += ($rs.rules // [])' <<< "$live")
   done
 
@@ -1336,6 +1340,8 @@ check_ruleset_bypass_actors() {
     # list is unknown, not empty, so do not report a missing actor (#1668).
     # apply-rulesets.sh --org applies the codified bypass list.
     if jq -e '.source_type == "Organization" and (has("bypass_actors") | not)' >/dev/null 2>&1 <<< "$rs"; then
+      # Unverified, so keep any open ruleset-bypass-* finding from auto-closing.
+      mark_repo_inconclusive "$repo"
       continue
     fi
 

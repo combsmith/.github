@@ -208,6 +208,15 @@ _addon() {
   ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
 }
 
+@test "a disabled repo-required-checks add-on does not enforce the declared check → finding" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  _rs 120 Repository "$(_addon)" '.enforcement = "disabled"'
+  printf '%s' "$MUT" > "$TEST_TMP/declared"
+  run _audit
+  grep -qx 'declared-required-check-missing-mutation-all' <<< "$(_checks "$output")"
+}
+
 @test "declared check in neither code-quality nor the add-on → finding" {
   _rs 900 Organization "$SRC/pr-quality.json"
   _rs 901 Organization "$SRC/code-quality.json"
