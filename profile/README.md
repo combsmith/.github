@@ -47,7 +47,7 @@ All repositories in this org follow shared engineering standards defined in
   baseline, L2 ecosystem extension); managed-block markers; negation discipline; compliance check.
 
 - **[Agent Standards](https://github.com/combsmith/.github/blob/main/standards/agent-standards.md)** — AgentShield deep security scan; required files
-  and compliance exemptions; model selection; operator override; BMAD Method workflows; Claude Code runtime settings.
+  and compliance exemptions; model selection; operator override; BMAD Method workflows; decision-making reusables; Claude Code runtime settings.
 
 - **[Agent Rate Limits](https://github.com/combsmith/.github/blob/main/standards/agent-rate-limits.md)** — Token-budget breaker; daily budget as the
   per-agent cost bound; exempt actors; canary / dry-run rollout; operator runbook.
