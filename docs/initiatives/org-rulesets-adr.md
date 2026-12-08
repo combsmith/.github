@@ -64,7 +64,8 @@ That premise is now out of date:
    before deleting its `code-quality` repo ruleset, or the cutover silently drops a required
    check; (b) fix the applier's `ruleset_id_by_name` and self-heal logic before the first
    org ruleset goes active, or the scheduled self-heal will fail and re-create deleted repo
-   copies. Both are documented in detail in §3.3.
+   copies. (c) Update the audit and the sanctioned-ruleset standard for the add-on, and keep
+   repo-declared checks synchronized. Each is documented in detail in §3.3.
 5. **Targeting:** use **repository name patterns** for now (§6). That means
    "all repos minus the excluded list" for the fleet and an explicit
    `.github` / `.github-private` include for the meta-repo rulesets. Custom
@@ -166,6 +167,24 @@ What this means for the migration:
   `source_type == "Repository"` filter), and (b) change the applier so that, for names
   now owned by an org ruleset, a missing repo copy is **not** recreated. Without (b),
   the next self-heal run re-creates every repo copy just deleted.
+- **Audit must recognize the add-on.** `check_legacy_rulesets` in
+  `scripts/compliance-audit.sh` treats any default-branch ruleset not in
+  `SANCTIONED_RULESETS` (`pr-quality`, `code-quality`, `nosonar-marker-gate`) as legacy.
+  It reports an error and tells operators to migrate its checks and delete it. The
+  repo-level add-on holding `mutation (all)` would be flagged exactly that way, and
+  following the advice would drop the check. As part of the cutover, name the add-on
+  ruleset in the standard (`standards/github-settings.md#repository-rulesets`) and add
+  that name to `SANCTIONED_RULESETS`, or make the audit recognize it. Land this before
+  the repo copy of `code-quality` is deleted.
+- **Repo-declared checks must stay synchronized.** Today `apply-rulesets.sh` merges each
+  repo's `.github/required-checks.json` into its `code-quality` ruleset
+  (`rc_merge_payload`, #1410). Once `code-quality` is org-owned and self-heal stops
+  recreating the repo copy, that merge no longer runs, so a newly declared check would
+  silently stop being a merge gate. The cutover needs a replacement: the applier keeps
+  maintaining a repo-level add-on ruleset per repo, built from the declared checks
+  (the same one that holds `mutation (all)`), and still fails closed on an unreadable
+  declaration. Until that exists, do not delete a repo's `code-quality` copy if its
+  `required-checks.json` declares anything.
 
 ---
 
@@ -355,10 +374,11 @@ org owner should run them and append the results here.
    Look up the repository id with `gh api repos/combsmith/.github --jq .id`. Do not
    type it from memory.
 2. **Bypass probe (decisive for §2.3).** Schema validity does not prove an actor can
-   bypass. On a throwaway repo, create an **active** org ruleset that blocks direct
-   pushes and deletion of a probe branch, and blocks updates and deletion of a probe
-   tag under `refs/tags/**`, with `OrganizationAdmin`, Integration `3167543`, and
-   Integration `4193127` on the bypass list. Confirm each actor can push to or delete
+   bypass. A ruleset has a single `target`, so on a throwaway repo create two **active**
+   org rulesets. The first has `target: branch` and blocks direct pushes and deletion of
+   a probe branch. The second has `target: tag` and blocks updates and deletion of a
+   probe tag under `refs/tags/**`. Put `OrganizationAdmin`, Integration `3167543`, and
+   Integration `4193127` on the bypass list of both. Test and delete each one. Confirm each actor can push to or delete
    the probe branch. Confirm the release-manager App token can update the probe tag
    with `PATCH repos/<repo>/git/refs/tags/<probe-tag>`, the call `canary-rollout.sh`
    uses to promote channel tags. Confirm a non-bypass actor is blocked for both
