@@ -886,7 +886,7 @@ check_rulesets() {
   check_ruleset_bypass_actors "$repo" "$default_branch" "$rulesets_json"
   check_legacy_rulesets "$repo" "$default_branch" "$rulesets_json"
   check_ruleset_contents "$repo" "$rulesets_json"
-  check_declared_required_checks "$repo" "$rulesets_json"
+  check_declared_required_checks "$repo" "$rulesets_json" "$default_branch"
   check_code_scanning_rule "$repo" "$default_branch"
 }
 
@@ -927,17 +927,14 @@ check_rulesets() {
 # missing-code-quality); this check stays silent in that case to avoid double
 # reporting, and instead audits the contents of the rulesets that DO exist.
 
-# _fetch_ruleset <repo> <rs_id> <rulesets_json> — print the full ruleset. An org
-# ruleset (source_type Organization) is not served by the repo endpoint (404), so
-# it is read from orgs/$ORG/rulesets/<id>.
+# _fetch_ruleset <repo> <rs_id> <rulesets_json> — print the full ruleset. The repo
+# endpoint serves inherited (Organization) rulesets too (includes_parents, default
+# true) and needs only repository read access; the org endpoint needs org admin
+# scope the audit token lacks. For an inherited ruleset GitHub omits bypass_actors
+# there; check_ruleset_bypass_actors handles that case.
 _fetch_ruleset() {
-  local repo="$1" rs_id="$2" rulesets_json="$3" src
-  src=$(jq -r --argjson id "$rs_id" '[.[]? | select(.id == $id) | .source_type][0] // "Repository"' <<< "$rulesets_json" 2>/dev/null || echo "Repository")
-  if [[ "$src" = "Organization" ]]; then
-    gh_api "orgs/$ORG/rulesets/$rs_id" 2>/dev/null || echo ""
-  else
-    gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo ""
-  fi
+  local repo="$1" rs_id="$2"
+  gh_api "repos/$ORG/$repo/rulesets/$rs_id" 2>/dev/null || echo ""
 }
 
 # _ruleset_pick <rulesets_json> <name> — echo "<id> <source_type>" for the
@@ -1129,7 +1126,7 @@ CODE_SCANNING_STANDARD_REF="standards/github-settings.md#code-scanning-merge-pro
 # code-quality is an org ruleset (#1668; ADDON_RULESET there).
 ADDON_RULESET="repo-required-checks"
 
-# check_declared_required_checks <repo> <rulesets_json>
+# check_declared_required_checks <repo> <rulesets_json> <default_branch>
 # A repo may declare extra required status checks in .github/required-checks.json
 # (standards/github-settings.md#repo-declared-required-checks, #1410), which
 # apply-rulesets.sh merges into a repo-level `code-quality`, or, once code-quality
@@ -1139,7 +1136,7 @@ ADDON_RULESET="repo-required-checks"
 # No declaration (HTTP 404) is the common case and produces nothing. Fail closed:
 # an unreadable or invalid declaration is a finding, never a pass.
 check_declared_required_checks() {
-  local repo="$1" rulesets_json="$2"
+  local repo="$1" rulesets_json="$2" default_branch="${3:-main}"
   local std_ref="standards/github-settings.md#repo-declared-required-checks"
 
   # Read the declaration directly (not gh_api, which hides the 404 that means
@@ -1211,6 +1208,16 @@ check_declared_required_checks() {
     fi
     # A disabled (or evaluate-only) ruleset gates nothing: its checks do not count.
     if ! jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
+      continue
+    fi
+    # The add-on is repo-owned and has no contents audit, so it only counts when
+    # it targets the default branch (included, and not excluded).
+    if [[ "$(jq -r '.name' <<< "$rs")" = "$ADDON_RULESET" ]] \
+      && ! jq -e --arg b "refs/heads/$default_branch" '
+        (.conditions.ref_name // {}) as $r
+        | (($r.include // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b))
+          and (($r.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b) | not)' \
+        >/dev/null 2>&1 <<< "$rs"; then
       continue
     fi
     live=$(jq -c --argjson rs "$rs" '.rules += ($rs.rules // [])' <<< "$live")

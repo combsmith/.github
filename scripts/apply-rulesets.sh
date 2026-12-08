@@ -331,7 +331,7 @@ apply_addon() {
     echo "::error::failed to read the org rules that apply to ${repo}; not changing '${ADDON_RULESET}', so no declared check is dropped" >&2
     return 1
   }
-  checks="$(rc_drop_codified "$live_org" "$declared")" && [[ -n "$checks" ]] || {
+  checks="$(rc_drop_codified "$live_org" "$declared" strict)" && [[ -n "$checks" ]] || {
     echo "::error::failed to work out the declared required checks for '${ADDON_RULESET}' on ${repo}" >&2
     return 1
   }
