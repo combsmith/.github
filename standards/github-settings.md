@@ -137,11 +137,6 @@ reusable assets. All rulesets, including targeted ones like `release-channel-tag
 are defined in `.github/standards/rulesets/`.
 See the repo-boundary rule in [`AGENTS.md`](../AGENTS.md).
 
-> **In transit:** `code-quality.json` and `pr-quality.json` currently still live
-> in `.github-private/.github/rulesets/` and are being relocated to
-> `standards/rulesets/` here — see
-> [combsmith/.github#575](https://github.com/combsmith/.github/issues/575).
-
 **The sanctioned default-branch rulesets are `pr-quality` and `code-quality`, plus the
 targeted `duplicate-decl-gate` / `nosonar-marker-gate` and the per-repo
 `repo-required-checks` add-on** (see [Repo-declared required checks](#repo-declared-required-checks)).
@@ -176,7 +171,7 @@ can therefore add to an org ruleset but never loosen it.
 
 | Org ruleset | Repos it covers (`conditions.repository_name`) |
 |-------------|-----------------------------------------------|
-| `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary` and GHSA temporary forks (`*-ghsa-????-????-????`) |
+| `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
 | `nosonar-marker-gate` | `.github` |
 

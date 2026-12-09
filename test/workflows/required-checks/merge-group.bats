@@ -80,6 +80,7 @@ has_line() {
 }
 
 required_contexts() {
+  set -o pipefail
   {
     jq -r '.rules[]? | select(.type == "required_status_checks")
            | .parameters.required_status_checks[].context' "$RULESETS_DIR"/*.json
@@ -87,6 +88,9 @@ required_contexts() {
       jq -r '.required_status_checks[].context' "$DECLARED_CHECKS"
     fi
   } | sort -u
+  local rc=$?
+  set +o pipefail
+  return "$rc"
 }
 
 @test "every required context in the ruleset has a registered provider" {

@@ -39,9 +39,10 @@ and dev-lead autocut can move channel tags.
 ## Applying
 
 These files are the **desired-state source of truth**. `scripts/apply-rulesets.sh --org`
-creates or updates each org ruleset to match, and re-running is a no-op when already in
-sync. Editing a file here changes the desired state, not any live ruleset, until the
-applier runs.
+creates or updates each org ruleset to match. Every run sends a PUT for existing org
+rulesets (idempotent from the API perspective), and a POST to create missing ones.
+Editing a file here changes the desired state, not any live ruleset, until the applier
+runs.
 
 ### Org mode (`--org`)
 
