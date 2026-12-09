@@ -102,9 +102,10 @@ gate.
 > (with its `integration_id`) in the repo's `.github/required-checks.json` and run
 > `apply-rulesets.sh <repo> code-quality`: it lands in the repo's `repo-required-checks`
 > add-on, which the guard in 3b includes. The manual `PUT` below applies only while a
-> repo-level `code-quality` copy still exists. Org rulesets are not in the repo's own
-> list (`gh api repos/$ORG/$repo/rulesets` omits them); also read
-> `?includes_parents=true` when checking coverage by an org ruleset.
+> repo-level `code-quality` copy still exists. `gh api repos/$ORG/$repo/rulesets`
+> includes the org rulesets that apply (`includes_parents` defaults to `true`), so
+> during the overlap it lists two `code-quality` entries. Use
+> `?includes_parents=false` and `source_type == "Repository"` to address the repo copy.
 
 Rebuild the `PUT` body from the live `GET`. Required-check entries are bare
 `{"context":"..."}` — do **not** add an `integration_id` field; the API rejects
@@ -112,7 +113,7 @@ it with `422 Invalid request`.
 
 ```bash
 repo=<repo>; new_check="coverage"   # example
-cqid=$(gh api "repos/$ORG/$repo/rulesets" --jq '.[]|select(.name=="code-quality")|.id')
+cqid=$(gh api "repos/$ORG/$repo/rulesets?includes_parents=false" --jq '.[]|select(.name=="code-quality" and .source_type=="Repository")|.id')
 gh api "repos/$ORG/$repo/rulesets/$cqid" | jq --arg c "$new_check" '{
   name, target, enforcement, conditions, bypass_actors,
   rules: (.rules | map(
