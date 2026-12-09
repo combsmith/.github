@@ -13,6 +13,13 @@
 #   gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup \
 #     -f state=not-configured
 #
+# ⚠️ REQUIRED CHECK CONTEXT MIGRATION: default setup reports the check as
+# `CodeQL`; this stub reports it as `CodeQL / CodeQL` (caller job id / reusable
+# job name). The `code-quality` ruleset (standards/rulesets/code-quality.json)
+# requires exactly `CodeQL`, so until the pilot repo's ruleset is changed to
+# require `CodeQL / CodeQL`, the required check stays pending and blocks merges.
+# Change the required context in the same step as disabling default setup.
+#
 # AGENTS — READ BEFORE EDITING:
 #   • This file is a THIN CALLER STUB. The analysis, language detection and the
 #     SARIF filter live in the reusable above, which fetches its scripts from
