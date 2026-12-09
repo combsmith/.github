@@ -2618,6 +2618,8 @@ check_verbatim_stubs() {
   [[ -z "$workflow_list" ]] && return 0
 
   local wf template content deployed
+
+  # Check verbatim-managed stubs (no reusable, must match template exactly)
   for wf in "${VERBATIM_STUB_WORKFLOWS[@]}"; do
     grep -qxF "$wf" <<< "$workflow_list" || continue
     template="$STANDARDS_WF_DIR/$wf"
@@ -2630,8 +2632,6 @@ check_verbatim_stubs() {
       mark_repo_inconclusive "$repo"
       return 0
     fi
-    # An empty body is a zero-byte stub: it falls through to the comparison and
-    # is reported as drift rather than skipped.
     if ! deployed=$(printf '%s' "$content" | base64 -d 2>/dev/null); then
       echo "Error: failed to decode $wf for $repo" >&2
       mark_repo_inconclusive "$repo"
@@ -2641,6 +2641,38 @@ check_verbatim_stubs() {
     stub_verbatim_matches "$deployed" "$template" && continue
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "verbatim-stub-drift-$wf" "error" \
       "The \`$wf\` stub differs from the canonical \`standards/workflows/$wf\`. It calls no reusable, so the whole file is owned centrally and must match the template byte for byte (line endings aside). Re-sync it from \`standards/workflows/$wf\` (the standards sweep re-deploys it)." \
+      "standards/ci-standards.md#centralization-tiers"
+  done
+
+  # Check pin-managed required stubs (call a reusable, must match template with
+  # pin normalized). This ensures the structure matches even though the ring
+  # channel pin may differ.
+  for wf in "${REQUIRED_WORKFLOWS[@]}"; do
+    grep -qxF "$wf" <<< "$workflow_list" || continue
+    # Skip if already checked as verbatim-managed
+    grep -qxF "$wf" <<< "$(printf '%s\n' "${VERBATIM_STUB_WORKFLOWS[@]}")" && continue
+
+    template="$STANDARDS_WF_DIR/$wf"
+    if [[ ! -f "$template" ]]; then
+      continue
+    fi
+    # Skip if template is verbatim-managed (no reusable)
+    stub_is_verbatim_managed "$template" && continue
+
+    if ! content=$(gh_api "repos/$ORG/$repo/contents/.github/workflows/$wf" --jq '.content' 2>/dev/null); then
+      echo "Error: failed to fetch $wf for $repo" >&2
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+    if ! deployed=$(printf '%s' "$content" | base64 -d 2>/dev/null); then
+      echo "Error: failed to decode $wf for $repo" >&2
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+
+    stub_verbatim_matches_pin_aware "$deployed" "$template" && continue
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "pin-managed-stub-drift-$wf" "error" \
+      "The \`$wf\` stub differs from the canonical \`standards/workflows/$wf\` (after normalizing the ring channel pin). The structure must match the template; only the ring channel (@v-stable, @v-next, etc.) may differ based on the repo's tier. Re-sync it from \`standards/workflows/$wf\` (the standards sweep re-deploys it)." \
       "standards/ci-standards.md#centralization-tiers"
   done
 }

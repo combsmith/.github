@@ -57,3 +57,27 @@ stub_verbatim_matches() {
   fi
   return 1
 }
+
+# stub_verbatim_matches_pin_aware <existing_content> <template> -> 0 when the
+# deployed stub matches the template after normalizing ring channel pins to a
+# canonical form. This allows pin-managed stubs to differ only in which ring
+# channel they point to (@v-stable vs @v-next, etc.), not in structure.
+# Used for required workflows that call reusables via ring channels.
+stub_verbatim_matches_pin_aware() {
+  local existing="$1" template="$2"
+  local template_content normalized_existing normalized_template
+
+  # Normalize line endings first
+  template_content=$(sed 's/\r$//' < "$template")
+  normalized_existing=$(printf '%s' "$existing" | sed 's/\r$//')
+
+  # Normalize ring channel pins: replace @agent/vX-<channel> with @agent/vX-PIN
+  # This allows the stub to have a different channel than the template.
+  normalized_existing=$(printf '%s' "$normalized_existing" | sed -E 's/@([a-z-]+)\/v[0-9]+-[a-z0-9]+/@\1\/v0-PIN/g')
+  normalized_template=$(printf '%s' "$template_content" | sed -E 's/@([a-z-]+)\/v[0-9]+-[a-z0-9]+/@\1\/v0-PIN/g')
+
+  if [[ "$normalized_existing" == "$normalized_template" ]]; then
+    return 0
+  fi
+  return 1
+}
