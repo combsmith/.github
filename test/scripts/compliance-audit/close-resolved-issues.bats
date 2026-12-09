@@ -282,3 +282,16 @@ GREP
   [ "$status" -eq 0 ]
   [[ "$output" != *"7004"* ]]
 }
+
+@test "#1668: a check-scoped inconclusive glob holds only matching issues open; the rest still close" {
+  # An org ruleset whose bypass list the token cannot see marks only that
+  # ruleset's ruleset-bypass-* checks inconclusive, not the whole repo.
+  printf 'demo-repo\truleset-bypass-*-pr-quality\nother-repo\tsettings-*\n' > "$TEST_TMP/inconclusive-checks.tsv"
+  findings='[{"repo":"demo-repo","check":"missing-ci.yml"}]'
+  issues="[$(_issue 8001 'Compliance: ruleset-bypass-dependabot-pr-quality' "generated $MARKER"),$(_issue 8002 'Compliance: ruleset-bypass-orgadmin-code-quality' "generated $MARKER"),$(_issue 8003 'Compliance: settings-has_wiki' "generated $MARKER")]"
+  run _run_close "$findings" "$issues" "demo-repo"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"8001"* ]]
+  [[ "$output" == *"8002"* ]]
+  [[ "$output" == *"8003"* ]]
+}

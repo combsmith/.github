@@ -86,6 +86,9 @@ AUDITED_REPOS_FILE="$REPORT_DIR/audited-repos.txt"
 # If a repo had an inconclusive check (e.g. workflow list unreadable), it's recorded
 # here and NOT marked audited, so close_resolved_issues() skips it.
 INCONCLUSIVE_REPOS_FILE="$REPORT_DIR/inconclusive-repos.txt"
+# Per-check variant: "<repo>\t<check-id glob>" lines (mark_checks_inconclusive).
+# close_resolved_issues() keeps a matching issue open but still closes the rest.
+INCONCLUSIVE_CHECKS_FILE="$REPORT_DIR/inconclusive-checks.tsv"
 # Informational AGENTS.md structural-linter findings (issue #645, epic #642).
 # These are kept OUT of FINDINGS_FILE on purpose: they open no issues, never
 # join the umbrella, and never fail the run — Phase 3 ships structural
@@ -215,6 +218,26 @@ mark_repo_inconclusive() {
 repo_has_inconclusive_checks() {
   [[ -f "$INCONCLUSIVE_REPOS_FILE" ]] || return 1
   grep -qxF "$1" "$INCONCLUSIVE_REPOS_FILE"
+}
+
+# mark_checks_inconclusive <repo> <glob>: record that the checks whose ids match
+# <glob> could not be verified for <repo>. Narrower than mark_repo_inconclusive:
+# only issues for matching checks are held open; the repo's others still close.
+mark_checks_inconclusive() {
+  printf '%s\t%s\n' "$1" "$2" >> "$INCONCLUSIVE_CHECKS_FILE"
+}
+
+# check_is_inconclusive <repo> <check>: return 0 if <check> on <repo> matches a
+# glob recorded by mark_checks_inconclusive.
+check_is_inconclusive() {
+  [[ -f "$INCONCLUSIVE_CHECKS_FILE" ]] || return 1
+  local r g
+  while IFS=$'\t' read -r r g; do
+    [[ "$r" == "$1" && -n "$g" ]] || continue
+    # shellcheck disable=SC2053  # $g is a glob on purpose
+    [[ "$2" == $g ]] && return 0
+  done < "$INCONCLUSIVE_CHECKS_FILE"
+  return 1
 }
 
 # issue_has_generated_marker <body>: return 0 if the issue body carries evidence
@@ -1367,16 +1390,6 @@ check_ruleset_bypass_actors() {
       2>/dev/null || echo "false")
     [[ "$targets_default" != "true" ]] && continue
 
-    # GitHub returns bypass_actors only to a caller with write access to the
-    # ruleset; for an org ruleset that is an org owner. Without the field the
-    # list is unknown, not empty, so do not report a missing actor (#1668).
-    # apply-rulesets.sh --org applies the codified bypass list.
-    if jq -e '.source_type == "Organization" and (has("bypass_actors") | not)' >/dev/null 2>&1 <<< "$rs"; then
-      # Unverified, so keep any open ruleset-bypass-* finding from auto-closing.
-      mark_repo_inconclusive "$repo"
-      continue
-    fi
-
     local rs_name
     rs_name=$(echo "$rs" | jq -r '.name' 2>/dev/null || echo "ruleset-$rs_id")
     # Stable, filesystem/label-safe slug for the finding id so findings don't
@@ -1384,6 +1397,17 @@ check_ruleset_bypass_actors() {
     local slug
     slug=$(printf '%s' "$rs_name" | tr '[:upper:] /' '[:lower:]--' | tr -cd 'a-z0-9_-')
     [[ -z "$slug" ]] && slug="$rs_id"
+
+    # GitHub returns bypass_actors only to a caller with write access to the
+    # ruleset; for an org ruleset that is an org owner. Without the field the
+    # list is unknown, not empty, so do not report a missing actor (#1668).
+    # apply-rulesets.sh --org applies the codified bypass list.
+    if jq -e '.source_type == "Organization" and (has("bypass_actors") | not)' >/dev/null 2>&1 <<< "$rs"; then
+      # Unverified, so keep this ruleset's open ruleset-bypass-* issues from
+      # auto-closing. Only those: the rest of the repo's findings were checked.
+      mark_checks_inconclusive "$repo" "ruleset-bypass-*-$slug"
+      continue
+    fi
 
     # --- Bypass actor check (single jq invocation) ------------------------
     local oa_always oa_any repo_admin dep_always dep_any
@@ -3638,6 +3662,10 @@ close_resolved_issues() {
       warn "Could not evaluate whether check '$check_name' is still present in $repo (grep exit $match_rc) — not closing #$issue_num"
       continue
     fi
+    if [[ "$match_rc" -eq 1 ]] && check_is_inconclusive "$repo" "$check_name"; then
+      info "Skipping #$issue_num in $repo — check '$check_name' could not be verified this run"
+      continue
+    fi
     if [[ "$match_rc" -eq 1 ]]; then
       if gh issue close "$issue_num" --repo "$ORG/$repo" \
           --comment "Resolved! This check is now passing as of $(date -u +%Y-%m-%d). Closing automatically." \
@@ -4000,6 +4028,7 @@ main() {
   : > "$ISSUES_FILE"
   # Record of repos actually scanned this run (issue #1036, AC2).
   : > "$AUDITED_REPOS_FILE"
+  : > "$INCONCLUSIVE_CHECKS_FILE"
   # Informational AGENTS.md structural findings accumulate here (never in
   # FINDINGS_FILE) so they stay non-blocking (#645).
   : > "$STRUCTURAL_FINDINGS_FILE"

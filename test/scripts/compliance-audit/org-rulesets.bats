@@ -231,6 +231,10 @@ _addon() {
   _rs 901 Organization "$SRC/code-quality.json" 'del(.bypass_actors)'
   run _audit
   ! grep -q '^ruleset-bypass' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
+  # Only those rulesets' bypass checks are held open, not the whole repo.
+  grep -qxF "demo-repo	ruleset-bypass-*-pr-quality" "$TEST_TMP/inconclusive-checks.tsv"
+  grep -qxF "demo-repo	ruleset-bypass-*-code-quality" "$TEST_TMP/inconclusive-checks.tsv"
+  ! grep -qx 'demo-repo' "$TEST_TMP/inconclusive-repos.txt" 2>/dev/null
 }
 
 @test "an org ruleset whose visible bypass list lacks an actor → still a bypass finding" {
