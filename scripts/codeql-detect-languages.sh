@@ -16,7 +16,9 @@ set -euo pipefail
 # drop a language from the scan.
 #
 # Build modes follow GitHub's default setup: `none` for every language except
-# Go, which needs `autobuild`. Swift is not offered: CodeQL analyzes it only on
+# Go, which needs `autobuild`, and java-kotlin when Kotlin is present (detected,
+# or `kotlin` in an override): CodeQL analyzes Kotlin only with a build, so
+# `none` would silently skip it. A Java-only repository stays on `none`. Swift is not offered: CodeQL analyzes it only on
 # macOS, and the reusable (and the SARIF filter, which needs bash 4) runs on
 # Ubuntu. A Swift repository stays on default setup.
 #
@@ -68,10 +70,14 @@ codeql_id_for_override() {
   esac
 }
 
+# Set when Kotlin was detected or named in an override.
+HAS_KOTLIN=false
+
 # build_mode_for ID — the CodeQL build mode default setup uses for ID.
 build_mode_for() {
   case "$1" in
     go) echo autobuild ;;
+    java-kotlin) if [[ "$HAS_KOTLIN" == true ]]; then echo autobuild; else echo none; fi ;;
     *) echo none ;;
   esac
 }
@@ -92,7 +98,8 @@ from_override() {
     jq -e 'all(.[]; type == "string")' <<< "$list" > /dev/null || die "override '$list' must be an array of strings"
     mapfile -t words < <(jq -r '.[]' <<< "$list")
   else
-    read -r -a words <<< "${list//,/ }"
+    # Commas, newlines and other whitespace all separate; read the whole input.
+    read -r -d '' -a words < <(tr ',\n\r\t' '    ' <<< "$list") || true
   fi
   for word in "${words[@]}"; do
     word="${word//[[:space:]]/}"
@@ -102,6 +109,7 @@ from_override() {
     fi
     id="$(codeql_id_for_override "${word,,}")"
     [[ -n "$id" ]] || die "override language '$word' is not a CodeQL language id (want: actions, c-cpp, csharp, go, java-kotlin, javascript-typescript, python, ruby, rust)"
+    [[ "${word,,}" == kotlin ]] && HAS_KOTLIN=true
     ids+=("$id")
   done
   [[ "${#ids[@]}" -gt 0 ]] || die "override '$list' names no language"
@@ -118,6 +126,7 @@ from_detection() {
   for name in "${names[@]}"; do
     id="$(codeql_id_for_linguist "$name")"
     if [[ -n "$id" ]]; then
+      [[ "$name" == Kotlin ]] && HAS_KOTLIN=true
       ids+=("$id")
     else
       skipped+=("$name")

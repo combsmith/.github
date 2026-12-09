@@ -99,13 +99,16 @@ _filter_step() {
     FILTER="${1:-$FILTER}" GITHUB_WORKSPACE="$SRC" run bash -c "$script"
 }
 
-# _guard OUT — the reusable's own check that only org channel-ref unpinned-tag
-# results went missing between $SARIF_IN and OUT.
+# _guard OUT — the acceptance script the reusable runs: only org channel-ref
+# unpinned-tag results may have gone missing between $SARIF_IN and OUT.
 _guard() {
-  local script
-  script="$(_step_script 'Check that only org channel-ref unpinned-tag results were dropped')"
-  [ -n "$script" ] || { echo "guard step not found"; return 1; }
-  SARIF_IN="$SARIF_IN" SARIF_OUT="$1" run bash -c "$script"
+  run bash "$REPO_ROOT/scripts/codeql-check-sarif-filter.sh" "$SARIF_IN" "$1"
+}
+
+# _guard_fn OUT — the same decision, by calling the sourced function.
+_guard_fn() {
+  run bash -c 'source "$1"; codeql_sarif_filter_acceptable "$2" "$3"' _ \
+    "$REPO_ROOT/scripts/codeql-check-sarif-filter.sh" "$SARIF_IN" "$1"
 }
 
 _mixed() {
@@ -191,7 +194,7 @@ _mixed() {
 
 @test "the tooling checkouts fetch only the script each job runs" {
   [ "$(_step detect "$(_yq '.jobs.detect.steps[] | select(.with.repository == "combsmith/.github") | .name')" | jq -r '.with."sparse-checkout"')" = "scripts/codeql-detect-languages.sh" ]
-  [ "$(_step analyze "$(_yq '.jobs.analyze.steps[] | select(.with.repository == "combsmith/.github") | .name')" | jq -r '.with."sparse-checkout"')" = "scripts/codeql-filter-org-pins.sh" ]
+  [ "$(_step analyze "$(_yq '.jobs.analyze.steps[] | select(.with.repository == "combsmith/.github") | .name')" | jq -r '.with."sparse-checkout"')" = "$(printf 'scripts/codeql-filter-org-pins.sh\nscripts/codeql-check-sarif-filter.sh\n')" ]
 }
 
 @test "each job that fetches tooling first refuses an unresolved reusable commit" {
@@ -239,6 +242,13 @@ _mixed() {
   g="$(_step analyze 'Check that only org channel-ref unpinned-tag results were dropped')"
   [ "$(jq -r '.env.SARIF_IN' <<< "$g")" = "$(jq -r '.env.SARIF_IN' <<< "$f")" ]
   [ "$(jq -r '.env.SARIF_OUT' <<< "$g")" = "$(jq -r '.env.SARIF_OUT' <<< "$f")" ]
+  [ "$(jq -r '.env.CHECK' <<< "$g")" = ".codeql-org-tooling/scripts/codeql-check-sarif-filter.sh" ]
+}
+
+@test "the acceptance policy is in the pure script, not the workflow" {
+  [ -x "$REPO_ROOT/scripts/codeql-check-sarif-filter.sh" ]
+  run grep -n 'slurpfile\|unpinned-tag"' "$WORKFLOW"
+  [ "$status" -eq 1 ]
 }
 
 # ── the filter step ─────────────────────────────────────────────────────────
@@ -297,6 +307,22 @@ _mixed() {
   [ "$status" -eq 0 ]
   _guard "$SARIF_IN"
   [ "$status" -eq 0 ]
+}
+
+@test "guard: the sourced function decides the same as the script" {
+  _mixed "$SARIF_DIR/actions.sarif"
+  _filter_step
+  [ "$status" -eq 0 ]
+  _guard_fn "$SARIF_OUT"
+  [ "$status" -eq 0 ]
+  _sarif "$SANDBOX/t.sarif"
+  _guard_fn "$SANDBOX/t.sarif"
+  [ "$status" -ne 0 ]
+}
+
+@test "guard script: refuses a wrong argument count" {
+  run bash "$REPO_ROOT/scripts/codeql-check-sarif-filter.sh" onlyone
+  [ "$status" -eq 2 ]
 }
 
 @test "guard: fails when an org ref that is not a channel tag (@main) is dropped" {

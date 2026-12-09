@@ -10,6 +10,7 @@ on:
     paths:
       - 'scripts/codeql-filter-org-pins.sh'
       - 'scripts/codeql-detect-languages.sh'
+      - 'scripts/codeql-check-sarif-filter.sh'
       - 'test/scripts/codeql-filter-org-pins/**'
       - 'test/scripts/codeql-detect-languages/**'
       - 'test/workflows/codeql-reusable/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - 'scripts/codeql-filter-org-pins.sh'
       - 'scripts/codeql-detect-languages.sh'
+      - 'scripts/codeql-check-sarif-filter.sh'
       - 'test/scripts/codeql-filter-org-pins/**'
       - 'test/scripts/codeql-detect-languages/**'
       - 'test/workflows/codeql-reusable/**'
@@ -69,7 +71,7 @@ jobs:
           done
 
       - name: shellcheck
-        run: shellcheck --severity=warning -x scripts/codeql-filter-org-pins.sh scripts/codeql-detect-languages.sh
+        run: shellcheck --severity=warning -x scripts/codeql-filter-org-pins.sh scripts/codeql-detect-languages.sh scripts/codeql-check-sarif-filter.sh
 
       - name: bats
         run: |

@@ -177,7 +177,9 @@ jobs:
           # `job.workflow_sha`, not `github.job_workflow_sha`, which is empty at step level (#839).
           ref: ${{ job.workflow_sha }}
           path: .codeql-org-tooling
-          sparse-checkout: scripts/codeql-filter-org-pins.sh
+          sparse-checkout: |
+            scripts/codeql-filter-org-pins.sh
+            scripts/codeql-check-sarif-filter.sh
           sparse-checkout-cone-mode: false
           fetch-depth: 1
           persist-credentials: false
@@ -208,32 +210,17 @@ jobs:
           cp "${sarifs[0]}" "${SARIF_IN}"
           bash "${FILTER}" "${SARIF_IN}" "${SARIF_OUT}" "${GITHUB_WORKSPACE}"
 
-      # A check on the script's output, kept in the workflow so a faulty script
-      # cannot hide a result: everything outside the results is unchanged, and
-      # each run's results are its input's minus deletions only, in order, where
-      # every deleted result is an unpinned-tag result naming a `combsmith/` ref
-      # on an ADR-0002 channel tag (`<name>/v<MAJOR>-<tier>`).
+      # The acceptance policy is a pure script at this reusable's commit; this
+      # step only runs it. Everything outside the results must be unchanged and
+      # only org channel-ref unpinned-tag results may be missing.
       - name: Check that only org channel-ref unpinned-tag results were dropped
         env:
           SARIF_IN: ${{ runner.temp }}/codeql-sarif-filter/in.sarif
           SARIF_OUT: ${{ runner.temp }}/codeql-sarif-filter/out.sarif
+          CHECK: .codeql-org-tooling/scripts/codeql-check-sarif-filter.sh
         run: |
-          jq -e --slurpfile out "$SARIF_OUT" '
-            def rule: .ruleId // .rule.id // "";
-            def org_channel_ref: (.message.text // "")
-              | test("(\\]\\([0-9]+\\) uses|\u0027 uses reusable workflow) \u0027combsmith/[^\u0027\\s]+\u0027"
-                  + " with ref \u0027[a-z0-9][a-z0-9._-]*/v[0-9]+-[a-z][a-z0-9]*\u0027, not a pinned commit hash$"; "i");
-            # The results this run lost, when the output keeps the rest in
-            # order (deletions only); null when it does not.
-            def removed($now): reduce .[] as $x ({i: 0, rm: []};
-                if .i < ($now | length) and $now[.i] == $x then .i += 1 else .rm += [$x] end)
-              | if .i == ($now | length) then .rm else null end;
-            $out[0] as $o
-            | (del(.runs[].results) == ($o | del(.runs[].results)))
-              and ([.runs, $o.runs] | transpose | all(
-                    .[1] as $now
-                    | (.[0].results // []) | removed($now.results // [])
-                    | . != null and all(rule == "actions/unpinned-tag" and org_channel_ref)))' "$SARIF_IN" > /dev/null
+          set -euo pipefail
+          bash "${CHECK}" "${SARIF_IN}" "${SARIF_OUT}"
 
       - name: Upload CodeQL results
         uses: github/codeql-action/upload-sarif@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0

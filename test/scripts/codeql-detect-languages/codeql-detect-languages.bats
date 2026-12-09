@@ -76,6 +76,25 @@ _field() {
   [ "$(jq -c '[.include[] | keys] | unique' <<< "$output")" = '[["build_mode","language"]]' ]
 }
 
+@test "build mode: java-kotlin is none for Java alone, autobuild once Kotlin is detected" {
+  _detect '{"Java": 1}' false
+  [ "$(_field java-kotlin build_mode)" = "none" ]
+  _detect '{"Kotlin": 1}' false
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+  _detect '{"Java": 1, "Kotlin": 1}' false
+  [ "$(_langs)" = "java-kotlin" ]
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+}
+
+@test "build mode: a kotlin override selects autobuild, a java override keeps none" {
+  _detect '{}' false 'kotlin'
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+  _detect '{}' false 'java python'
+  [ "$(_field java-kotlin build_mode)" = "none" ]
+  _detect '{}' false 'java kotlin'
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+}
+
 @test "swift (macOS-only analysis) is not detected, and is named on stderr" {
   _detect '{"Swift": 5, "Python": 1}' true
   [ "$status" -eq 0 ]
@@ -122,6 +141,18 @@ _field() {
   _detect '{}' false '["python","actions"]'
   [ "$status" -eq 0 ]
   [ "$(_langs)" = "actions,python" ]
+}
+
+@test "an override reads every line of a multiline list" {
+  _detect '{}' false $'python\ngo'
+  [ "$status" -eq 0 ]
+  [ "$(_langs)" = "go,python" ]
+}
+
+@test "fails closed: a bad token on a later line of an override" {
+  _detect '{}' false $'python\nbogus'
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
 }
 
 @test "an override is matched without case" {
