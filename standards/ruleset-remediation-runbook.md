@@ -23,13 +23,22 @@ weekly compliance audit (`check_ruleset_bypass_actors()` and
 > without waiting for the cron, dispatch it: `gh workflow run "Apply repo settings"
 > --repo combsmith/<repo>`. This runbook remains the path for **bypass-actor**
 > and **legacy-ruleset** findings, which `apply-rulesets.sh` does not cover.
+>
+> **Org rulesets (#1668).** After the cutover, `pr-quality` / `code-quality` (and the
+> targeted rulesets) are **org rulesets**. A finding on one of them is fixed once, at
+> the org, with `GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org <name>`,
+> not per repo. The self-heal no longer recreates per-repo copies of them. It only
+> maintains each repo's `repo-required-checks` add-on. Cutover and rollback:
+> [`rulesets/README.md` § Cutover](rulesets/README.md#cutover-to-org-rulesets-1668).
 
 See [`github-settings.md` § Repository Rulesets](github-settings.md#repository-rulesets)
 for the policy this enforces:
 
-- **`pr-quality` and `code-quality` are the only sanctioned rulesets.** Legacy
-  `protect-branches` and ad-hoc `main` rulesets are deprecated and must be
-  migrated into the two sanctioned rulesets and removed.
+- **Only the sanctioned rulesets belong on the default branch:** `pr-quality`,
+  `code-quality`, `duplicate-decl-gate`, `nosonar-marker-gate` (org rulesets) and
+  the per-repo `repo-required-checks` add-on. Legacy `protect-branches` and ad-hoc
+  `main` rulesets are deprecated and must be migrated into the sanctioned rulesets
+  and removed.
 - **Every ruleset targeting the default branch** must grant `bypass_mode: always`
   to both `OrganizationAdmin` and the `combsmith-dependabot-automrg` app
   (Integration `3167543`). GitHub evaluates bypass per ruleset, so a duplicate
@@ -89,13 +98,22 @@ gate.
 
 ### 3a. Migrate a missing check into `code-quality`
 
+> Once `code-quality` is an org ruleset, do **not** edit it per repo. Declare the check
+> (with its `integration_id`) in the repo's `.github/required-checks.json` and run
+> `apply-rulesets.sh <repo> code-quality`: it lands in the repo's `repo-required-checks`
+> add-on, which the guard in 3b includes. The manual `PUT` below applies only while a
+> repo-level `code-quality` copy still exists. `gh api repos/$ORG/$repo/rulesets`
+> includes the org rulesets that apply (`includes_parents` defaults to `true`), so
+> during the overlap it lists two `code-quality` entries. Use
+> `?includes_parents=false` and `source_type == "Repository"` to address the repo copy.
+
 Rebuild the `PUT` body from the live `GET`. Required-check entries are bare
 `{"context":"..."}` — do **not** add an `integration_id` field; the API rejects
 it with `422 Invalid request`.
 
 ```bash
 repo=<repo>; new_check="coverage"   # example
-cqid=$(gh api "repos/$ORG/$repo/rulesets" --jq '.[]|select(.name=="code-quality")|.id')
+cqid=$(gh api "repos/$ORG/$repo/rulesets?includes_parents=false" --jq '.[]|select(.name=="code-quality" and .source_type=="Repository")|.id')
 gh api "repos/$ORG/$repo/rulesets/$cqid" | jq --arg c "$new_check" '{
   name, target, enforcement, conditions, bypass_actors,
   rules: (.rules | map(
@@ -108,17 +126,28 @@ gh api "repos/$ORG/$repo/rulesets/$cqid" | jq --arg c "$new_check" '{
 
 ### 3b. Delete a legacy ruleset, guarded by a final empty-delta re-check
 
+The replacement coverage is what GitHub enforces on the default branch right now
+(`rules/branches/<default>`: branch conditions and enforcement already applied),
+from every org ruleset and the sanctioned repo rulesets, as in the audit. An
+app-pinned legacy check is covered only by the same context from the same app.
+
 ```bash
 repo=<repo>; lname=<protect-branches|main>
-list=$(gh api "repos/$ORG/$repo/rulesets")
-lid=$(echo "$list" | jq -r --arg n "$lname" '.[]|select(.name==$n)|.id')
-sanctioned=$(for sid in $(echo "$list" | jq -r '.[]|select(.name=="pr-quality" or .name=="code-quality")|.id'); do
-  gh api "repos/$ORG/$repo/rulesets/$sid" --jq '[.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?.context]|.[]'; done)
+list=$(gh api --paginate "repos/$ORG/$repo/rulesets" | jq -s 'add')   # org rulesets included
+lid=$(jq -r --arg n "$lname" '.[]|select(.name==$n and .source_type=="Repository")|.id' <<< "$list")
+: "${lid:?no repo-level ruleset named $lname}"
+keep=$(jq -c '[.[]|select(.source_type=="Organization" or (.name|IN("pr-quality","code-quality","nosonar-marker-gate","duplicate-decl-gate","repo-required-checks")))|.id]' <<< "$list")
+branch=$(gh api "repos/$ORG/$repo" --jq .default_branch | jq -Rr @uri)
+sanctioned=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$branch" | jq -rs --argjson keep "$keep" '
+  add // [] | .[] | select(.type=="required_status_checks" and (.ruleset_id|IN($keep[])))
+  | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id // "")"')
 uncovered=""
-while IFS= read -r c; do
+while IFS=$'\t' read -r c app; do
   [ -z "$c" ] && continue
-  grep -qxF "$c" <<< "$sanctioned" || uncovered+="$c "
-done < <(gh api "repos/$ORG/$repo/rulesets/$lid" --jq '[.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?.context]|.[]')
+  if [ -n "$app" ]; then grep -qxF "$c"$'\t'"$app" <<< "$sanctioned" && continue
+  else awk -F'\t' -v k="$c" '$1==k{f=1} END{exit !f}' <<< "$sanctioned" && continue; fi
+  uncovered+="$c${app:+ (app $app)}; "
+done < <(gh api "repos/$ORG/$repo/rulesets/$lid" --jq '.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?|"\(.context)\t\(.integration_id // "")"')
 [ -n "$uncovered" ] && echo "ABORT — would drop: $uncovered" || gh api -X DELETE "repos/$ORG/$repo/rulesets/$lid"
 ```
 
