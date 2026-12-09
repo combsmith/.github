@@ -1201,10 +1201,15 @@ check_declared_required_checks() {
     return 0
   fi
   rm -f "$err"
-  # The applier keeps a codified entry over a same-context declaration, so only
-  # audit the declarations it actually merges.
+  # A repo-level code-quality: the applier keeps a codified entry over a
+  # same-context declaration, so only audit the declarations it actually merges.
+  # An org code-quality (#1668): apply_addon drops a declaration only when the
+  # live org rules carry the same context AND app (rc_drop_codified strict), so
+  # keep every declaration and verify its app pin against the live rules below.
   local codified
-  if ! codified=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$codified" ]] \
+  if jq -e 'any(.[]?; .name == "code-quality" and .source_type == "Organization")' >/dev/null 2>&1 <<< "$rulesets_json"; then
+    :
+  elif ! codified=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$codified" ]] \
     || ! declared=$(rc_drop_codified "$codified" "$declared" 2>/dev/null) || [[ -z "$declared" ]]; then
     mark_repo_inconclusive "$repo"
     add_finding "$repo" "rulesets" "declared-required-checks-source-invalid" "error" \

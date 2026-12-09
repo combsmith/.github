@@ -92,7 +92,9 @@ rc_merge_payload() {
 #   declaration's app pin for it (check_ruleset_contents audits codified entries).
 #   With a third argument `strict`, a check is dropped only when the payload has
 #   the same context AND the same integration_id (live org coverage from a
-#   different app, or an unpinned one, is not a replacement).
+#   different app, or an unpinned one, is not a replacement). apply_addon uses
+#   strict once code-quality is an org ruleset, so the audit then skips this drop
+#   and checks every declaration's app pin against the live rules instead.
 rc_drop_codified() {
   local payload="$1" declared="$2" strict="${3:-}"
   jq -c --argjson d "$declared" --arg strict "$strict" '

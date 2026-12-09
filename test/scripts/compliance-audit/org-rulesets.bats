@@ -283,6 +283,33 @@ _addon() {
   ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
 }
 
+@test "org code-quality: a declared app pin on a codified context must be live (no add-on → finding)" {
+  # Org code-quality requires CodeQL unpinned. apply_addon (strict) puts the
+  # declared CodeQL/15368 in the add-on, so a missing add-on is a missing gate.
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}' > "$TEST_TMP/declared"
+  run _audit
+  grep -qx 'declared-required-check-missing-codeql' <<< "$(_checks "$output")"
+}
+
+@test "org code-quality: the declared app pin on a codified context carried by the add-on → no finding" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  _rs 120 Repository "$(_addon)" '.rules[0].parameters.required_status_checks = [{context: "CodeQL", integration_id: 15368}]'
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}' > "$TEST_TMP/declared"
+  run _audit
+  ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
+}
+
+@test "repo code-quality only: a declaration on a codified context is still exempt (the applier keeps the codified entry)" {
+  _rs 102 Repository "$SRC/pr-quality.json"
+  _rs 103 Repository "$SRC/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}' > "$TEST_TMP/declared"
+  run _audit
+  ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
+}
+
 @test "an unreadable rulesets list → rulesets-unfetchable, repo inconclusive, no other ruleset finding" {
   _rs 900 Organization "$SRC/pr-quality.json"
   touch "$TEST_TMP/list_fail"
