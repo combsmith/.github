@@ -142,3 +142,14 @@ _rc() { bash -c "set -euo pipefail; source '$LIB'; $*"; }
   [ "$status" -eq 0 ]
   [ "$output" = '[{"context":"mutation (all)","integration_id":15368}]' ]
 }
+
+@test "rc_drop_codified strict keeps a declared check whose live app pin differs" {
+  source "$BATS_TEST_DIRNAME/../../../scripts/lib/required-checks.sh"
+  live='{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"mutation (all)","integration_id":42}]}}]}'
+  declared='[{"context":"mutation (all)","integration_id":15368}]'
+  # context-only (audit) mode drops it; strict (applier) keeps it
+  [ "$(rc_drop_codified "$live" "$declared")" = "[]" ]
+  [ "$(rc_drop_codified "$live" "$declared" strict)" = "$declared" ]
+  same='[{"context":"mutation (all)","integration_id":42}]'
+  [ "$(rc_drop_codified "$live" "$same" strict)" = "[]" ]
+}
