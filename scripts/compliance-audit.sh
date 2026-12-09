@@ -1137,6 +1137,25 @@ CODE_SCANNING_STANDARD_REF="standards/github-settings.md#code-scanning-merge-pro
 # code-quality is an org ruleset (#1668; ADDON_RULESET there).
 ADDON_RULESET="repo-required-checks"
 
+# jq definitions shared by every "does this ruleset (full JSON on stdin) target the
+# default branch?" decision, so the bypass, legacy and declared-check audits agree.
+# targets_default($db): some ref_name include matches $db (refs/heads/<default>)
+# and no exclude does. A pattern matches as GitHub's fnmatch does: `~ALL` and
+# `~DEFAULT_BRANCH` always match $db, `**` matches across `/`, `*` and `?` do not,
+# and anything else is literal (so `refs/heads/m*` excludes refs/heads/main).
+# shellcheck disable=SC2016  # jq source: $db / $p are jq variables
+RULESET_REF_JQ='
+  def _ref_glob_re:
+    gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\\(.c)")
+    | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\\?"; "[^/]")
+    | gsub("\u0001"; ".*") | "^" + . + "$";
+  def _ref_matches($db):
+    . as $p | ($p == "~ALL") or ($p == "~DEFAULT_BRANCH") or ($db | test($p | _ref_glob_re));
+  def targets_default($db):
+    (((.conditions.ref_name.include) // []) | any(_ref_matches($db)))
+    and ((((.conditions.ref_name.exclude) // []) | any(_ref_matches($db))) | not);
+'
+
 # check_declared_required_checks <repo> <rulesets_json> <default_branch>
 # A repo may declare extra required status checks in .github/required-checks.json
 # (standards/github-settings.md#repo-declared-required-checks, #1410), which
@@ -1224,11 +1243,9 @@ check_declared_required_checks() {
     # Every pooled ruleset (repo or org copy, the add-on, other org rulesets) only
     # counts when it is a branch ruleset that targets the default branch
     # (included, and not excluded): a copy scoped to another branch enforces nothing here.
-    if ! jq -e --arg b "refs/heads/$default_branch" '
+    if ! jq -e --arg b "refs/heads/$default_branch" "$RULESET_REF_JQ"'
         (.target // "branch") == "branch"
-        and (.conditions == null or ((.conditions.ref_name // {}) as $r
-        | (($r.include // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b))
-          and (($r.exclude // []) | any(. == "~DEFAULT_BRANCH" or . == "~ALL" or . == $b) | not)))' \
+        and (.conditions == null or targets_default($b))' \
         >/dev/null 2>&1 <<< "$rs"; then
       continue
     fi
@@ -1338,20 +1355,11 @@ check_ruleset_bypass_actors() {
     rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
     [[ -z "$rs" ]] && continue
 
-    # Does this ruleset target the default branch? Match the GitHub aliases
-    # (~DEFAULT_BRANCH, ~ALL) or an explicit refs/heads/<default> include.
+    # Does this ruleset target the default branch? (RULESET_REF_JQ: the GitHub
+    # aliases, a literal refs/heads/<default>, or an fnmatch pattern.)
     local targets_default
-    targets_default=$(echo "$rs" | jq --arg db "refs/heads/$default_branch" '
-      ((.conditions.ref_name.include) // []) as $inc
-      | ((.conditions.ref_name.exclude) // []) as $exc
-      | (
-          (($inc | index("~DEFAULT_BRANCH")) != null)
-          or (($inc | index("~ALL")) != null)
-          or (($inc | index($db)) != null)
-        )
-        and (($exc | index("~DEFAULT_BRANCH")) == null)
-        and (($exc | index($db)) == null)
-    ' 2>/dev/null || echo "false")
+    targets_default=$(echo "$rs" | jq --arg db "refs/heads/$default_branch" "$RULESET_REF_JQ"' targets_default($db)' \
+      2>/dev/null || echo "false")
     [[ "$targets_default" != "true" ]] && continue
 
     # GitHub returns bypass_actors only to a caller with write access to the
@@ -1452,18 +1460,8 @@ check_legacy_rulesets() {
   [[ -z "$ids" ]] && return 0
 
   # jq snippet: does a ruleset (full JSON on stdin) target the default branch?
-  # Kept identical to check_ruleset_bypass_actors so the two agree on scope.
-  local targets_jq='
-    ((.conditions.ref_name.include) // []) as $inc
-    | ((.conditions.ref_name.exclude) // []) as $exc
-    | (
-        (($inc | index("~DEFAULT_BRANCH")) != null)
-        or (($inc | index("~ALL")) != null)
-        or (($inc | index($db)) != null)
-      )
-      and (($exc | index("~DEFAULT_BRANCH")) == null)
-      and (($exc | index($db)) == null)
-  '
+  # The shared RULESET_REF_JQ, so it agrees with check_ruleset_bypass_actors.
+  local targets_jq="$RULESET_REF_JQ"' targets_default($db)'
 
   # Pass 1: fetch every default-branch ruleset once, caching name + JSON, and
   # accumulate the set of status-check contexts required by the SANCTIONED

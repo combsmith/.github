@@ -247,6 +247,42 @@ _addon() {
   grep -qx 'ruleset-bypass-orgadmin-pr-quality' <<< "$(_checks "$output")"
 }
 
+@test "an org ruleset whose exclude pattern matches the default branch is not replacement coverage" {
+  # include ~ALL, exclude refs/heads/m*: it does not enforce on main, so the legacy
+  # ruleset's mutation (all) is not covered and the legacy one is not safe to delete.
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  _rs 904 Organization - '.name = "org-extra" | .target = "branch" | .enforcement = "active"
+    | .conditions = {ref_name: {include: ["~ALL"], exclude: ["refs/heads/m*"]}}
+    | .rules = [{type: "required_status_checks", parameters: {required_status_checks: [{context: "mutation (all)", integration_id: 15368}]}}]'
+  _rs 130 Repository - '.name = "main" | .target = "branch" | .enforcement = "active"
+    | .conditions = {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}
+    | .bypass_actors = [{actor_type: "OrganizationAdmin", bypass_mode: "always"}, {actor_type: "Integration", actor_id: 3167543, bypass_mode: "always"}]
+    | .rules = [{type: "required_status_checks", parameters: {required_status_checks: [{context: "mutation (all)", integration_id: 15368}]}}]'
+  run _audit
+  local d
+  d="$(jq -r '.[] | select(.check == "legacy-ruleset-main") | .detail' <<< "$output")"
+  [[ "$d" == *"Migrate before deleting"*"mutation (all)"* ]]
+}
+
+@test "a declared check enforced only by a ruleset whose exclude pattern matches the default branch → finding" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  _rs 120 Repository "$(_addon)" '.conditions = {ref_name: {include: ["~ALL"], exclude: ["refs/heads/**"]}}'
+  printf '%s' "$MUT" > "$TEST_TMP/declared"
+  run _audit
+  grep -qx 'declared-required-check-missing-mutation-all' <<< "$(_checks "$output")"
+}
+
+@test "an exclude pattern that does not match the default branch leaves coverage in place" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  _rs 120 Repository "$(_addon)" '.conditions = {ref_name: {include: ["~ALL"], exclude: ["refs/heads/release/*"]}}'
+  printf '%s' "$MUT" > "$TEST_TMP/declared"
+  run _audit
+  ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
+}
+
 @test "an unreadable rulesets list → rulesets-unfetchable, repo inconclusive, no other ruleset finding" {
   _rs 900 Organization "$SRC/pr-quality.json"
   touch "$TEST_TMP/list_fail"
