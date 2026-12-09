@@ -18,6 +18,8 @@ setup() {
   SRC="$SANDBOX/src"
   mkdir -p "$SRC/.github/workflows"
   # Line 3: an org channel pin. Line 7: a third-party action pinned by tag.
+  # Lines 12-16: org refs in the channel form (12) and in forms that are not a
+  # channel tag (13 @main, 14 bare tier, 15 branch, 16 SHA).
   printf '%s\n' \
     'jobs:' \
     '  dev-lead:' \
@@ -30,6 +32,11 @@ setup() {
     '      - uses: combsmith-evil/thing@v1' \
     '      - uses: notcombsmith/thing@v1' \
     "      - uses: 'combsmith/some-action@v3'" \
+    '      - uses: combsmith/some-action/sub@some-action/v2-stable' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@main' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@x/stable' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@feature/branch' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@0123456789abcdef0123456789abcdef01234567' \
     > "$SRC/.github/workflows/ci.yml"
   IN="$SANDBOX/in.sarif"
   OUT="$SANDBOX/out/actions.sarif"
@@ -121,11 +128,25 @@ _out_messages() {
   [ "$(jq '.runs[0].results | length' "$OUT")" -eq 0 ]
 }
 
-@test "an org action step (not only a reusable workflow) is dropped" {
-  _sarif "$(_result actions/unpinned-tag .github/workflows/ci.yml 11 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/some-action' with ref 'v3', not a pinned commit hash")"
+@test "an org action step on a channel tag (not only a reusable workflow) is dropped" {
+  _sarif "$(_result actions/unpinned-tag .github/workflows/ci.yml 12 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/some-action/sub' with ref 'some-action/v2-stable', not a pinned commit hash")"
   _filter
   [ "$status" -eq 0 ]
   [ "$(jq '.runs[0].results | length' "$OUT")" -eq 0 ]
+}
+
+@test "an org ref that is not a channel tag stays reported: plain tag, @main, bare tier, branch, SHA" {
+  local n ref
+  local -a results=()
+  for n in 11 13 14 15 16; do
+    ref="$(sed -n "${n}p" "$SRC/.github/workflows/ci.yml" | sed -E "s/.*@([^'\"[:space:]]+).*/\1/")"
+    results+=("$(_result actions/unpinned-tag .github/workflows/ci.yml "$n" "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/x' with ref '$ref', not a pinned commit hash")")
+  done
+  _sarif "${results[@]}"
+  _filter
+  [ "$status" -eq 0 ]
+  [ "$(jq '.runs[0].results | length' "$OUT")" -eq 5 ]
+  [[ "$output" == *"0 org-ref actions/unpinned-tag dropped, 5 other"* ]]
 }
 
 @test "an owner that only starts or ends with the org name is kept" {
@@ -211,13 +232,18 @@ _out_messages() {
   [ "$(jq '.runs | length' "$OUT")" -eq 2 ]
 }
 
-@test "is_org_ref: only ORG/<repo>[/<path>]@<ref> counts" {
+@test "is_org_ref: only ORG/<repo>[/<path>]@<name>/v<MAJOR>-<tier> (ADR-0002 channel tag) counts" {
   run bash -c '
     source "$1"; ORG=combsmith
-    for ref in combsmith/a@v1 combsmith/a/.github/workflows/b.yml@b/v1-next COMBSMITH/a@x; do
+    for ref in combsmith/a@a/v1-stable combsmith/a/.github/workflows/b.yml@b/v1-next COMBSMITH/a@x/v12-ring0 \
+      combsmith/.github-private/.github/workflows/dev-lead-reusable.yml@dev-lead/v139-ring1; do
       is_org_ref "$ref" || { echo "rejected $ref"; exit 1; }
     done
-    for ref in combsmith/@v1 combsmith//a@v1 combsmith/a combsmith/a@ combsmith@v1 /combsmith/a@v1 combsmithx/a@v1 x/combsmith/a@v1 combsmith/../x@v1 combsmith/.@v1 "combsmith/a b@v1"; do
+    for ref in combsmith/@v1 combsmith//a@v1 combsmith/a combsmith/a@ combsmith@v1 /combsmith/a@v1 combsmithx/a@v1 x/combsmith/a@v1 combsmith/../x@v1 combsmith/.@v1 "combsmith/a b@v1" \
+      combsmith/a@v1 combsmith/a@main combsmith/a@x combsmith/a@b/stable combsmith/a@b/next combsmith/a@feature/branch \
+      combsmith/a@0123456789abcdef0123456789abcdef01234567 combsmith/a@b/v1 combsmith/a@b/v1- combsmith/a@b/vX-stable \
+      combsmith/a@b/v1-stable/x combsmith/a@/v1-stable combsmith/a@b/v1-Stable combsmithx/a@a/v1-stable \
+      combsmith/../x@x/v1-stable; do
       if is_org_ref "$ref"; then echo "accepted $ref"; exit 1; fi
     done' _ "$FILTER"
   [ "$status" -eq 0 ]

@@ -1,0 +1,59 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SOURCE OF TRUTH: combsmith/.github/standards/workflows/codeql.yml
+# Standard:        combsmith/.github/standards/ci-standards.md
+# Reusable:        combsmith/.github/.github/workflows/codeql-reusable.yml
+#
+# PILOT (#1689, step 1 of 3): this template is not yet the org standard and is
+# not deployed fleet-wide — standards/ci-standards.md still requires CodeQL
+# default setup. Adopt it only in a repository taking part in the pilot.
+#
+# ⚠️ REQUIRED CUTOVER (repository setting, not a file change): code-scanning
+# default setup must be DISABLED while this workflow exists, or GitHub rejects
+# the upload and the check fails:
+#   gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup \
+#     -f state=not-configured
+#
+# AGENTS — READ BEFORE EDITING:
+#   • This file is a THIN CALLER STUB. The analysis, language detection and the
+#     SARIF filter live in the reusable above, which fetches its scripts from
+#     combsmith/.github at the pinned channel — do not copy them into your repo.
+#   • You MUST NOT change: trigger events, the `uses:` line, or the job id.
+#     `merge_group` is required so the check reports on a merge queue's
+#     `gh-readonly-queue/*` ref. There is deliberately NO paths filter: a
+#     required check that is path-skipped never reports.
+#   • Optional inputs `languages` and `query_suite` exist on the reusable. Do NOT
+#     add a `with:` forward unless the pinned channel's commit declares the input
+#     (AGENTS.md, "Caller-stub input forwarding across channel pins").
+#   • If you need different behaviour, open a PR against the reusable in the
+#     central repo.
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# CodeQL — thin caller for the org-level reusable. Runs the security-extended
+# suite on the repository's detected languages and drops only the
+# `actions/unpinned-tag` results on first-party `combsmith/*` channel-tag pins.
+# To adopt: copy this file to .github/workflows/codeql.yml in your repo.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+  # Weekly, so newly published queries reach code nobody has touched.
+  schedule:
+    - cron: '22 4 * * 0'   # Sundays 04:22 UTC
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  CodeQL:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: combsmith/.github/.github/workflows/codeql-reusable.yml@codeql/v1-stable  # NOSONAR(githubactions:S7637) first-party channel ref

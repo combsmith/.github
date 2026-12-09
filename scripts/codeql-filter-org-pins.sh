@@ -9,9 +9,10 @@ set -euo pipefail
 # References"). CodeQL's `actions/unpinned-tag` query flags each one, and the
 # code_scanning rule then blocks the pull request. The Maintainer chose on
 # 2026-11-24 to filter those results by owner, and to keep flagging third-party
-# actions pinned by tag. The query is in the security-extended suite: this repo
-# runs the default suite today, so here the filter guards a later suite change,
-# and combsmith/.github-private runs the same script on live alerts.
+# actions pinned by tag. The query is in the security-extended suite: this repo's
+# own codeql.yml runs the default suite today, so there the filter guards a later
+# suite change; .github/workflows/codeql-reusable.yml (the org reusable, which
+# runs security-extended) and combsmith/.github-private run it on live alerts.
 #
 # Usage: codeql-filter-org-pins.sh IN.sarif OUT.sarif [SOURCE_ROOT]
 #   SOURCE_ROOT  the checkout the SARIF's relative paths point into (default .)
@@ -19,7 +20,9 @@ set -euo pipefail
 #
 # A result is dropped only when all three hold:
 #   1. its rule id is `actions/unpinned-tag`;
-#   2. the line it flags, read from SOURCE_ROOT, is a `uses:` whose owner is ORG;
+#   2. the line it flags, read from SOURCE_ROOT, is a `uses:` whose owner is ORG
+#      and whose ref is an ADR-0002 channel tag, `<name>/v<MAJOR>-<tier>`
+#      (see is_org_ref; `@main`, a bare tier, a branch or a SHA is kept);
 #   3. its message ends by naming a ref under 'ORG/'.
 # The line is the evidence; the message must agree, so neither a workflow name
 # nor a moved region can hide a third-party action. A result that cannot be read
@@ -34,7 +37,9 @@ set -euo pipefail
 # so the upload step that follows never runs and the CodeQL check goes red.
 # codeql.yml runs the base branch's copy of this script, so a pull request's
 # edit to it counts only after merge, and then checks in the workflow itself
-# that only org-ref unpinned-tag results went missing.
+# that only org-ref unpinned-tag results went missing. codeql-reusable.yml runs
+# the copy at its own commit (the channel tag its caller pinned), never the
+# caller's, and checks its output the same way.
 #
 # Twin: combsmith/.github and combsmith/.github-private each carry this script
 # at scripts/codeql-filter-org-pins.sh; keep the two the same apart from this
@@ -57,16 +62,22 @@ uses_ref_on_line() {
   fi
 }
 
-# is_org_ref REF — 0 when REF is ORG/<repo>[/<path>]@<ref>, with <repo> a plain
-# repository name (not . or ..); the owner is matched without case, as GitHub
-# resolves it.
+# is_org_ref REF — 0 when REF is ORG/<repo>[/<path>]@<name>/v<MAJOR>-<tier>,
+# the ADR-0002 release channel tag (e.g. `dev-lead/v139-ring0`,
+# `nosonar-marker-gate/v1-stable`), with <repo> a plain repository name (not .
+# or ..). Only that form is exempt: an org ref on `@main`, a bare tier
+# (`@<name>/stable`), a branch, a plain tag or a SHA stays reported, as the
+# pinning standard allows none of them (solution-architect advisory, #1690).
+# The owner is matched without case, as GitHub resolves it; the tag is not.
 is_org_ref() {
-  local ref="$1" owner rest repo
+  local ref="$1" owner rest repo tag
   [[ "$ref" == */*@?* ]] || return 1
   owner="${ref%%/*}"
   rest="${ref#*/}"
   repo="${rest%%[/@]*}"
+  tag="${ref#*@}"
   [[ -n "$owner" && "$repo" =~ ^[A-Za-z0-9._-]+$ && "$repo" != "." && "$repo" != ".." ]] || return 1
+  [[ "$tag" =~ ^[a-z0-9][a-z0-9._-]*/v[0-9]+-[a-z][a-z0-9]*$ ]] || return 1
   [[ "${owner,,}" == "${ORG,,}" ]]
 }
 

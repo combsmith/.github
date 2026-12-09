@@ -1,21 +1,35 @@
 # Tests for the CodeQL SARIF filter that drops `actions/unpinned-tag` results on
-# the org's own refs (scripts/codeql-filter-org-pins.sh) and for its place in
-# codeql.yml. Gates: shellcheck + bats.
+# the org's own channel-tag refs (scripts/codeql-filter-org-pins.sh) and for its
+# place in codeql.yml, plus the org CodeQL reusable (codeql-reusable.yml), its
+# language detection (scripts/codeql-detect-languages.sh) and its caller stub
+# template (standards/workflows/codeql.yml) (#1689). Gates: shellcheck + bats.
 name: CodeQL Filter Tests
 
 on:
   pull_request:
     paths:
       - 'scripts/codeql-filter-org-pins.sh'
+      - 'scripts/codeql-detect-languages.sh'
       - 'test/scripts/codeql-filter-org-pins/**'
+      - 'test/scripts/codeql-detect-languages/**'
+      - 'test/workflows/codeql-reusable/**'
       - '.github/workflows/codeql.yml'
+      - '.github/workflows/codeql-reusable.yml'
+      - 'standards/workflows/codeql.yml'
+      - '.github/dependabot.yml'
       - '.github/workflows/codeql-filter-tests.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/codeql-filter-org-pins.sh'
+      - 'scripts/codeql-detect-languages.sh'
       - 'test/scripts/codeql-filter-org-pins/**'
+      - 'test/scripts/codeql-detect-languages/**'
+      - 'test/workflows/codeql-reusable/**'
       - '.github/workflows/codeql.yml'
+      - '.github/workflows/codeql-reusable.yml'
+      - 'standards/workflows/codeql.yml'
+      - '.github/dependabot.yml'
       - '.github/workflows/codeql-filter-tests.yml'
 
 permissions: {}
@@ -37,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install bats and shellcheck (jq is preinstalled on the runner)
+      - name: Install bats and shellcheck (jq and yq are preinstalled on the runner)
         run: |
           set -euo pipefail
           # Bounded retries with a per-attempt timeout, so an apt mirror blip
@@ -55,7 +69,11 @@ jobs:
           done
 
       - name: shellcheck
-        run: shellcheck --severity=warning -x scripts/codeql-filter-org-pins.sh
+        run: shellcheck --severity=warning -x scripts/codeql-filter-org-pins.sh scripts/codeql-detect-languages.sh
 
       - name: bats
-        run: bats --print-output-on-failure test/scripts/codeql-filter-org-pins/
+        run: |
+          bats --print-output-on-failure \
+            test/scripts/codeql-filter-org-pins/ \
+            test/scripts/codeql-detect-languages/ \
+            test/workflows/codeql-reusable/
