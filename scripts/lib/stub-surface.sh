@@ -35,6 +35,7 @@ readonly STUB_SURFACE_SHIMS=(
   "agent-shield.yml:on,permissions,concurrency"
   "auto-rebase.yml:on,permissions,concurrency"
   "dependency-audit.yml:on,permissions,concurrency"
+  "nosonar-marker-gate.yml:on,permissions,concurrency"
   "dependabot-automerge.yml:on,permissions,concurrency"
   "dependabot-rebase.yml:on,permissions,concurrency"
   "pr-review-mention.yml:on,permissions,concurrency"

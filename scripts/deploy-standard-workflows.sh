@@ -99,9 +99,14 @@ source "$SCRIPT_DIR/lib/not-served-repos.sh"
 # (`next`, via emit_ref_for) rather than a hand-pinned wrong tier — the other two
 # are already present (feature-ideation re-pinned in place as a channel consumer,
 # initiative-driver a verbatim self-managed stub), so only pr-auto-review opts in.
+#
+# nosonar-marker-gate.yml (#1670): the gate stub became universal-required when
+# it rolled out to the fleet. .github-private has no caller of its own, so it
+# opts in here and the sweep deploys the stub at its computed `next` tier.
 declare -A SKIP_OVERRIDES=(
   ["add-to-project.yml"]="$ENGINE_HOST_REPO"
   ["pr-auto-review.yml"]="$ENGINE_HOST_REPO"
+  ["nosonar-marker-gate.yml"]="$ENGINE_HOST_REPO"
 )
 
 # Required workflows a SKIP_REPO satisfies by SELF-MANAGING the file in its own
@@ -123,10 +128,11 @@ declare -A SKIP_OVERRIDES=(
 #   .github         self-hosts the full standard fleet (this repo is the source of
 #                   truth; its callers use local ./ refs), so it self-manages ALL
 #                   required+deployable workflows.
-#   .github-private self-manages its fleet except pr-auto-review.yml, which it now
-#                   receives via the SKIP_OVERRIDES opt-in above (#847).
+#   .github-private self-manages its fleet except pr-auto-review.yml (#847) and
+#                   nosonar-marker-gate.yml (#1670), which it receives via the
+#                   SKIP_OVERRIDES opt-ins above.
 declare -A SKIP_SELF_MANAGED=(
-  [".github"]="dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml"
+  [".github"]="dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml nosonar-marker-gate.yml"
   ["$ENGINE_HOST_REPO"]="dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml initiative-driver.yml"
 )
 
@@ -145,6 +151,7 @@ DEPLOYABLE_WORKFLOWS=(
   dependabot-automerge.yml
   dependabot-rebase.yml
   dependency-audit.yml
+  nosonar-marker-gate.yml
   add-to-project.yml
   initiative-driver.yml
   pr-auto-review.yml
@@ -620,7 +627,7 @@ is_already_compliant() {
      || { is_full_body_compare_repo "$repo" && ! is_body_preserving_workflow "$workflow"; }; then
     stub_body_matches_template "$existing_content" "$template" "$repo" || return 1
   fi
-  if ! is_skipped_repo "$repo" \
+  if { ! is_skipped_repo "$repo" || repo_opts_into "$repo" "$workflow"; } \
      && stub_any_surface_drift "$workflow" "$(< "$template")" "$existing_content"; then
     return 1
   fi
@@ -895,7 +902,7 @@ deploy_repo() {
           printf '%s\n' "$merged_body" > "$repin_source"
         fi
       fi
-    elif [[ -n "$existing_sha" ]] && ! is_skipped_repo "$repo" && ! is_body_preserving_workflow "$workflow" \
+    elif [[ -n "$existing_sha" ]] && (! is_skipped_repo "$repo" || repo_opts_into "$repo" "$workflow") && ! is_body_preserving_workflow "$workflow" \
          && stub_has_only_surface_drift "$workflow" "$template" "$existing_content" "$repo"; then
       # Surface drift detected but pin and marker are correct (#1236): merge the
       # template's canonical guarded surfaces (on:/permissions/concurrency) into the
