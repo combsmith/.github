@@ -6,6 +6,7 @@
 #     of them calls
 #   - standards/workflows/sonarcloud.yml    (the SonarCloud template)
 #   - standards/rulesets/**                 (the required-context lists)
+#   - .github/required-checks.json          (this repo's declared checks)
 #   - test/workflows/required-checks/**     (the guard itself)
 #
 # Gate: bats — every required context has a providing workflow that triggers on
@@ -33,6 +34,8 @@ on:
       - '.github/workflows/dependency-audit-reusable.yml'
       - '.github/workflows/nosonar-marker-gate-reusable.yml'
       - 'standards/rulesets/**'
+      # merge-group.bats also requires a provider for each context declared here.
+      - '.github/required-checks.json'
       - 'test/workflows/required-checks/**'
       - '.github/workflows/required-checks-tests.yml'
   push:
@@ -50,6 +53,8 @@ on:
       - '.github/workflows/dependency-audit-reusable.yml'
       - '.github/workflows/nosonar-marker-gate-reusable.yml'
       - 'standards/rulesets/**'
+      # merge-group.bats also requires a provider for each context declared here.
+      - '.github/required-checks.json'
       - 'test/workflows/required-checks/**'
       - '.github/workflows/required-checks-tests.yml'
 
