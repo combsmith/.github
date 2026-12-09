@@ -230,9 +230,13 @@ A repo copy cannot be recreated while the active org ruleset of the same name
 applies, so roll back in this order:
 
 ```bash
-# 1. Disable the org ruleset (or delete it). A disabled org ruleset enforces nothing.
-id="$(gh api orgs/combsmith/rulesets --jq '.[] | select(.name == "pr-quality") | .id')"
-GH_TOKEN=<org-owner> gh api --method PUT "orgs/combsmith/rulesets/$id" -f enforcement=disabled
+# 1. Disable EVERY org ruleset you roll back (or delete it). A disabled org ruleset
+#    enforces nothing. Any name left active keeps its repo copies from being
+#    recreated in step 2, so a full fleet rollback disables both.
+for name in pr-quality code-quality; do   # only the names you roll back
+  id="$(GH_TOKEN=<org-owner> gh api orgs/combsmith/rulesets --jq ".[] | select(.name == \"$name\") | .id")"
+  GH_TOKEN=<org-owner> gh api --method PUT "orgs/combsmith/rulesets/$id" -f enforcement=disabled
+done
 # 2. Recreate the repo-level copies (the pre-cutover apply command):
 GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --all                                    # fleet
 GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/<repo> [<name>...]       # one repo / targeted
