@@ -11,6 +11,11 @@ setup() {
   CALLS="$STUB_BIN/calls.log"; export CALLS
   READS="$STUB_BIN/reads.log"; export READS
   GH_LOG="$STUB_BIN/gh.log"; export GH_LOG
+  # Default-branch rules (GET repos/<r>/rules/branches/<b>): org rulesets 11 and 12
+  # enforce there, so an Organization entry with either id in RULESETS_LIST is a
+  # ruleset that covers the default branch. No required checks, so none is pruned.
+  ORG_RULES='[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id":11},{"type":"required_status_checks","ruleset_source_type":"Organization","ruleset_id":12,"parameters":{"required_status_checks":[]}}]'
+  export ORG_RULES
 }
 teardown() { [ -n "${STUB_BIN:-}" ] && rm -rf "$STUB_BIN"; return 0; }
 
@@ -859,7 +864,7 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
 @test "apply --repo: declared checks that are all codified need no add-on" {
   _stub_gh
   export RULESETS_LIST="$_ORG_OWNED" DECLARED='{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}'
-  export ORG_RULES='[{"type":"required_status_checks","ruleset_source_type":"Organization","parameters":{"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}}]'
+  export ORG_RULES='[{"type":"required_status_checks","ruleset_source_type":"Organization","ruleset_id":12,"parameters":{"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}}]'
   run bash "$APPLY" --repo combsmith/acme code-quality
   [ "$status" -eq 0 ]
   [ ! -f "$CALLS" ]
@@ -940,6 +945,34 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   run bash "$APPLY" --repo combsmith/acme pr-quality
   [ "$status" -eq 0 ]
   grep -q 'method POST repos/combsmith/acme/rulesets' "$CALLS"
+}
+
+@test "apply --repo: a same-name org ruleset that does not enforce on the default branch does not own it" {
+  # Org code-quality (id 12) is active but scoped to another branch: no rule of it
+  # shows up on the default branch, so the repo copy is still created.
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality","source_type":"Organization","target":"branch"}]'
+  export ORG_RULES='[]'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 1 ]
+  _put_body | jq -e '.name == "code-quality"'
+}
+
+@test "org_owns_ruleset: an org tag ruleset owns its name without a default-branch rule" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":30,"name":"release-channel-tags","source_type":"Organization","target":"tag"}]'
+  export ORG_RULES='[]'
+  run bash -c "source '$APPLY' && org_owns_ruleset combsmith/acme release-channel-tags && echo yes"
+  [ "$output" = "yes" ]
+}
+
+@test "org_owns_ruleset: an unreadable default-branch rules list fails closed (2)" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality","source_type":"Organization"}]'
+  sed -i.bak 's|\*"/rules/branches/"\*) printf|*"/rules/branches/"*) exit 1; printf|' "$STUB_BIN/gh"
+  run bash -c "source '$APPLY'; org_owns_ruleset combsmith/acme code-quality || echo rc=\$?"
+  [[ "$output" == *"rc=2" ]]
 }
 
 @test "org_live_rules: a default branch with a slash is percent-encoded into one path segment" {

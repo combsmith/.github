@@ -40,7 +40,8 @@ set -euo pipefail
 #
 # Cutover (#1668): once a ruleset is an org ruleset, the repo modes leave it to the
 # org. When GET repos/<repo>/rulesets?includes_parents=true lists an org-sourced
-# ruleset of the same name, a missing repo copy is NOT recreated (a copy that is
+# ruleset of the same name (a branch one only when it enforces on the default
+# branch), a missing repo copy is NOT recreated (a copy that is
 # still there keeps being converged until it is deleted). A disabled org ruleset
 # does not count, which is what makes the rollback work. So the weekly self-heal
 # in apply-repo-settings-reusable.yml does not undo the deletion of the per-repo
@@ -145,21 +146,34 @@ ruleset_id_by_name() {
 # applies to the repo: GET repos/<repo>/rulesets?includes_parents=true lists it with
 # source_type Organization. A disabled org ruleset does not count, so rolling back
 # (disable the org ruleset, re-run the repo apply) recreates the repo copy. Return
-# 1 when none does, 2 when the list cannot be read or parsed. Fail closed: a guess either way would recreate a deleted copy
-# or skip a ruleset the repo needs.
+# A branch ruleset only counts when it enforces on the default branch: one of its
+# ids appears in GET repos/<repo>/rules/branches/<default> (org_live_rules). A
+# same-name org ruleset scoped to another branch leaves the default branch to the
+# repo copy. Return 1 when none does, 2 when a list cannot be read or parsed.
+# Fail closed: a guess either way would recreate a deleted copy or skip a ruleset
+# the repo needs.
 org_owns_ruleset() {
-  local repo="$1" name="$2" output ids rc=0
+  local repo="$1" name="$2" output ids live rc=0
   output=$(gh api --paginate "repos/${repo}/rulesets?includes_parents=true" 2>/dev/null) && rc=0 || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     echo "::error::failed to fetch the rulesets that apply to ${repo}, org rulesets included (exit code ${rc})" >&2
     return 2
   fi
-  ids="$(jq -r --arg n "$name" 'if type=="array" then .[] else . end
-    | select(.name == $n and .source_type == "Organization" and (.enforcement // "active") == "active") | .id' <<< "$output")" || {
+  ids="$(jq -c -s --arg n "$name" '[.[] | if type=="array" then .[] else . end
+    | select(.name == $n and .source_type == "Organization" and (.enforcement // "active") == "active")
+    | {id, target: (.target // "branch")}]' <<< "$output")" || {
     echo "::error::failed to parse the rulesets that apply to ${repo}" >&2
     return 2
   }
-  [[ -n "$ids" ]]
+  [[ "$ids" != "[]" ]] || return 1
+  # A tag (or push) ruleset has no default-branch rules to look for.
+  jq -e 'any(.target != "branch")' >/dev/null <<< "$ids" && return 0
+  live="$(org_live_rules "$repo")" || {
+    echo "::error::failed to read the default-branch rules of ${repo}" >&2
+    return 2
+  }
+  jq -e --argjson ids "$ids" '[.rules[].ruleset_id] as $live
+    | any($ids[]; .id as $i | any($live[]; . == $i))' >/dev/null <<< "$live"
 }
 
 # apply_one <repo> <json_file> — create or update the ruleset described by json_file
