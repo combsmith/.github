@@ -20,7 +20,7 @@ Read the relevant standard *before* making changes that touch CI, repo settings,
 | **Workflow templates** | [`standards/workflows/`](https://github.com/combsmith/.github/tree/main/standards/workflows) | Copy-paste-ready templates: `agent-shield.yml`, `dev-lead.yml`, `dependabot-automerge.yml`, `dependabot-rebase.yml`, `dependency-audit.yml`, `feature-ideation.yml`, `nosonar-marker-gate.yml` |
 | **Agent configuration** | [`standards/agent-standards.md`](https://github.com/combsmith/.github/blob/main/standards/agent-standards.md) | CLAUDE.md / AGENTS.md / SKILL.md required structure, frontmatter rules, cross-references |
 | **Repo settings + labels** | [`standards/github-settings.md`](https://github.com/combsmith/.github/blob/main/standards/github-settings.md) | Required settings, label set with exact colors, code-quality ruleset, branch protection |
-| **Rulesets** | [`standards/rulesets/`](https://github.com/combsmith/.github/tree/main/standards/rulesets) | Codified source-of-truth JSON for the org-wide `pr-quality`, `code-quality`, and `release-channel-tags` rulesets (applied by `apply-rulesets.sh`) |
+| **Rulesets** | [`standards/rulesets/`](https://github.com/combsmith/.github/tree/main/standards/rulesets) | Codified source-of-truth JSON for the org rulesets (`pr-quality`, `code-quality`, `release-channel-tags`, `duplicate-decl-gate`, `nosonar-marker-gate`), applied once at the org by `apply-rulesets.sh --org` |
 | **Dependabot config** | [`standards/dependabot-policy.md`](https://github.com/combsmith/.github/blob/main/standards/dependabot-policy.md) and [`standards/dependabot/`](https://github.com/combsmith/.github/tree/main/standards/dependabot) | Per-ecosystem dependabot.yml templates and policy |
 | **Advanced Security (GHAS)** | [`standards/advanced-security.md`](https://github.com/combsmith/.github/blob/main/standards/advanced-security.md) | Org-wide GHAS enablement via the "GitHub recommended" code security configuration, licensing model, and how to verify push protection actually enforces |
 | **Push protection** | [`standards/push-protection.md`](https://github.com/combsmith/.github/blob/main/standards/push-protection.md) | Secret scanning + push protection, local gitleaks hooks, CI secret-scan job, incident response |
@@ -39,9 +39,11 @@ diverging silently.
 
 Org-wide **standards and compliance policy are owned by `combsmith/.github`**
 (this repo): everything in the table above, **plus the codified compliance
-rulesets** — `code-quality` and `pr-quality` — that `scripts/apply-rulesets.sh`
-(and org automation consuming it) apply to every repo. The canonical home for those
-ruleset JSONs is `standards/rulesets/`.
+rulesets**, such as `code-quality` and `pr-quality`. `scripts/apply-rulesets.sh --org`
+applies each one once as an organization ruleset that targets the repos it covers. No
+per-repo copies are kept. The only repo-level ruleset it manages is the
+`repo-required-checks` add-on built from a repo's `.github/required-checks.json`. The
+canonical home for the ruleset JSONs is `standards/rulesets/`.
 
 **`combsmith/.github-private` is scoped to agents, skills, and their reusable
 workflows/assets.** It must **not** be the source of truth for org-wide policy.
