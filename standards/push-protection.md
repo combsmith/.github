@@ -103,7 +103,8 @@ them as `disabled`, not absent. GitHub rejects the AI-detection enable request
 with HTTP 422 and silently ignores the non-provider-patterns one. The audit and
 `pp_apply_security_and_analysis` therefore treat both keys as non-actionable,
 and the apply script does not request them, unless
-`security_and_analysis.advanced_security.status` is `enabled` (the
+`security_and_analysis.advanced_security.status` or
+`security_and_analysis.secret_protection.status` is `enabled` (the
 `PP_GHAS_GATED_KEYS` list in `scripts/lib/push-protection.sh`).
 
 Apply per repo via:
@@ -114,13 +115,16 @@ gh api -X PATCH "repos/combsmith/<repo>" --input - <<'JSON'
   "security_and_analysis": {
     "secret_scanning": {"status": "enabled"},
     "secret_scanning_push_protection": {"status": "enabled"},
-    "secret_scanning_ai_detection": {"status": "enabled"},
-    "secret_scanning_non_provider_patterns": {"status": "enabled"},
     "dependabot_security_updates": {"status": "enabled"}
   }
 }
 JSON
 ```
+
+When GHAS or Secret Protection is available, also add
+`secret_scanning_ai_detection` and `secret_scanning_non_provider_patterns`
+(each `{"status": "enabled"}`); sending them without it fails the whole
+request with HTTP 422.
 
 `scripts/apply-repo-settings.sh` MUST enforce these values alongside the
 existing merge and label settings — it sources

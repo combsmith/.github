@@ -70,6 +70,20 @@ PP_GHAS_GATED_KEYS=(
   "secret_scanning_non_provider_patterns"
 )
 
+# Prints "enabled" when GHAS is available on the repo — either via the legacy
+# advanced_security setting or standalone GitHub Secret Protection — else
+# "disabled". Reads a security_and_analysis JSON object on $1.
+pp_ghas_available_status() {
+  local sa="$1" adv sp
+  adv=$(echo "$sa" | jq -r '.advanced_security.status // "null"' 2>/dev/null || echo "null")
+  sp=$(echo "$sa" | jq -r '.secret_protection.status // "null"' 2>/dev/null || echo "null")
+  if [[ "$adv" = "enabled" || "$sp" = "enabled" ]]; then
+    echo "enabled"
+  else
+    echo "disabled"
+  fi
+}
+
 # Returns 0 when $1 is listed in PP_GHAS_GATED_KEYS.
 pp_is_ghas_gated() {
   local candidate="$1" ghas_key
@@ -134,7 +148,7 @@ pp_apply_security_and_analysis() {
   # sending them can make GitHub reject the whole PATCH (HTTP 422), so leave
   # them out unless GHAS is enabled.
   local pre_ghas_status
-  pre_ghas_status=$(echo "$current" | jq -r '.advanced_security.status // "null"' 2>/dev/null || echo "null")
+  pre_ghas_status=$(pp_ghas_available_status "$current")
 
   local entry key expected actual
   for entry in "${PP_REQUIRED_SA_SETTINGS[@]}"; do
@@ -188,7 +202,7 @@ pp_apply_security_and_analysis() {
 
     # Check GHAS status after PATCH for gated-key verification below.
     local post_ghas_status
-    post_ghas_status=$(echo "$post_patch" | jq -r '.advanced_security.status // "null"')
+    post_ghas_status=$(pp_ghas_available_status "$post_patch")
 
     # A key still non-compliant after a "successful" (HTTP 200) PATCH is either a
     # legitimate plan skip or a real failure — and they must be distinguished, or
@@ -289,9 +303,9 @@ pp_check_security_and_analysis() {
   fi
 
   # GitHub Advanced Security availability gates the GHAS-only settings below.
-  # When advanced_security is absent or not "enabled", GHAS is unavailable.
+  # GHAS is available when advanced_security or standalone secret_protection is "enabled".
   local ghas_status
-  ghas_status=$(echo "$sa" | jq -r '.advanced_security.status // "null"')
+  ghas_status=$(pp_ghas_available_status "$sa")
 
   local entry key expected severity detail actual is_plan_gated plan_key
   for entry in "${PP_REQUIRED_SA_SETTINGS[@]}"; do

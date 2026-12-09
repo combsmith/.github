@@ -162,6 +162,12 @@ finding_count() {
   grep -q "|warning|" "$FINDINGS_LOG"
 }
 
+@test "pp_check_security_and_analysis: ai_detection disabled with standalone secret_protection enabled emits a warning finding" {
+  GH_API_RESPONSE="$(make_repo_json '{"secret_protection":{"status":"enabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"enabled"},"dependabot_security_updates":{"status":"enabled"}}')"
+  pp_check_security_and_analysis "my-repo"
+  grep -q "secret_scanning_ai_detection" "$FINDINGS_LOG"
+}
+
 @test "pp_check_security_and_analysis: secret_scanning_non_provider_patterns disabled emits a warning finding (GHAS available)" {
   # advanced_security enabled → GitHub Advanced Security is available, so a
   # disabled non-provider-patterns setting is actionable and must be flagged.
