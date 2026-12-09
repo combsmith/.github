@@ -13,12 +13,19 @@
 # duplicate-decl-gate.json, which is codified for this repo but may not be
 # applied yet: the workflow has to be ready before the ruleset is.
 #
+# The same JSONs are applied once as org rulesets (apply-rulesets.sh --org,
+# combsmith/.github#1668), so reading them still covers every org-level context.
+# The one required-check source outside them is this repo's own
+# .github/required-checks.json: after the cutover its contexts are enforced by the
+# repo-level `repo-required-checks` add-on, so they are read here as well.
+#
 # Sibling guard for the caller-stub TEMPLATES other repos adopt:
 # test/scripts/standards-templates/merge-group-required-checks.bats.
 
 REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"
 WF_DIR="${REPO_ROOT}/.github/workflows"
 RULESETS_DIR="${REPO_ROOT}/standards/rulesets"
+DECLARED_CHECKS="${DECLARED_CHECKS:-${REPO_ROOT}/.github/required-checks.json}"
 
 # required-check context | providing workflow | line that pins the context
 #
@@ -73,8 +80,17 @@ has_line() {
 }
 
 required_contexts() {
-  jq -r '.rules[]? | select(.type == "required_status_checks")
-         | .parameters.required_status_checks[].context' "$RULESETS_DIR"/*.json | sort -u
+  set -o pipefail
+  {
+    jq -r '.rules[]? | select(.type == "required_status_checks")
+           | .parameters.required_status_checks[].context' "$RULESETS_DIR"/*.json
+    if [ -f "$DECLARED_CHECKS" ]; then
+      jq -r '.required_status_checks[].context' "$DECLARED_CHECKS"
+    fi
+  } | sort -u
+  local rc=$?
+  set +o pipefail
+  return "$rc"
 }
 
 @test "every required context in the ruleset has a registered provider" {
@@ -90,6 +106,17 @@ required_contexts() {
     printf 'required context with no provider registered in PROVIDERS -> %s\n' "${missing[@]}"
     return 1
   fi
+}
+
+@test "the required contexts include the repo's declared checks (repo-required-checks add-on)" {
+  local f
+  f="$(mktemp)"
+  printf '{"version":1,"required_status_checks":[{"context":"declared-only","integration_id":1}]}' > "$f"
+  DECLARED_CHECKS="$f" run required_contexts
+  rm -f "$f"
+  [ "$status" -eq 0 ]
+  grep -qxF 'declared-only' <<< "$output"
+  grep -qxF 'CodeQL' <<< "$output"
 }
 
 @test "every provider workflow triggers on merge_group" {

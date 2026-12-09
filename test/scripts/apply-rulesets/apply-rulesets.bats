@@ -11,10 +11,15 @@ setup() {
   CALLS="$STUB_BIN/calls.log"; export CALLS
   READS="$STUB_BIN/reads.log"; export READS
   GH_LOG="$STUB_BIN/gh.log"; export GH_LOG
+  # Default-branch rules (GET repos/<r>/rules/branches/<b>): org rulesets 11 and 12
+  # enforce there, so an Organization entry with either id in RULESETS_LIST is a
+  # ruleset that covers the default branch. No required checks, so none is pruned.
+  ORG_RULES='[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id":11},{"type":"required_status_checks","ruleset_source_type":"Organization","ruleset_id":12,"parameters":{"required_status_checks":[]}}]'
+  export ORG_RULES
 }
 teardown() { [ -n "${STUB_BIN:-}" ] && rm -rf "$STUB_BIN"; return 0; }
 
-# gh stub: logs every call's args to $GH_LOG; records writes (POST/PUT) to $CALLS (args line then --input body);
+# gh stub: logs every call's args to $GH_LOG; records writes (POST/PUT/DELETE) to $CALLS (args line then --input body);
 # returns $RULESETS_LIST for the rulesets LIST (default [] → create path);
 # returns $RULESET_DETAIL for one ruleset by id (default {}; the literal FAIL
 # makes that read fail); fails every rulesets call whose args contain
@@ -22,13 +27,16 @@ teardown() { [ -n "${STUB_BIN:-}" ] && rm -rf "$STUB_BIN"; return 0; }
 # (minus isArchived entries under --no-archived); serves the repo's
 # .github/required-checks.json from $DECLARED (unset → HTTP 404, i.e. the repo
 # declares nothing; the literal FAIL → HTTP 500) and logs that read to $READS.
+# The parent-inclusive list (includes_parents=true) also returns $RULESETS_LIST,
+# so an entry with source_type Organization is an org ruleset that applies to the
+# repo; PARENTS_FAIL makes that read fail.
 _stub_gh() {
   cat > "$STUB_BIN/gh" <<EOF
 #!/usr/bin/env bash
 args="\$*"
 echo "\$args" >> "$GH_LOG"
 case "\$args" in
-  *"--method POST"*|*"--method PUT"*)
+  *"--method POST"*|*"--method PUT"*|*"--method DELETE"*)
     echo "\$args" >> "$CALLS"
     prev=""
     for arg in "\$@"; do
@@ -45,6 +53,10 @@ case "\$args" in
   *"repo list"*) printf '%s' "\${REPO_LIST:-}" ;;
   *"\${RULESETS_FAIL:-//none//}"*"rulesets"*)
     echo "failed to fetch rulesets: failed to resolve ruleset ID (HTTP 404)" >&2; exit 1 ;;
+  *"/rules/branches/"*) printf '%s' "\${ORG_RULES:-[]}" ;;
+  *"rulesets?includes_parents=true"*)
+    [ -n "\${PARENTS_FAIL:-}" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    printf '%s' "\${RULESETS_LIST:-[]}" ;;
   *"/rulesets/"*)
     [ "\${RULESET_DETAIL:-}" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     empty='{}'; printf '%s' "\${RULESET_DETAIL:-\$empty}" ;;
@@ -787,4 +799,194 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
   [ "$status" -eq 2 ]; [[ "$output" == *"mutually exclusive"* ]]
   run bash "$APPLY" acme --org
   [ "$status" -eq 2 ]; [[ "$output" == *"mutually exclusive"* ]]
+}
+
+# ── cutover: rulesets owned by the org (#1668) ────────────────────────────────
+# Once pr-quality / code-quality are org rulesets, the repo copies are deleted.
+# The weekly self-heal (apply-repo-settings-reusable.yml → apply-rulesets.sh
+# <repo>) must not recreate them, and a repo's declared checks
+# (.github/required-checks.json) move to a repo-level add-on ruleset,
+# `repo-required-checks`, because an org ruleset cannot carry per-repo checks.
+_ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12,"name":"code-quality","source_type":"Organization"}]'
+
+@test "apply --repo: an org-owned ruleset with no repo copy is not recreated" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED"
+  run bash "$APPLY" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"pr-quality"*"org ruleset"* ]]
+  [[ "$output" == *"code-quality"*"org ruleset"* ]]
+}
+
+@test "apply --repo: org-owned + no repo copy for one name still creates the other" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  run bash "$APPLY" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST' "$CALLS")" -eq 1 ]
+  _put_body | jq -e '.name == "code-quality"'
+}
+
+@test "apply --repo: org-owned code-quality + declared checks → creates the repo-required-checks add-on" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED="$_mut"
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 1 ]
+  local body; body="$(_put_body)"
+  jq -e '.name == "repo-required-checks" and .target == "branch" and .enforcement == "active"' <<< "$body"
+  [ "$(_contexts <<< "$body")" = '[{"context":"mutation (all)","integration_id":15368}]' ]
+  [ "$(jq -cS .bypass_actors <<< "$body")" = "$(jq -cS .bypass_actors "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(jq -c .conditions <<< "$body")" = '{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}' ]
+}
+
+@test "apply --repo: the add-on PUTs by id when it already exists" {
+  _stub_gh
+  export DECLARED="$_mut"
+  RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method PUT repos/combsmith/acme/rulesets/21' "$CALLS"
+  ! grep -q 'method POST' "$CALLS"
+  [ "$(_put_body | _contexts)" = '[{"context":"mutation (all)","integration_id":15368}]' ]
+}
+
+@test "apply --repo: the add-on is deleted once the repo declares nothing" {
+  _stub_gh
+  RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method DELETE repos/combsmith/acme/rulesets/21' "$CALLS"
+  ! grep -q 'method POST\|method PUT' "$CALLS"
+}
+
+@test "apply --repo: declared checks that are all codified need no add-on" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED='{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}'
+  export ORG_RULES='[{"type":"required_status_checks","ruleset_source_type":"Organization","ruleset_id":12,"parameters":{"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}}]'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --repo: a declared check the live org ruleset does not enforce stays in the add-on" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED='{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 1 ]
+  _put_body | jq -e '.rules[0].parameters.required_status_checks | map(.context) == ["CodeQL"]'
+}
+
+@test "apply --repo: org-owned code-quality + unreadable declaration → nothing written, run fails" {
+  _stub_gh
+  RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  export DECLARED='FAIL'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"required-checks.json"* ]]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --repo: while the repo copy still exists, it is updated AND the add-on is created" {
+  # So deleting the repo copy at cutover never drops a declared check, even
+  # before the next self-heal run.
+  _stub_gh
+  export DECLARED="$_mut"
+  RULESETS_LIST="$(jq -c '. + [{"id":7,"name":"code-quality","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  RULESET_DETAIL="$(jq -c '.id = 7' "$RULESETS_DIR/code-quality.json")"; export RULESET_DETAIL
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method PUT repos/combsmith/acme/rulesets/7' "$CALLS"
+  grep -q 'method POST repos/combsmith/acme/rulesets' "$CALLS"
+  grep -q '"name":"repo-required-checks"' "$CALLS"
+}
+
+@test "apply --repo: no org ruleset → no add-on (declared checks stay in the repo code-quality)" {
+  _stub_gh
+  export RULESETS_LIST='[]' DECLARED="$_mut"
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST' "$CALLS")" -eq 1 ]
+  ! grep -q 'repo-required-checks' "$CALLS"
+}
+
+@test "apply: --dry-run on an org-owned code-quality names the add-on and writes nothing" {
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED="$_mut"
+  run bash "$APPLY" --repo combsmith/acme --dry-run
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"[dry-run] POST repos/combsmith/acme/rulesets"*"repo-required-checks"* || "$output" == *"repo-required-checks"*"[dry-run] POST repos/combsmith/acme/rulesets"* ]]
+  [[ "$output" == *"mutation (all)"* ]]
+}
+
+@test "apply --repo: an unreadable parent-inclusive rulesets list fails instead of guessing" {
+  _stub_gh
+  export RULESETS_LIST='[]' PARENTS_FAIL=1
+  run bash "$APPLY" --repo combsmith/acme pr-quality
+  [ "$status" -ne 0 ]
+  [ ! -f "$CALLS" ]
+}
+
+@test "org_owns_ruleset: true only for an Organization-sourced entry of that name" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"},{"id":11,"name":"pr-quality","source_type":"Organization"}]'
+  run bash -c "source '$APPLY' && org_owns_ruleset combsmith/acme pr-quality && echo yes"
+  [ "$output" = "yes" ]
+  run bash -c "source '$APPLY' && org_owns_ruleset combsmith/acme code-quality || echo no"
+  [ "$output" = "no" ]
+}
+
+@test "apply --repo: a disabled org ruleset does not count (rollback recreates the repo copy)" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization","enforcement":"disabled"}]'
+  run bash "$APPLY" --repo combsmith/acme pr-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method POST repos/combsmith/acme/rulesets' "$CALLS"
+}
+
+@test "apply --repo: a same-name org ruleset that does not enforce on the default branch does not own it" {
+  # Org code-quality (id 12) is active but scoped to another branch: no rule of it
+  # shows up on the default branch, so the repo copy is still created.
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality","source_type":"Organization","target":"branch"}]'
+  export ORG_RULES='[]'
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 1 ]
+  _put_body | jq -e '.name == "code-quality"'
+}
+
+@test "org_owns_ruleset: an org tag ruleset owns its name without a default-branch rule" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":30,"name":"release-channel-tags","source_type":"Organization","target":"tag"}]'
+  export ORG_RULES='[]'
+  run bash -c "source '$APPLY' && org_owns_ruleset combsmith/acme release-channel-tags && echo yes"
+  [ "$output" = "yes" ]
+}
+
+@test "org_owns_ruleset: an unreadable default-branch rules list fails closed (2)" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality","source_type":"Organization"}]'
+  sed -i.bak 's|\*"/rules/branches/"\*) printf|*"/rules/branches/"*) exit 1; printf|' "$STUB_BIN/gh"
+  run bash -c "source '$APPLY'; org_owns_ruleset combsmith/acme code-quality || echo rc=\$?"
+  [[ "$output" == *"rc=2" ]]
+}
+
+@test "org_live_rules: a default branch with a slash is percent-encoded into one path segment" {
+  cat > "$STUB_BIN/gh" <<EOS
+#!/usr/bin/env bash
+echo "\$*" >> "$GH_LOG"
+case "\$*" in
+  *"--jq .default_branch"*) echo 'release/v1' ;;
+  *"/rules/branches/release%2Fv1"*) echo '[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id":11}]' ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+EOS
+  chmod +x "$STUB_BIN/gh"
+  run bash -c "source '$APPLY' && org_live_rules combsmith/acme"
+  [ "$status" -eq 0 ]
+  jq -e '.rules | length == 1' <<< "$output"
 }
