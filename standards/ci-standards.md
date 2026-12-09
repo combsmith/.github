@@ -22,7 +22,7 @@ where to send a fix when behavior needs to change.
 
 | Tier | Examples | What lives in `standards/workflows/` | Where logic lives | Edits allowed in adopting repo |
 |---|---|---|---|---|
-| **1. Stub** | `dev-lead.yml`, `dependency-audit.yml`, `dependabot-automerge.yml`, `dependabot-rebase.yml`, `agent-shield.yml`, `feature-ideation.yml`, `pr-review-mention.yml` | A thin caller stub that delegates via `uses: …/<name>-reusable.yml@<name>/stable` — the reusable's moving `stable` channel tag ([Reusable workflow versioning](#reusable-workflow-versioning--the-stable-channel)). Reusables not yet migrated to a channel keep their current canonical pin in the interim; `check_centralized_workflow_stubs` in `scripts/compliance-audit.sh` enforces the expected pin per reusable. | The matching `*-reusable.yml` (single source of truth) | **None** in normal use. May tune `with:` inputs where the reusable exposes them (e.g. `agent-shield` accepts `min-severity`, `required-files`; `feature-ideation` requires `project_context`). To change behavior, open a PR against the reusable; a release is cut and promoted by moving the channel tag, never by editing callers. |
+| **1. Stub** | `dev-lead.yml`, `dependency-audit.yml`, `nosonar-marker-gate.yml`, `dependabot-automerge.yml`, `dependabot-rebase.yml`, `agent-shield.yml`, `feature-ideation.yml`, `pr-review-mention.yml` | A thin caller stub that delegates via `uses: …/<name>-reusable.yml@<name>/stable` — the reusable's moving `stable` channel tag ([Reusable workflow versioning](#reusable-workflow-versioning--the-stable-channel)). Reusables not yet migrated to a channel keep their current canonical pin in the interim; `check_centralized_workflow_stubs` in `scripts/compliance-audit.sh` enforces the expected pin per reusable. | The matching `*-reusable.yml` (single source of truth) | **None** in normal use. May tune `with:` inputs where the reusable exposes them (e.g. `agent-shield` accepts `min-severity`, `required-files`; `feature-ideation` requires `project_context`). To change behavior, open a PR against the reusable; a release is cut and promoted by moving the channel tag, never by editing callers. |
 | **2. Per-repo template** | `ci.yml`, `sonarcloud.yml` | _(no template — see the patterns documented below)_ | In each repo, because the workflow is tech-stack-specific (language matrix, build tool, test framework) | **Limited.** Each adopting repo carries its own copy. Stay within the patterns in this document; do not change action SHAs, permission scopes, trigger events, or job names without raising a standards PR first. |
 | **GitHub-managed** | CodeQL default setup | _(no workflow file — managed via repo Settings → Code security)_ | GitHub | None. Configured via `apply-repo-settings.sh`; per-repo `codeql.yml` files are treated as drift by the compliance audit, except in repos with a recorded exception (today: repos with a merge queue). See [§2 CodeQL Analysis](#2-codeql-analysis-github-managed-default-setup). |
 | **3. Free per-repo** | `release.yml`, project-specific automation | _(out of scope for this standard)_ | Per-repo | Free, but must still comply with the [Action Pinning Policy](#action-pinning-policy) and the [Required Workflows](#required-workflows) constraints. |
@@ -498,7 +498,7 @@ two buckets it lands in. (Manual-only required workflows — `ci.yml`, `sonarclo
 
 ## Required Workflows
 
-Every repository MUST have these 10 workflows. Reusable templates for Dependabot
+Every repository MUST have these 11 workflows. Reusable templates for Dependabot
 and AgentShield workflows are in [`standards/workflows/`](workflows/). The CI,
 SonarCloud, and Dev-Lead Agent workflows are documented as patterns
 below — copy and adapt the examples to each repo's tech stack. CodeQL is
@@ -518,6 +518,7 @@ the merge-queue exception).
 | 8 | `feature-ideation.yml` | Weekly ideation pipeline — see the `project_context` rule below |
 | 9 | `pr-auto-review.yml` | Automated AI code review on PRs |
 | 10 | `initiative-driver.yml` | Releases ready sub-issues of `initiative:auto` epics to dev-lead |
+| 11 | `nosonar-marker-gate.yml` | SonarCloud suppression-marker gate — see [Adopting the PR-time check](#sonarcloud-suppression-policy) |
 
 `feature-ideation.yml`, `pr-auto-review.yml`, and `initiative-driver.yml` were
 promoted from optional/BMAD-conditional to **required org-wide** in
@@ -947,6 +948,15 @@ when `before` is unreachable).
 - `.github` calls the reusable by a local ref (ring0 dogfood). Its caller keeps a
   transitional job that still publishes the pre-#1669 bare `nosonar-marker-gate`
   context until the re-applied ruleset requires the new one.
+- **Fleet rollout (#1670).** The stub is in `deploy-standard-workflows.sh`'s
+  `DEPLOYABLE_WORKFLOWS`. The sweep pins each repo's ring-tier channel, and the
+  compliance audit requires the stub (`REQUIRED_WORKFLOWS`), pin-checks it as a
+  RING reusable, and guards its `on:` / `permissions:` / `concurrency:` surfaces.
+  `.github` self-manages its caller and `.github-private` opts into the sweep.
+  The sweep's assert-exists guard refuses a pin whose channel tag has not been
+  cut, so sync PRs open only once `nosonar-marker-gate/v1-stable` exists. Existing
+  markers do not fail the first run, because the gate checks only the lines a
+  change adds.
 
 #### SonarCloud Exemption: First-Party Reusable-Ref S7637
 
