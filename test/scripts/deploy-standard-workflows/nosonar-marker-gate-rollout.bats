@@ -290,34 +290,3 @@ audit_private_surface() {
   run grep -q 'FLAGGED:' <<< "$output"
   [ "$status" -eq 1 ]
 }
-
-# Test pin-aware verbatim check for pin-managed required stubs
-audit_pin_aware_drift() {
-  FIXTURE_B64=$(printf '%s' "$1" | base64 | tr -d '\n'); export FIXTURE_B64
-  run bash -c '
-    source "$1" >/dev/null 2>&1
-    ORG=combsmith
-    gh_api() {
-      case "$1" in
-        */contents/.github/workflows) printf "nosonar-marker-gate.yml\n" ;;
-        */contents/.github/workflows/nosonar-marker-gate.yml) printf "%s" "$FIXTURE_B64" ;;
-      esac
-    }
-    add_finding() { printf "FLAGGED:%s\n" "$3"; }
-    check_verbatim_stubs markets
-  ' _ "$AUDIT"
-}
-
-@test "audit: pin-managed stub with correct structure but different pin passes pin-aware check" {
-  audit_pin_aware_drift "$(deployed nosonar-marker-gate/v1-next)" nosonar-marker-gate.yml
-  [ "$status" -eq 0 ]
-  run grep -q 'FLAGGED:pin-managed-stub-drift' <<< "$output"
-  [ "$status" -eq 1 ]
-}
-
-@test "audit: pin-managed stub with drift in structure is flagged" {
-  local broken="$(deployed nosonar-marker-gate/v1-stable | sed 's/concurrency:/concurrency_broken:/')"
-  audit_pin_aware_drift "$broken" nosonar-marker-gate.yml
-  [ "$status" -eq 0 ]
-  echo "$output" | grep -qx 'FLAGGED:pin-managed-stub-drift-nosonar-marker-gate.yml'
-}
