@@ -108,10 +108,11 @@ before deleting anything.
   `cut-release.sh apply-repo-settings <version> --channel <name>`, then confirm each
   channel's `scripts/apply-rulesets.sh` contains `org_owns_ruleset`. Do not delete any
   per-repo copy before that.
-- Check that the fleet pattern (`~ALL` minus `FLEET_EXCLUDE` and the GHSA shape) covers
-  exactly the repos you expect. `software-factory-control-room` is matched by `~ALL`,
-  so decide whether it is in the fleet ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)).
-  If not, add it to `FLEET_EXCLUDE` and to both fleet JSONs' `exclude` first.
+- Check that the fleet pattern (`~ALL` minus the fleet JSONs' `repository_name.exclude`,
+  which matches `FLEET_EXCLUDE` plus the GHSA shape) covers exactly the repos you
+  expect. `software-factory-control-room` is excluded there, like the other
+  hand-managed repos ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)),
+  so it keeps its repo-level rulesets and is not part of this cutover.
 - The non-meta `release-channel-tags` copies on `incubator` and `broodminder-data`
   are outside the org ruleset's targets. Leave them in place
   ([ADR §5.1](../../docs/initiatives/org-rulesets-adr.md#51-rulesets-created-by-apply-rulesetssh-to-be-replaced-by-org-rulesets)).
@@ -120,9 +121,12 @@ before deleting anything.
 
 ```bash
 ORG=combsmith; SNAP="$(mktemp -d)"; echo "snapshots in $SNAP"
-# One line per repo: the same set the fleet rulesets target (FLEET_EXCLUDE removed).
-REPOS="$(gh repo list "$ORG" --no-archived --limit 1000 --json name --jq '.[].name' \
-  | grep -vxE 'software-factory|software-factory-canary|.*-ghsa-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}')"
+# One line per repo: the same set the fleet rulesets target. The exclusions come from
+# code-quality.json's repository_name.exclude (fnmatch globs turned into one regex),
+# so this list cannot drift from the rulesets' own targets.
+EXCL="$(jq -r '.conditions.repository_name.exclude
+  | map(gsub("\\."; "\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) | join("|")' standards/rulesets/code-quality.json)"
+REPOS="$(gh repo list "$ORG" --no-archived --limit 1000 --json name --jq '.[].name' | grep -vxE "$EXCL")"
 summary() {  # rules on <repo>'s default branch → comparable summary
   local r="$1" b; b="$(gh api "repos/$ORG/$r" --jq .default_branch)"
   gh api --paginate "repos/$ORG/$r/rules/branches/$b" | jq -s 'add // [] | {
