@@ -126,17 +126,28 @@ gh api "repos/$ORG/$repo/rulesets/$cqid" | jq --arg c "$new_check" '{
 
 ### 3b. Delete a legacy ruleset, guarded by a final empty-delta re-check
 
+The replacement coverage is what GitHub enforces on the default branch right now
+(`rules/branches/<default>`: branch conditions and enforcement already applied),
+from every org ruleset and the sanctioned repo rulesets, as in the audit. An
+app-pinned legacy check is covered only by the same context from the same app.
+
 ```bash
 repo=<repo>; lname=<protect-branches|main>
-list=$(gh api "repos/$ORG/$repo/rulesets")
-lid=$(echo "$list" | jq -r --arg n "$lname" '.[]|select(.name==$n)|.id')
-sanctioned=$(for sid in $(echo "$list" | jq -r '.[]|select(.enforcement=="active" and (.name=="pr-quality" or .name=="code-quality" or .name=="repo-required-checks"))|.id'); do
-  gh api "repos/$ORG/$repo/rulesets/$sid" --jq '[.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?.context]|.[]'; done)
+list=$(gh api --paginate "repos/$ORG/$repo/rulesets" | jq -s 'add')   # org rulesets included
+lid=$(jq -r --arg n "$lname" '.[]|select(.name==$n and .source_type=="Repository")|.id' <<< "$list")
+: "${lid:?no repo-level ruleset named $lname}"
+keep=$(jq -c '[.[]|select(.source_type=="Organization" or (.name|IN("pr-quality","code-quality","nosonar-marker-gate","duplicate-decl-gate","repo-required-checks")))|.id]' <<< "$list")
+branch=$(gh api "repos/$ORG/$repo" --jq .default_branch | jq -Rr @uri)
+sanctioned=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$branch" | jq -rs --argjson keep "$keep" '
+  add // [] | .[] | select(.type=="required_status_checks" and (.ruleset_id|IN($keep[])))
+  | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id // "")"')
 uncovered=""
-while IFS= read -r c; do
+while IFS=$'\t' read -r c app; do
   [ -z "$c" ] && continue
-  grep -qxF "$c" <<< "$sanctioned" || uncovered+="$c "
-done < <(gh api "repos/$ORG/$repo/rulesets/$lid" --jq '[.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?.context]|.[]')
+  if [ -n "$app" ]; then grep -qxF "$c"$'\t'"$app" <<< "$sanctioned" && continue
+  else awk -F'\t' -v k="$c" '$1==k{f=1} END{exit !f}' <<< "$sanctioned" && continue; fi
+  uncovered+="$c${app:+ (app $app)}; "
+done < <(gh api "repos/$ORG/$repo/rulesets/$lid" --jq '.rules[]?|select(.type=="required_status_checks")|.parameters.required_status_checks[]?|"\(.context)\t\(.integration_id // "")"')
 [ -n "$uncovered" ] && echo "ABORT — would drop: $uncovered" || gh api -X DELETE "repos/$ORG/$repo/rulesets/$lid"
 ```
 
