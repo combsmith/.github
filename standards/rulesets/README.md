@@ -176,25 +176,37 @@ until both hold.
 
 **4b. Compare tag protections (meta-repos only).** `summary` reads default-branch rules
 only, so it cannot see tag rules. Before deleting a `release-channel-tags` copy,
-snapshot its rules and compare them with the org JSON. The
-[ADR](../../docs/initiatives/org-rulesets-adr.md) records an extra `creation` rule on
-`.github` that the org JSON does not carry:
+snapshot it and compare it with the org JSON: the rules with their parameters, the tag
+ref conditions, the enforcement and the bypass actors (who may create, move or delete
+tags). The [ADR](../../docs/initiatives/org-rulesets-adr.md) records an extra
+`creation` rule on `.github` that the org JSON does not carry:
 
 ```bash
+# Comparable projection. Only ref_name is compared: the org JSON's repository_name
+# targeting does not exist on a repo copy. Run it with an admin token: without write
+# access GitHub omits bypass_actors, which would read as an empty list.
+TAGS_JQ='{name, target, enforcement, ref_name: .conditions.ref_name,
+  bypass_actors: ((.bypass_actors // []) | map({actor_type, bypass_mode,
+      actor_id: (if .actor_type == "OrganizationAdmin" then null else .actor_id end)})
+    | sort_by(.actor_type, .actor_id)),
+  rules: ((.rules // []) | map({type, parameters: (.parameters // null)}) | sort_by(.type))}'
+jq -S "$TAGS_JQ" standards/rulesets/release-channel-tags.json > "$SNAP/tags.org.json"
 for r in .github .github-private; do
   # The list endpoint returns summaries without `rules`: resolve the id, then fetch the ruleset.
   id="$(gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
     --jq '.[] | select(.name == "release-channel-tags" and .source_type == "Repository") | .id')"
   [ -n "$id" ] || continue
-  gh api "repos/$ORG/$r/rulesets/$id" \
-    --jq '{name, rules: [.rules[].type] | sort}' > "$SNAP/$r.tags.before.json"
+  gh api "repos/$ORG/$r/rulesets/$id" | jq -S "$TAGS_JQ" > "$SNAP/$r.tags.before.json"
+  diff -u "$SNAP/tags.org.json" "$SNAP/$r.tags.before.json" || echo "::warning::$r: tag ruleset differs from the org JSON"
 done
-jq '{name, rules: [.rules[].type] | sort}' standards/rulesets/release-channel-tags.json
 ```
 
-Any tag-rule difference (such as that `creation` rule) needs **explicit approval** before
-step 5 deletes the copy. It is separate from, and does not widen, step 4's approved
-`duplicate-decl-gate` addition. Without approval, keep the repo copy.
+Any difference (such as that `creation` rule, a changed tag pattern, or a bypass actor
+the repo copy lacks or the org JSON adds) needs **explicit approval** before step 5
+deletes the copy. A rule parameter the API only fills in with its default (for example
+`update_allows_fetch_and_merge: false`) is not a difference. This approval is separate
+from, and does not widen, step 4's approved `duplicate-decl-gate` addition. Without
+approval, keep the repo copy.
 
 **5. Delete the per-repo copies,** one repo at a time, re-running the step 4 check for
 that repo after each one:
