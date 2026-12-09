@@ -1,15 +1,13 @@
 # Repository Rulesets — codified source of truth
 
-> **These are org-level policy, applied per-repo.** Every JSON here is an
-> **organization-level** ruleset in intent — including `release-channel-tags`, whose
-> bypass actors are org-scoped identities (`OrganizationAdmin` + org-installed Apps).
-> GitHub's native **org-level rulesets require the Team plan**; `combsmith` is on
-> Free (`GET /orgs/combsmith/rulesets` → 403 *"Upgrade to GitHub Team"*), so
-> `scripts/apply-rulesets.sh` **replicates each definition onto its target repos** as
-> repo-level rulesets. That per-repo projection is our stand-in for the paywalled
-> feature — do not mistake these for repo-specific config. If the org moves to Team,
-> the simplification is to define each once at `/orgs/{org}/rulesets` (with
-> repository-targeting conditions) and retire the replication loop.
+> **These are organization rulesets.** `combsmith` is on GitHub **Team**
+> (`GET /orgs/combsmith` → `plan.name: team`), so each JSON here is applied **once** at
+> `/orgs/combsmith/rulesets` by `scripts/apply-rulesets.sh --org`. Each file's
+> `conditions.repository_name` picks the repos it covers. This replaces the old
+> per-repo replication, which existed only because org rulesets used to need a paid
+> plan. The capability research and fleet inventory are in the
+> [org-rulesets ADR](../../docs/initiatives/org-rulesets-adr.md). The cutover from the
+> per-repo copies is [below](#cutover-to-org-rulesets-1668).
 
 This directory holds the **org-wide compliance ruleset JSONs** for `combsmith`.
 `.github` owns org-wide standards and compliance policy; its canonical home is
@@ -26,6 +24,12 @@ these rulesets are enforced.
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
 | [`nosonar-marker-gate.json`](nosonar-marker-gate.json) | `nosonar-marker-gate` | `~DEFAULT_BRANCH` | Required status check `nosonar-marker-gate / nosonar-marker-gate` (the reusable's job, called by `nosonar-marker-gate.yml`; #1669) — rejects added SonarCloud suppression markers without a named rule or a reason ([policy](../ci-standards.md#sonarcloud-suppression-policy)). **Targeted** to `.github`, where `nosonar-marker-gate.yml` runs |
 
+The one repo-level ruleset the applier still manages is **`repo-required-checks`**. It
+is not a file here, because it is built per repo from that repo's
+`.github/required-checks.json`
+([standard](../github-settings.md#repo-declared-required-checks)). An org ruleset is
+one payload for every repo, so it cannot carry repo-specific checks.
+
 `pr-quality` / `code-quality` carry the two mandatory bypass actors —
 `OrganizationAdmin` and the `combsmith-dependabot-automrg` Integration app (id
 `3167543`), both `bypass_mode: always`. `release-channel-tags` additionally grants
@@ -34,15 +38,11 @@ and dev-lead autocut can move channel tags.
 
 ## Applying
 
-These files are the **desired-state source of truth**. `scripts/apply-rulesets.sh`
-creates/updates the named ruleset on a target repo to match — re-running is a no-op
-when already in sync. Rulesets live **on each repo**; editing a file here changes the
-desired state, not any live ruleset, until the applier runs.
-
-```bash
-# Preview the payload for one repo (no writes):
-GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh <repo> --dry-run
-```
+These files are the **desired-state source of truth**. `scripts/apply-rulesets.sh --org`
+creates or updates each org ruleset to match. Every run sends a PUT for existing org
+rulesets (idempotent from the API perspective), and a POST to create missing ones.
+Editing a file here changes the desired state, not any live ruleset, until the applier
+runs.
 
 ### Org mode (`--org`)
 
@@ -67,8 +67,185 @@ With no name, `--org` applies every JSON here. It creates a missing org ruleset 
 PUTs an existing one by id, so re-running is idempotent. Like the repo mode, it never
 lowers a stricter live `code_scanning` threshold. It refuses a file with no repository
 targeting. It does **not** merge a repo's `.github/required-checks.json`, which stays
-repo-level. The repo modes (`--repo`, `--all`) strip the org-only repository conditions
-and send the same payload as before; they stay the live path until the cutover story.
+repo-level (see `repo-required-checks` above).
+
+### Repo modes (`--repo`, `--all`, `<repo>`)
+
+The repo modes strip the org-only repository conditions and apply a file as a
+repo-level ruleset. After the cutover they matter for two things:
+
+- **Self-heal.** The weekly `apply-repo-settings` workflow runs
+  `apply-rulesets.sh <repo>`. For each name, it reads
+  `GET repos/<repo>/rulesets?includes_parents=true`. When an **active** org ruleset of
+  that name applies to the repo, a missing repo copy is **not** recreated (an existing
+  copy is still converged until it is deleted). For `code-quality`, the applier then
+  creates or updates `repo-required-checks` from the repo's declaration, and deletes
+  it once nothing is declared beyond the codified contexts. If the parent-inclusive
+  list cannot be read, the run fails rather than guess.
+- **Rollback.** A **disabled** org ruleset does not count, so after the org ruleset is
+  disabled the repo mode recreates the repo copy (see [Rollback](#rollback)).
+
+```bash
+# Preview one repo (no writes):
+GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh <repo> --dry-run
+```
+
+## Cutover to org rulesets (#1668)
+
+Run this with an **org owner token** (`admin:org` + `repo`). The CI tokens cannot read or
+write `/orgs/combsmith/rulesets`. Org and repo rulesets add up and the stricter rule
+wins, so the overlap is safe: a repo is never less protected than before. Enforcement
+has no dry-run on Team (`evaluate` is Enterprise-only), so verify the live result
+before deleting anything.
+
+**0. Pre-flight.**
+
+- Merge the applier change first (it stops the self-heal from recreating deleted
+  copies), then **publish it to every consumer channel** and verify it. The standard
+  `apply-repo-settings` stub pins the reusable and its `checkout_ref` to
+  `apply-repo-settings/v1-stable`, so until that channel (and any other channel a
+  consumer pins) points at a commit with the fix, consumers still run the old applier,
+  which recreates deleted copies. Promote with
+  `cut-release.sh apply-repo-settings <version> --channel <name>`, then confirm each
+  channel's `scripts/apply-rulesets.sh` contains `org_owns_ruleset`. Do not delete any
+  per-repo copy before that.
+- Check that the fleet pattern (`~ALL` minus the fleet JSONs' `repository_name.exclude`,
+  which matches `FLEET_EXCLUDE` plus the GHSA shape) covers exactly the repos you
+  expect. `software-factory-control-room` is excluded there, like the other
+  hand-managed repos ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)),
+  so it keeps its repo-level rulesets and is not part of this cutover.
+- The non-meta `release-channel-tags` copies on `incubator` and `broodminder-data`
+  are outside the org ruleset's targets. Leave them in place
+  ([ADR §5.1](../../docs/initiatives/org-rulesets-adr.md#51-rulesets-created-by-apply-rulesetssh-to-be-replaced-by-org-rulesets)).
+
+**1. Snapshot what applies today.** Record each repo's effective default-branch rules:
+
+```bash
+ORG=combsmith; SNAP="$(mktemp -d)"; echo "snapshots in $SNAP"
+# One line per repo: the same set the fleet rulesets target. The exclusions come from
+# code-quality.json's repository_name.exclude (fnmatch globs turned into one regex),
+# so this list cannot drift from the rulesets' own targets.
+EXCL="$(jq -r '.conditions.repository_name.exclude
+  | map(gsub("\\."; "\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) | join("|")' standards/rulesets/code-quality.json)"
+REPOS="$(gh repo list "$ORG" --no-archived --limit 1000 --json name --jq '.[].name' | grep -vxE "$EXCL")"
+summary() {  # rules on <repo>'s default branch → comparable summary
+  local r="$1" b; b="$(gh api "repos/$ORG/$r" --jq .default_branch)"
+  gh api --paginate "repos/$ORG/$r/rules/branches/$b" | jq -s 'add // [] | {
+    types: (map(.type) | unique),
+    checks: ([.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | {context, integration_id}] | unique),
+    pull_request: ([.[] | select(.type == "pull_request") | .parameters] | unique),
+    code_scanning: ([.[] | select(.type == "code_scanning") | .parameters.code_scanning_tools[]] | unique)}'
+}
+for r in $REPOS; do summary "$r" > "$SNAP/$r.before.json"; done
+```
+
+**2. Apply the org rulesets.** Applying every JSON also activates rulesets that no
+repo has today. `duplicate-decl-gate` is live on no repository, so on `.github` and
+`.github-private` it adds a required check. That is an **approved delta**, not a
+migration regression: step 4 expects it on those two repos only and nothing else.
+
+```bash
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org
+```
+
+**3. Create the `repo-required-checks` add-ons.** Once the org `code-quality` is
+active, the repo mode moves each repo's declared checks into the add-on (today that is
+`empower-personal-dashboard`'s `mutation (all)`):
+
+```bash
+GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --all code-quality
+```
+
+**4. Verify.** Every repo must show the org rulesets and the same rules as before:
+
+```bash
+for r in $REPOS; do
+  gh api "repos/$ORG/$r/rulesets?includes_parents=true" \
+    --jq '[.[] | select(.source_type == "Organization") | .name] | sort | join(",")' | sed "s|^|$r: |"
+  summary "$r" > "$SNAP/$r.after.json"
+  diff -u "$SNAP/$r.before.json" "$SNAP/$r.after.json" >/dev/null || echo "::error::$r: effective rules changed"
+done
+```
+
+Every fleet repo must list `code-quality,pr-quality`, and `.github` / `.github-private`
+must also list their targeted rulesets. No repo may print an error, with one approved
+exception: on `.github` and `.github-private` the only permitted difference is the
+added `duplicate-decl-gate` required check (inspect the diff and confirm that is all).
+Any other difference, or that one on any other repo, stops the cutover. Do not go on
+until both hold.
+
+**4b. Compare tag protections (meta-repos only).** `summary` reads default-branch rules
+only, so it cannot see tag rules. Before deleting a `release-channel-tags` copy,
+snapshot it and compare it with the org JSON: the rules with their parameters, the tag
+ref conditions, the enforcement and the bypass actors (who may create, move or delete
+tags). The [ADR](../../docs/initiatives/org-rulesets-adr.md) records an extra
+`creation` rule on `.github` that the org JSON does not carry:
+
+```bash
+# Comparable projection. Only ref_name is compared: the org JSON's repository_name
+# targeting does not exist on a repo copy. Run it with an admin token: without write
+# access GitHub omits bypass_actors, which would read as an empty list.
+TAGS_JQ='{name, target, enforcement, ref_name: .conditions.ref_name,
+  bypass_actors: ((.bypass_actors // []) | map({actor_type, bypass_mode,
+      actor_id: (if .actor_type == "OrganizationAdmin" then null else .actor_id end)})
+    | sort_by(.actor_type, .actor_id)),
+  rules: ((.rules // []) | map({type, parameters: (.parameters // null)}) | sort_by(.type))}'
+jq -S "$TAGS_JQ" standards/rulesets/release-channel-tags.json > "$SNAP/tags.org.json"
+for r in .github .github-private; do
+  # The list endpoint returns summaries without `rules`: resolve the id, then fetch the ruleset.
+  id="$(gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
+    --jq '.[] | select(.name == "release-channel-tags" and .source_type == "Repository") | .id')"
+  [ -n "$id" ] || continue
+  gh api "repos/$ORG/$r/rulesets/$id" | jq -S "$TAGS_JQ" > "$SNAP/$r.tags.before.json"
+  diff -u "$SNAP/tags.org.json" "$SNAP/$r.tags.before.json" || echo "::warning::$r: tag ruleset differs from the org JSON"
+done
+```
+
+Any difference (such as that `creation` rule, a changed tag pattern, or a bypass actor
+the repo copy lacks or the org JSON adds) needs **explicit approval** before step 5
+deletes the copy. A rule parameter the API only fills in with its default (for example
+`update_allows_fetch_and_merge: false`) is not a difference. This approval is separate
+from, and does not widen, step 4's approved `duplicate-decl-gate` addition. Without
+approval, keep the repo copy.
+
+**5. Delete the per-repo copies,** one repo at a time, re-running the step 4 check for
+that repo after each one:
+
+```bash
+r=<repo>
+for name in pr-quality code-quality; do   # and, on the meta-repos: release-channel-tags duplicate-decl-gate nosonar-marker-gate
+  id="$(gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
+    --jq ".[] | select(.name == \"$name\" and .source_type == \"Repository\") | .id")"
+  [ -n "$id" ] && gh api --method DELETE "repos/$ORG/$r/rulesets/$id"
+done
+summary "$r" | diff -u "$SNAP/$r.before.json" - && echo "$r: unchanged"
+```
+
+**6. Audit.** Run the compliance audit. No repo may report `missing-pr-quality`,
+`missing-code-quality` or `legacy-ruleset-*` for these rulesets.
+
+### Rollback
+
+A repo copy cannot be recreated while the active org ruleset of the same name
+applies, so roll back in this order:
+
+```bash
+# 1. Disable EVERY org ruleset you roll back (or delete it). A disabled org ruleset
+#    enforces nothing. Any name left active keeps its repo copies from being
+#    recreated in step 2, so a full fleet rollback disables both.
+for name in pr-quality code-quality; do   # only the names you roll back
+  id="$(GH_TOKEN=<org-owner> gh api orgs/combsmith/rulesets --jq ".[] | select(.name == \"$name\") | .id")"
+  GH_TOKEN=<org-owner> gh api --method PUT "orgs/combsmith/rulesets/$id" -f enforcement=disabled
+done
+# 2. Recreate the repo-level copies (the pre-cutover apply command):
+GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --all                                    # fleet
+GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/<repo> [<name>...]       # one repo / targeted
+```
+
+Step 2 is the same command that maintained the per-repo copies before the cutover.
+For the targeted rulesets, name them as in [Scope boundary](#scope-boundary).
+Re-enable with `-f enforcement=active` once the problem is fixed.
 
 ## Scope boundary
 
@@ -80,7 +257,8 @@ and send the same payload as before; they stay the live path until the cutover s
   `duplicate-decl-gate` is the #1485 corruption-class merge backstop, required
   only where the `duplicate-decl-gate.yml` workflow runs (a required status-check
   context is a permanent merge block on any repo that does not *produce* it — see
-  below). Both are applied by name, never swept fleet-wide:
+  below). As org rulesets their `repository_name` targets keep them there. In the
+  repo modes (rollback only) they are applied by name, never swept fleet-wide:
 
   ```bash
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github release-channel-tags
@@ -117,4 +295,4 @@ It adds each missing template job block, unchanged, to an eligible repo's existi
 without `ci.yml` or with conflicting job IDs are reported for manual follow-up. Copying the whole template would delete the repo's own
 stack jobs, which is why `ci.yml` is not in `deploy-standard-workflows.sh`. It also
 seeds `.gitleaks.toml` when needed. Add the two contexts here and run
-`apply-rulesets.sh --all` **only after `--verify --all` exits 0**.
+`apply-rulesets.sh --org code-quality` **only after `--verify --all` exits 0**.
