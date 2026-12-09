@@ -34,7 +34,7 @@ Conventional Commits types keeps the type, as `feat(area): plain verb phrase (#i
 `feat(area)!:`. Today that is this repo and `.github-private`. Their canary autocut (`scripts/canary-rollout.sh`) reads
 `feat:` at the start of the squash subject for a minor bump, and `!:` there for a major one. Only the title's `!` (and
 the autocut's `workflow_call` interface check) marks a breaking change: a `BREAKING CHANGE:` line in the body is not
-read, and a check fails a body that has one without the `!` (#1571).
+read, and #1573 will add a check that fails a body with one without the `!`.
 
 ### Pull request bodies
 
