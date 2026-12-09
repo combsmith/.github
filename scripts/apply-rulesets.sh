@@ -38,6 +38,19 @@ set -euo pipefail
 # Repo-level rulesets only take ref_name, so the repo modes strip those org-only
 # conditions (repo_payload) and send exactly what they sent before.
 #
+# Cutover (#1668): once a ruleset is an org ruleset, the repo modes leave it to the
+# org. When GET repos/<repo>/rulesets?includes_parents=true lists an org-sourced
+# ruleset of the same name (a branch one only when it enforces on the default
+# branch), a missing repo copy is NOT recreated (a copy that is
+# still there keeps being converged until it is deleted). A disabled org ruleset
+# does not count, which is what makes the rollback work. So the weekly self-heal
+# in apply-repo-settings-reusable.yml does not undo the deletion of the per-repo
+# copies. An org ruleset is one payload for every repo, so it cannot carry a repo's
+# declared checks (.github/required-checks.json, #1410). While code-quality is org-owned,
+# those checks live in a repo-level add-on ruleset, ADDON_RULESET
+# (`repo-required-checks`). It is created or updated from the declaration, and
+# deleted once the repo declares nothing beyond the codified contexts.
+#
 # Default set: with NO ruleset name, only the FLEET_RULESETS allowlist (code-quality,
 # pr-quality) is applied — NOT every *.json in the dir. standards/rulesets/ also holds
 # release-channel-tags.json (a tag ruleset protecting the reusable-hosting meta-repos'
@@ -80,6 +93,11 @@ readonly FLEET_RULESETS=(code-quality pr-quality)
 #     derived public history repo with no pr-quality/code-quality today (#1668).
 # An explicit --repo still applies to them.
 readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room)
+
+# The repo-level ruleset that holds a repo's declared required checks while
+# code-quality is an org ruleset (#1668). Sanctioned by the compliance audit
+# (SANCTIONED_RULESETS) and standards/github-settings.md#repository-rulesets.
+readonly ADDON_RULESET="repo-required-checks"
 
 # The code-scanning threshold floor (cs_floor_payload): code-quality.json's
 # code_scanning rule is a minimum, so an update keeps any stricter live threshold.
@@ -124,10 +142,47 @@ ruleset_id_by_name() {
   echo "$output" | jq -r --arg n "$name" 'if type=="array" then .[] else . end | select(.name==$n and (.source_type // "Repository") == "Repository") | .id'
 }
 
-# apply_one <repo> <json_file> — create or update the ruleset described by json_file.
+# org_owns_ruleset <repo> <name> — succeed when an active org ruleset of that name
+# applies to the repo: GET repos/<repo>/rulesets?includes_parents=true lists it with
+# source_type Organization. A disabled org ruleset does not count, so rolling back
+# (disable the org ruleset, re-run the repo apply) recreates the repo copy. Return
+# A branch ruleset only counts when it enforces on the default branch: one of its
+# ids appears in GET repos/<repo>/rules/branches/<default> (org_live_rules). A
+# same-name org ruleset scoped to another branch leaves the default branch to the
+# repo copy. Return 1 when none does, 2 when a list cannot be read or parsed.
+# Fail closed: a guess either way would recreate a deleted copy or skip a ruleset
+# the repo needs.
+org_owns_ruleset() {
+  local repo="$1" name="$2" output ids live rc=0
+  output=$(gh api --paginate "repos/${repo}/rulesets?includes_parents=true" 2>/dev/null) && rc=0 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "::error::failed to fetch the rulesets that apply to ${repo}, org rulesets included (exit code ${rc})" >&2
+    return 2
+  fi
+  ids="$(jq -c -s --arg n "$name" '[.[] | if type=="array" then .[] else . end
+    | select(.name == $n and .source_type == "Organization" and (.enforcement // "active") == "active")
+    | {id, target: (.target // "branch")}]' <<< "$output")" || {
+    echo "::error::failed to parse the rulesets that apply to ${repo}" >&2
+    return 2
+  }
+  [[ "$ids" != "[]" ]] || return 1
+  # A tag (or push) ruleset has no default-branch rules to look for.
+  jq -e 'any(.target != "branch")' >/dev/null <<< "$ids" && return 0
+  live="$(org_live_rules "$repo")" || {
+    echo "::error::failed to read the default-branch rules of ${repo}" >&2
+    return 2
+  }
+  jq -e --argjson ids "$ids" '[.rules[].ruleset_id] as $live
+    | any($ids[]; .id as $i | any($live[]; . == $i))' >/dev/null <<< "$live"
+}
+
+# apply_one <repo> <json_file> — create or update the ruleset described by json_file
+# on the repo. When an org ruleset of the same name applies to the repo (#1668), a
+# missing repo copy is not recreated. For code-quality, the repo's declared checks
+# then go to the ADDON_RULESET instead.
 apply_one() {
   local repo="$1" file="$2"
-  local name id id_rc=0
+  local name id id_rc=0 own_rc=0 owned=false
   name="$(jq -r '.name' "$file")"
   [[ -n "$name" && "$name" != "null" ]] || { echo "::error::$file has no .name" >&2; return 1; }
   id="$(ruleset_id_by_name "$repo" "$name")" && id_rc=0 || id_rc=$?
@@ -135,6 +190,12 @@ apply_one() {
     echo "::error::failed to resolve ruleset ID for '${name}' on ${repo}" >&2
     return "$id_rc"
   fi
+  org_owns_ruleset "$repo" "$name" && own_rc=0 || own_rc=$?
+  case "$own_rc" in
+    0) owned=true ;;
+    1) ;;
+    *) echo "::error::cannot tell whether an org ruleset '${name}' applies to ${repo}; not applying it" >&2; return 1 ;;
+  esac
 
   # code-quality carries the repo's declared extra checks (#1410); read them before
   # any write so an unreadable declaration stops the update instead of dropping them.
@@ -146,6 +207,43 @@ apply_one() {
     }
   fi
 
+  if [[ "$owned" = true ]] && [[ -z "$id" ]]; then
+    echo "  skip ruleset '${name}' on ${repo}: the ${ORG} org ruleset '${name}' applies, so no repo copy is recreated"
+  else
+    write_repo_ruleset "$repo" "$file" "$name" "$id" "$declared" || return 1
+  fi
+  if [[ "$name" = "code-quality" ]]; then
+    if [[ "$owned" = true ]]; then
+      apply_addon "$repo" "$file" "$declared" || return 1
+    else
+      # The org ruleset no longer owns code-quality (e.g. rollback): a leftover
+      # add-on would keep stale required checks blocking PRs, so remove it.
+      local addon_id addon_rc=0
+      addon_id="$(ruleset_id_by_name "$repo" "$ADDON_RULESET")" && addon_rc=0 || addon_rc=$?
+      if [[ "$addon_rc" -ne 0 ]]; then
+        echo "::error::failed to resolve ruleset ID for '${ADDON_RULESET}' on ${repo}" >&2
+        return "$addon_rc"
+      fi
+      if [[ -n "$addon_id" ]]; then
+        echo "  delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}: the org no longer owns code-quality"
+        if [[ "$DRY_RUN" = "true" ]]; then
+          echo "    [dry-run] DELETE repos/${repo}/rulesets/${addon_id}"
+        else
+          gh api --method DELETE "repos/${repo}/rulesets/${addon_id}" >/dev/null || {
+            echo "::error::failed to delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}" >&2
+            return 1
+          }
+        fi
+      fi
+    fi
+  fi
+  return 0
+}
+
+# write_repo_ruleset <repo> <json_file> <name> <id|""> <declared_checks_json> —
+# PUT the repo ruleset <id>, or POST a new one when <id> is empty.
+write_repo_ruleset() {
+  local repo="$1" file="$2" name="$3" id="$4" declared="$5"
   if [[ -n "$id" ]]; then
     echo "  update ruleset '${name}' (id ${id}) on ${repo}"
     # A full-replace PUT of the file would lower a stricter live code_scanning
@@ -209,6 +307,92 @@ apply_one() {
 _dry_run_declared() {
   [[ "$1" = "[]" ]] && return 0
   echo "    [dry-run] adds the repo's declared required checks (${RC_DECLARED_PATH}): $(jq -r 'map("\(.context) (app \(.integration_id))") | join(", ")' <<< "$1")"
+}
+
+# addon_payload <code_quality_json_file> <checks_json> — echo the ADDON_RULESET
+# payload (compact JSON): the default branch, code-quality's bypass actors and
+# required-status-check settings, and only the given checks.
+addon_payload() {
+  jq -c --arg n "$ADDON_RULESET" --argjson c "$2" '{
+      name: $n, target: "branch", enforcement: "active",
+      bypass_actors: (.bypass_actors // []),
+      conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+      rules: [{type: "required_status_checks", parameters: (
+        ([.rules[]? | select(.type == "required_status_checks") | .parameters][0] // {})
+        | .required_status_checks = $c)}]
+    }' "$1"
+}
+
+# org_live_rules <repo> — echo {"rules":[...]}: the rules on <repo>'s default branch
+# that come from an Organization ruleset, as GET repos/<repo>/rules/branches/<b>
+# reports them (readable without org-owner scope). Fails when the read fails.
+org_live_rules() {
+  local repo="$1" branch out rc=0
+  branch="$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null)" || return 1
+  [[ -n "$branch" && "$branch" != "null" ]] || branch="main"
+  # Percent-encode the branch so a name like release/v1 stays one path segment.
+  branch="$(jq -rn --arg b "$branch" '$b | @uri')" || return 1
+  out="$(gh api --paginate "repos/${repo}/rules/branches/${branch}" 2>/dev/null)" && rc=0 || rc=$?
+  [[ "$rc" -eq 0 ]] || return 1
+  jq -c -s '{rules: ([.[] | if type == "array" then .[] else empty end]
+    | map(select(.ruleset_source_type == "Organization")))}' <<< "$out"
+}
+
+# apply_addon <repo> <code_quality_json_file> <declared_checks_json> — converge the
+# repo's ADDON_RULESET to its declared checks (minus those code-quality already
+# requires): create or update it, or delete it when nothing is left to carry.
+apply_addon() {
+  local repo="$1" file="$2" declared="$3" checks id id_rc=0 body live_org
+  # Drop a declared check only when the LIVE org ruleset enforces it. The local
+  # code-quality.json may be ahead of what the org owner has applied; pruning
+  # against it would remove the add-on's gate before the org one exists.
+  live_org="$(org_live_rules "$repo")" || {
+    echo "::error::failed to read the org rules that apply to ${repo}; not changing '${ADDON_RULESET}', so no declared check is dropped" >&2
+    return 1
+  }
+  checks="$(rc_drop_codified "$live_org" "$declared" strict)" && [[ -n "$checks" ]] || {
+    echo "::error::failed to work out the declared required checks for '${ADDON_RULESET}' on ${repo}" >&2
+    return 1
+  }
+  id="$(ruleset_id_by_name "$repo" "$ADDON_RULESET")" && id_rc=0 || id_rc=$?
+  if [[ "$id_rc" -ne 0 ]]; then
+    echo "::error::failed to resolve ruleset ID for '${ADDON_RULESET}' on ${repo}" >&2
+    return "$id_rc"
+  fi
+
+  if [[ "$checks" = "[]" ]]; then
+    [[ -z "$id" ]] && return 0
+    echo "  delete ruleset '${ADDON_RULESET}' (id ${id}) on ${repo}: the repo declares no required checks beyond code-quality"
+    if [[ "$DRY_RUN" = "true" ]]; then echo "    [dry-run] DELETE repos/${repo}/rulesets/${id}"; return 0; fi
+    gh api --method DELETE "repos/${repo}/rulesets/${id}" >/dev/null || {
+      echo "::error::failed to delete ruleset '${ADDON_RULESET}' (id ${id}) on ${repo}" >&2
+      return 1
+    }
+    return 0
+  fi
+
+  local list method path
+  list="$(jq -r 'map("\(.context) (app \(.integration_id))") | join(", ")' <<< "$checks")"
+  if [[ -n "$id" ]]; then
+    method=PUT; path="repos/${repo}/rulesets/${id}"
+    echo "  update ruleset '${ADDON_RULESET}' (id ${id}) on ${repo}: declared required checks ${list}"
+  else
+    method=POST; path="repos/${repo}/rulesets"
+    echo "  create ruleset '${ADDON_RULESET}' on ${repo}: declared required checks ${list}"
+  fi
+  if [[ "$DRY_RUN" = "true" ]]; then echo "    [dry-run] ${method} ${path}"; return 0; fi
+  body="$(mktemp)"
+  addon_payload "$file" "$checks" > "$body" || {
+    rm -f "$body"
+    echo "::error::failed to build the payload for ruleset '${ADDON_RULESET}' on ${repo}" >&2
+    return 1
+  }
+  gh api --method "$method" "$path" --input "$body" >/dev/null || {
+    rm -f "$body"
+    echo "::error::failed to ${method} ruleset '${ADDON_RULESET}' on ${repo}" >&2
+    return 1
+  }
+  rm -f "$body"
 }
 
 # The conditions that pick repositories. They only exist on org rulesets; the
@@ -472,7 +656,7 @@ main() {
 }
 
 # Source-guard: tests source this to exercise ruleset_id_by_name / apply_one /
-# repo_payload / org_payload / org_ruleset_id_by_name.
+# repo_payload / org_payload / org_ruleset_id_by_name / org_owns_ruleset.
 if [[ "${BASH_SOURCE[0]:-$0}" = "$0" ]]; then
   main "$@"
 fi
