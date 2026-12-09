@@ -941,3 +941,19 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   [ "$status" -eq 0 ]
   grep -q 'method POST repos/combsmith/acme/rulesets' "$CALLS"
 }
+
+@test "org_live_rules: a default branch with a slash is percent-encoded into one path segment" {
+  cat > "$STUB_BIN/gh" <<EOS
+#!/usr/bin/env bash
+echo "\$*" >> "$GH_LOG"
+case "\$*" in
+  *"--jq .default_branch"*) echo 'release/v1' ;;
+  *"/rules/branches/release%2Fv1"*) echo '[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id":11}]' ;;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+EOS
+  chmod +x "$STUB_BIN/gh"
+  run bash -c "source '$APPLY' && org_live_rules combsmith/acme"
+  [ "$status" -eq 0 ]
+  jq -e '.rules | length == 1' <<< "$output"
+}

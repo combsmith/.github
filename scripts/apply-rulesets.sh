@@ -316,6 +316,8 @@ org_live_rules() {
   local repo="$1" branch out rc=0
   branch="$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null)" || return 1
   [[ -n "$branch" && "$branch" != "null" ]] || branch="main"
+  # Percent-encode the branch so a name like release/v1 stays one path segment.
+  branch="$(jq -rn --arg b "$branch" '$b | @uri')" || return 1
   out="$(gh api --paginate "repos/${repo}/rules/branches/${branch}" 2>/dev/null)" && rc=0 || rc=$?
   [[ "$rc" -eq 0 ]] || return 1
   jq -c -s '{rules: ([.[] | if type == "array" then .[] else empty end]
