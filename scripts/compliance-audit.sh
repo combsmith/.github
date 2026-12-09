@@ -114,7 +114,9 @@ ISSUES_EXISTING=0
 ISSUES_REMOVED=0
 ISSUES_RETRIGGERED=0
 
-REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml)
+REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml nosonar-marker-gate.yml)
+# nosonar-marker-gate.yml became required org-wide when it rolled out to the
+# fleet (#1670). It is a RING-pinned thin caller of the #1669 reusable.
 # feature-ideation.yml, pr-auto-review.yml, and initiative-driver.yml were
 # promoted to required org-wide in #844 (previously feature-ideation was
 # bmad-method-conditional and the other two were optional/pin-checked-if-present).
@@ -126,6 +128,19 @@ REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml 
 # Code scanning), not a per-repo workflow file. The check_codeql_default_setup
 # function below verifies the API state and treats stray codeql.yml files
 # as drift to be removed. See standards/ci-standards.md#2-codeql-analysis-github-managed-default-setup.
+
+# Engine-host repo (self-manages its workflow fleet and hosts reusable engines).
+readonly ENGINE_HOST_REPO=".github-private"
+
+# Per-workflow opt-ins for otherwise-skipped repos. Keyed by workflow filename;
+# value is the SKIP_REPO that should still receive it. Workflows in SKIP_OVERRIDES
+# must still pass surface-drift checks in the audit and be re-synced by the deploy
+# sweep if their triggers/permissions/concurrency have drifted.
+declare -A SKIP_OVERRIDES=(
+  ["add-to-project.yml"]="$ENGINE_HOST_REPO"
+  ["pr-auto-review.yml"]="$ENGINE_HOST_REPO"
+  ["nosonar-marker-gate.yml"]="$ENGINE_HOST_REPO"
+)
 
 # The fixed label set (STANDARD_LABEL_SPECS) and the derived <id>:hands-off
 # persona opt-out family (persona_opt_out_label_configs) live in
@@ -2405,6 +2420,7 @@ check_centralized_workflow_stubs() {
   local centralized=(
     "auto-rebase.yml:auto-rebase-reusable:RING"
     "dependency-audit.yml:dependency-audit-reusable:RING"
+    "nosonar-marker-gate.yml:nosonar-marker-gate-reusable:RING"
     "dependabot-automerge.yml:dependabot-automerge-reusable:RING"
     "dependabot-rebase.yml:dependabot-rebase-reusable:RING"
     "agent-shield.yml:agent-shield-reusable:RING"
@@ -2643,13 +2659,26 @@ check_dev_lead_stub() {
 # this check owns dev-lead's previously-unguarded `on:` surface only, plus all
 # three surfaces for the RING shims (whose permissions/concurrency were unguarded).
 # ---------------------------------------------------------------------------
+# workflow_is_skip_override <workflow> <repo> — return 0 if <workflow> is opt-in
+# deployed to <repo> via SKIP_OVERRIDES.
+workflow_is_skip_override() {
+  local wf="$1" repo="$2"
+  [[ "${SKIP_OVERRIDES[$wf]:-}" == "$repo" ]]
+}
+
 check_stub_surface_drift() {
   local repo="$1"
 
-  # .github is the source of truth for the templates; .github-private runs these
-  # workflows inline rather than as caller stubs.
+  # .github is the source of truth for the templates; its own callers use local refs.
   [[ "$repo" = ".github" ]] && return 0
-  [[ "$repo" = ".github-private" ]] && return 0
+
+  # .github-private self-manages most workflows inline; check only those opt-in
+  # deployed via SKIP_OVERRIDES, which must pass surface-drift guards like any
+  # other caller stub.
+  local check_all_workflows=true
+  if [[ "$repo" = ".github-private" ]]; then
+    check_all_workflows=false
+  fi
 
   # Enrolled shims ("workflow.yml:comma-separated-surfaces") come from
   # STUB_SURFACE_SHIMS in lib/stub-surface.sh, shared with the deploy sweep.
@@ -2657,6 +2686,11 @@ check_stub_surface_drift() {
   local -a surface_list
   for entry in "${STUB_SURFACE_SHIMS[@]}"; do
     IFS=':' read -r wf surfaces <<< "$entry"
+
+    # Skip .github-private workflows unless they're opt-in deployed via SKIP_OVERRIDES
+    if [[ "$check_all_workflows" = false ]] && ! workflow_is_skip_override "$wf" "$repo"; then
+      continue
+    fi
 
     template="$STANDARDS_WF_DIR/$wf"
     if [[ ! -f "$template" ]]; then
@@ -3362,7 +3396,7 @@ For a dry run to preview changes without applying: \`DRY_RUN=true GH_TOKEN=<admi
 gh api repos/${ORG}/.github/contents/standards/workflows/<template>.yml --jq '.content' | base64 -d > .github/workflows/<template>.yml
 \`\`\`
 
-Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-automerge.yml\`, \`dependabot-rebase.yml\`, \`dependency-audit.yml\`, \`feature-ideation.yml\`"
+Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-automerge.yml\`, \`dependabot-rebase.yml\`, \`dependency-audit.yml\`, \`feature-ideation.yml\`, \`nosonar-marker-gate.yml\`"
       ;;
     labels)
       remediation_steps="Run \`scripts/apply-repo-settings.sh ${repo}\` — it applies standard labels alongside settings:
