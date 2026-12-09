@@ -49,6 +49,7 @@ case "\$path" in
     [ -f "$RS_DIR/\$id.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$RS_DIR/\$id.json" ;;
   */rulesets|*/rulesets\?*)
+    [ -f "$TEST_TMP/list_fail" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     jq -c '[.[] | {id, name, source_type, source, enforcement}]' < <(cat "$RS_DIR"/*.json 2>/dev/null | jq -s .) ;;
   *) echo '[]' ;;
 esac
@@ -244,6 +245,15 @@ _addon() {
   _rs 103 Repository "$SRC/code-quality.json"
   run _audit
   grep -qx 'ruleset-bypass-orgadmin-pr-quality' <<< "$(_checks "$output")"
+}
+
+@test "an unreadable rulesets list → rulesets-unfetchable, repo inconclusive, no other ruleset finding" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  touch "$TEST_TMP/list_fail"
+  run _audit
+  [ "$status" -eq 0 ]
+  [ "$(_checks "$output")" = "rulesets-unfetchable" ] || { _checks "$output"; return 1; }
+  grep -qx 'demo-repo' "$TEST_TMP/inconclusive-repos.txt"
 }
 
 @test "the rulesets list is read with includes_parents=true" {

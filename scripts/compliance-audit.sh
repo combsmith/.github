@@ -863,10 +863,21 @@ check_rulesets() {
   # rulesets that apply (source_type Organization; pr-quality / code-quality after
   # the #1668 cutover). A disabled org ruleset enforces nothing (the rollback
   # state), so it is dropped and cannot hide a missing repo ruleset.
-  local rulesets_json
-  rulesets_json=$(gh_api --paginate "repos/$ORG/$repo/rulesets?includes_parents=true" 2>/dev/null \
-    | jq -s '[.[][] | select(.source_type != "Organization" or (.enforcement // "active") == "active")]' 2>/dev/null || echo "[]")
-  [[ -z "$rulesets_json" ]] && rulesets_json="[]"
+  # A failed or unparseable read is not an empty list: every ruleset check below
+  # would then pass silently and their open issues would auto-close. Report it,
+  # keep the repo's issues open, and skip the checks that need the list (fail
+  # closed). The code-scanning check reads the branch rules itself, so it still runs.
+  local rulesets_raw rulesets_json
+  if ! rulesets_raw=$(gh_api --paginate "repos/$ORG/$repo/rulesets?includes_parents=true" 2>/dev/null) \
+    || ! rulesets_json=$(jq -s '[.[][] | select(.source_type != "Organization" or (.enforcement // "active") == "active")]' 2>/dev/null <<< "$rulesets_raw") \
+    || [[ -z "$rulesets_json" ]]; then
+    mark_repo_inconclusive "$repo"
+    add_finding "$repo" "rulesets" "rulesets-unfetchable" "error" \
+      "Could not list or parse the rulesets that apply to this repo (\`repos/$ORG/$repo/rulesets?includes_parents=true\`), so no ruleset check ran. Treating as unknown, not a pass (fail closed)." \
+      "standards/github-settings.md#repository-rulesets"
+    check_code_scanning_rule "$repo" "$default_branch"
+    return 0
+  fi
 
   local names
   names=$(echo "$rulesets_json" | jq -r '.[].name' 2>/dev/null || echo "")
