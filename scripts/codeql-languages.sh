@@ -35,16 +35,18 @@ die() {
 # the CodeQL-supported languages whose source files <dir> holds, by extension.
 # Vendored and tooling directories are not read.
 tree_languages() {
-  local dir="$1" exts
-  exts="$(find "$dir" \( -name .git -o -name node_modules -o -name .codeql-tooling -o -name vendor \) -prune -o -type f -name '*.*' -print 2> /dev/null \
-    | sed -E 's/.*\.([^./]+)$/\1/' | tr 'A-Z' 'a-z' | sort -u)"
+  local dir="$1" paths exts
+  # Capture find on its own so a traversal failure (an unreadable subtree) fails
+  # closed instead of yielding a partial map that would drop a held language.
+  paths="$(find "$dir" \( -name .git -o -name node_modules -o -name .codeql-tooling -o -name vendor \) -prune -o -type f -name '*.*' -print 2> /dev/null)" \
+    || return 1
+  exts="$(sed -E 's/.*\.([^./]+)$/\1/' <<< "$paths" | tr 'A-Z' 'a-z' | sort -u)" || return 1
   jq -Rn -c '
     {c:"C", h:"C", cpp:"C++", cc:"C++", cxx:"C++", hpp:"C++", "c++":"C++", "h++":"C++", hh:"C++", hxx:"C++", cp:"C++", tpp:"C++", ipp:"C++", cs:"C#", go:"Go",
      java:"Java", kt:"Kotlin", kts:"Kotlin", js:"JavaScript", jsx:"JavaScript",
      mjs:"JavaScript", cjs:"JavaScript", ts:"TypeScript", tsx:"TSX", vue:"Vue",
-     py:"Python", rb:"Ruby", rs:"Rust", swift:"Swift"} as $map
-    | [inputs | select(. != "") | $map[.] // empty] | unique | map({key: ., value: 1}) | from_entries' <<< "$exts" 2> /dev/null \
-    || echo '{}'
+     py:"Python", rb:"Ruby", erb:"Ruby", rs:"Rust", swift:"Swift"} as $map
+    | [inputs | select(. != "") | $map[.] // empty] | unique | map({key: ., value: 1}) | from_entries' <<< "$exts"
 }
 
 main() {
@@ -69,12 +71,17 @@ main() {
     # longer holds (a PR removed its last source file) is dropped, since an
     # analysis with nothing to extract fails. Names CodeQL does not map are kept
     # (they add nothing to the matrix).
-    input="$(jq -c --argjson tree "$(tree_languages "$tree")" '
+    local held_json
+    held_json="$(tree_languages "$tree")" || die "could not read the source tree at '$tree'"
+    input="$(jq -c --argjson tree "$held_json" '
       def cid: {"C":"c-cpp","C++":"c-cpp","C#":"csharp","Go":"go","Java":"java-kotlin",
         "Kotlin":"java-kotlin","JavaScript":"js","TypeScript":"js","TSX":"js","Vue":"js",
         "Python":"python","Ruby":"ruby","Rust":"rust","Swift":"swift"}[.];
       ($tree | keys | map(cid)) as $held
-      | with_entries(select((.key | cid) as $i | $i == null or ($held | index($i) != null))) + $tree' <<< "$input")"
+      | with_entries(select(
+          ((.key | cid) as $i | $i == null or ($held | index($i) != null))
+          and (.key != "Kotlin" or ($tree | has("Kotlin")))))
+        + $tree' <<< "$input")"
   fi
 
   if jq -e 'has("Swift")' <<< "$input" > /dev/null; then

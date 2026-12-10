@@ -55,7 +55,7 @@ run_step() { run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; DRY
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
-  *"contents/.github/workflows/codeql.yml?ref="*) exit 1 ;;
+  *"contents/.github/workflows/codeql.yml?ref="*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   *"--method DELETE"*) exit 1 ;;
   *"/contents/.github/workflows/codeql.yml"*) echo abc123 ;;
   *"git/ref/heads/main"*) echo base000 ;;
@@ -67,4 +67,19 @@ GH
   [ "$status" -eq 0 ]
   ! grep -q -- "--method DELETE" "$GH_LOG"
   grep -q "pr create" "$GH_LOG"
+}
+
+@test "a failed (non-404) stub lookup fails the step instead of reporting nothing to remove" {
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  *"/contents/.github/workflows/codeql.yml"*) echo "gh: HTTP 502 Bad Gateway" >&2; exit 1 ;;
+  *"default_branch"*) echo main ;;
+esac
+exit 0
+GH
+  run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  ! grep -q -- "DELETE\|pr create" "$GH_LOG"
 }

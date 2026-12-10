@@ -338,6 +338,25 @@ step_repo_settings() {
     bash "$APPLY_REPO_SETTINGS" "${repo#*/}"
 }
 
+# _contents_sha <repo> <path> [ref] — print the blob sha of <path> (empty when the
+# file is confirmed absent, i.e. HTTP 404). Any other failure returns non-zero so a
+# transient API error is never mistaken for "no stub".
+_contents_sha() {
+  local repo="$1" path="$2" ref="${3:-}" out err rc=0 q=""
+  [[ -n "$ref" ]] && q="?ref=${ref}"
+  err="$(mktemp)"
+  out="$(gh api "repos/${repo}/contents/${path}${q}" --jq '.sha' 2>"$err")" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    if grep -qE '404|Not Found' "$err"; then
+      rm -f "$err"; return 0
+    fi
+    echo "  [warn] ${repo}: lookup of ${path}${q} failed: $(head -1 "$err")" >&2
+    rm -f "$err"; return 1
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+
 # step_codeql_stub <repo> — a repo created from repo-template inherits the org
 # CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
 # on default setup, and GitHub rejects an advanced upload while default setup is on,
@@ -354,7 +373,7 @@ step_codeql_stub() {
     echo "  [dry-run] would open a PR removing an inherited ${path} from ${repo} (default setup is on)"
     return 0
   fi
-  sha="$(gh api "repos/${repo}/contents/${path}" --jq '.sha' 2>/dev/null || true)"
+  sha="$(_contents_sha "$repo" "$path")" || return 1
   if [[ -z "$sha" ]]; then
     echo "  [codeql] no ${path} on ${repo} — nothing to remove"
     return 0
@@ -369,7 +388,7 @@ step_codeql_stub() {
     || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
   # A rerun reuses today's branch, which may already lack the stub (deleted by an
   # earlier run whose PR step failed). Delete only while the branch still has it.
-  branch_sha="$(gh api "repos/${repo}/contents/${path}?ref=${branch}" --jq '.sha' 2>/dev/null || true)"
+  branch_sha="$(_contents_sha "$repo" "$path" "$branch")" || return 1
   if [[ -n "$branch_sha" ]]; then
     gh api "repos/${repo}/contents/${path}" --method DELETE \
       --field "message=chore: remove inherited CodeQL stub (default setup)" \

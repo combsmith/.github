@@ -165,3 +165,44 @@ build_mode_of() { jq -r --arg l "$2" '.[] | select(.language == $l) | .["build-m
   run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
   [[ "$output" == *'"language":"c-cpp"'* ]]
 }
+
+@test "tree: an .erb template keeps Ruby when the last .rb file is gone" {
+  local tree="$BATS_TEST_TMPDIR/tree4"
+  mkdir -p "$tree/views"
+  touch "$tree/views/index.erb"
+  echo '{"Ruby": 100}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"language":"ruby"'* ]]
+}
+
+@test "tree: Kotlin dropped from the checkout selects the Java-only build mode" {
+  local tree="$BATS_TEST_TMPDIR/tree5"
+  mkdir -p "$tree"
+  touch "$tree/Main.java"
+  echo '{"Java": 100, "Kotlin": 50}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'{"language":"java-kotlin","build-mode":"none"}'* ]]
+}
+
+@test "tree: Kotlin still in the checkout keeps autobuild" {
+  local tree="$BATS_TEST_TMPDIR/tree6"
+  mkdir -p "$tree"
+  touch "$tree/Main.java" "$tree/App.kt"
+  echo '{"Java": 100, "Kotlin": 50}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [[ "$output" == *'{"language":"java-kotlin","build-mode":"autobuild"}'* ]]
+}
+
+@test "tree: an unreadable subtree fails closed instead of dropping a language" {
+  [ "$(id -u)" -ne 0 ] || skip "root can read any directory"
+  local tree="$BATS_TEST_TMPDIR/tree7"
+  mkdir -p "$tree/locked" "$tree/src"
+  touch "$tree/locked/a.go" "$tree/src/a.py"
+  chmod 000 "$tree/locked"
+  echo '{"Go": 100, "Python": 10}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  chmod 755 "$tree/locked"
+  [ "$status" -eq 2 ]
+}

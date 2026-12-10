@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # shellcheck shell=bash
 # scripts/lib/codeql-gate.sh — the verdict of the org CodeQL gate job
 # (.github/workflows/codeql-reusable.yml, job `CodeQL`, #1696).
