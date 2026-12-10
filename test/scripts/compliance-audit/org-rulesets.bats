@@ -2,8 +2,9 @@
 # Tests for the compliance audit's ruleset checks once the rulesets live at the
 # org (combsmith/.github#1668, epic #1672).
 #
-# After the cutover, pr-quality / code-quality / duplicate-decl-gate /
-# nosonar-marker-gate are org rulesets. GET repos/{o}/{r}/rulesets lists them with
+# After the cutover, pr-quality / code-quality / duplicate-decl-gate are org
+# rulesets (the targeted nosonar-marker-gate ruleset was folded into
+# code-quality by #1671). GET repos/{o}/{r}/rulesets lists them with
 # `source_type: Organization` (parent rulesets are included by default), and the
 # per-repo copies are deleted. The audit must then:
 #   - not report a repo as missing pr-quality / code-quality (check_rulesets);
