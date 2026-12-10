@@ -148,14 +148,17 @@ health_dependabot_preflight() {
     echo "none"
     return 0
   fi
-  msg=$(printf '%s' "$msg" | tr '\r\n' '  ' | cut -c1-200)
+  msg=$(printf '%s' "$msg" | tr '\r\n' '  ')
   lower=$(printf '%s' "$msg" | tr '[:upper:]' '[:lower:]')
+  # Classify on the full message; truncate only the printed diagnostic.
+  local short
+  short=$(printf '%s' "$msg" | cut -c1-200)
   if [[ "$lower" == *"http 403"* && "$lower" != *"rate limit"* ]]; then
-    echo "::error title=Dependabot alerts preflight::$repo: HTTP 403 reading repos/$repo/dependabot/alerts — the survey token lacks Dependabot alerts read for $repo: $msg" >&2
+    echo "::error title=Dependabot alerts preflight::$repo: HTTP 403 reading repos/$repo/dependabot/alerts — the survey token lacks Dependabot alerts read for $repo: $short" >&2
     echo "forbidden"
     return 0
   fi
-  echo "::warning::Dependabot alerts preflight: $repo: probe failed (not a permission 403): $msg" >&2
+  echo "::warning::Dependabot alerts preflight: $repo: probe failed (not a permission 403): $short" >&2
   echo "error"
 }
 

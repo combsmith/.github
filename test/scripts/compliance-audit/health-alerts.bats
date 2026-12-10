@@ -221,6 +221,14 @@ _preflight() {
   [[ "$stderr" != *"every repo"* ]]
 }
 
+@test "preflight: a long 403 whose HTTP status is past 200 chars is still forbidden" {
+  pad=$(printf 'x%.0s' $(seq 1 300))
+  export GH_RC=1 GH_STDERR="gh: Forbidden: $pad (HTTP 403)"
+  _preflight combsmith/alpha
+  [ "$output" = "forbidden" ]
+  [[ "$stderr" == "::error"*"combsmith/alpha"* ]]
+}
+
 @test "preflight: Dependabot alerts disabled (403) → none, not forbidden" {
   export GH_RC=1 GH_STDERR='gh: Dependabot alerts are disabled for this repository. (HTTP 403)'
   _preflight combsmith/alpha
