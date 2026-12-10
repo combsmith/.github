@@ -48,6 +48,8 @@ if [ "${1:-}" = "api" ]; then
     *matching-refs/tags/*)
       [ -n "${GH_MATCHING_REFS:-}" ] && printf '%s\n' "${GH_MATCHING_REFS}"
       exit 0 ;;
+    *code-scanning/default-setup)
+      printf '%s\n' "${GH_CODEQL_DEFAULT_SETUP-not-configured}"; exit 0 ;;
     *contents/.github/workflows/agent-ingress.yml)
       echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     *contents*)
@@ -124,6 +126,19 @@ deployed() {  # <ref>
   [ "$status" -eq 0 ]
   echo "$output" | grep -qF 'broodminder-data/codeql.yml would pin @codeql/v1-stable'
   echo "$output" | grep -qE "Would open PR for broodminder-data .* $WF"
+}
+
+@test "deploy: a listed repo whose default setup is still enabled (or unreadable) is not sent the stub" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  install_gh_stub
+  local st
+  for st in configured ""; do
+    GH_CODEQL_DEFAULT_SETUP="$st" run env GH_TOKEN=x GH_CODEQL_DEFAULT_SETUP="$st" bash "$SCRIPT" --dry-run --repo broodminder-data --workflow "$WF" --force
+    [ "$status" -eq 0 ] || { echo "state '$st': $output"; return 1; }
+    echo "$output" | grep -qF 'SKIP  broodminder-data/codeql.yml' || { echo "$output"; return 1; }
+    run grep -qi 'Would open PR' <<< "$output"
+    [ "$status" -eq 1 ] || { echo "state '$st' was targeted"; return 1; }
+  done
 }
 
 @test "deploy: each canary-ring repo gets its own ring channel" {

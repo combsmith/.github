@@ -844,6 +844,18 @@ deploy_repo() {
       skip "$repo/$workflow (not a CodeQL stub consumer — scripts/lib/codeql-advanced.sh)"
       continue
     fi
+    # Cutover guard (#1696): being listed is not proof of cutover. GitHub rejects
+    # an advanced upload while default setup is on, so a stub merged then would
+    # fail every CodeQL run. Deploy only when default setup is live-confirmed off;
+    # an unreadable state fails closed (skip), and --force does not lift it.
+    if [[ "$workflow" == "$CODEQL_STUB_WORKFLOW" ]]; then
+      local cq_state
+      cq_state="$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || echo "")"
+      if [[ "$cq_state" != "not-configured" ]]; then
+        skip "$repo/$workflow (CodeQL default setup state is '${cq_state:-unknown}', not 'not-configured' — disable it first: gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured)"
+        continue
+      fi
+    fi
     # feature-ideation.yml is outside the collapse (schedule-driven, per-repo project_context).
     if [[ "$ingress_rc" -eq 0 && "$workflow" != "feature-ideation.yml" ]]; then
       role="$(agent_ingress_role_for_workflow "$workflow")"
