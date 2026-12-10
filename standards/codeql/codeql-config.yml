@@ -1,0 +1,19 @@
+# Org-standard CodeQL configuration for advanced setup (#1696).
+#
+# Read by .github/workflows/codeql-reusable.yml from combsmith/.github at the
+# reusable's own commit, so every caller on a channel runs the same config and
+# a repo cannot weaken it. Standard: standards/ci-standards.md §2.
+name: combsmith org CodeQL configuration
+
+# security-extended: the default suite plus lower-precision security queries,
+# the suite the extended repos ran under default setup. It includes
+# `actions/unpinned-tag`; the org's own channel pins are exempted by the
+# trusted-owner model pack (standards/codeql/extensions/), not by a filter
+# here, so a third-party tag pin is still reported.
+queries:
+  - uses: security-extended
+
+# The reusable's checkout of this repo's tooling sits inside the caller's
+# workspace; it is not the caller's code.
+paths-ignore:
+  - .codeql-tooling

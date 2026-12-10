@@ -1,0 +1,198 @@
+# Reusable CodeQL advanced setup (codeql) — the org-standard CodeQL analysis for
+# repos cut over from default setup (#1696). Each such repo's codeql.yml
+# (standards/workflows/codeql.yml) calls this at the `codeql/v<M>-<tier>`
+# channel. Rings: standards/canary-rings.json. Standard: standards/ci-standards.md §2.
+#
+# What it adds over default setup: the security-extended suite with the org's
+# first-party exception to `actions/unpinned-tag`, kept in git. The org pins its
+# own reusables to moving channel tags on purpose, and the query flags each
+# one. The exception is a CodeQL model pack that adds the owner `combsmith` to
+# the query's trusted-owner list (standards/codeql/extensions/), so a third-party
+# action pinned by tag is still flagged. Why a model pack and not a query filter
+# or a SARIF filter: docs/initiatives/codeql-first-party-pin-exception-adr.md.
+#
+# The config, the model pack, its installer and the language map are checked
+# out from combsmith/.github at this reusable's own commit (`job.workflow_sha`),
+# so a caller runs exactly what its channel pinned, and cannot change the
+# exception.
+#
+# Required checks: on a pull request, the code-scanning results check `CodeQL`
+# (posted for every CodeQL upload) satisfies the ruleset's `CodeQL` context, and
+# the results feed its `code_scanning` rule under the tool name `CodeQL`.
+# Categories are `/language:<id>`, as default setup used, so the cut-over
+# repo's existing alerts carry on rather than being duplicated.
+#
+# Cut-over order (a repository setting, not a file change): default setup must
+# be off on the caller, or GitHub rejects this upload and the check fails.
+#   gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured
+
+name: CodeQL (Reusable)
+
+on:
+  workflow_call: {}
+
+permissions: {}
+
+jobs:
+  detect:
+    name: Detect languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.languages.outputs.matrix }}
+    steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        # An empty ref would check out the default branch, so a caller would quietly
+        # run main's copy instead of its pinned channel.
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the CodeQL tooling"
+            exit 1
+          fi
+          echo "codeql: running the tooling at combsmith/.github@${WORKFLOW_SHA}"
+
+      # The languages endpoint reports the default branch, so the ref under analysis
+      # is read too: a PR that adds a language is scanned for it. Checked out first,
+      # since a later checkout of the caller would clean the tooling directory.
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the language map at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          # `job.workflow_sha`, not `github.job_workflow_sha`, which is empty at step level (#839).
+          ref: ${{ job.workflow_sha }}
+          path: .codeql-tooling
+          sparse-checkout: scripts/codeql-languages.sh
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The languages GitHub detects for the repo, as default setup used, plus those
+      # whose source files the checked-out ref holds, mapped to CodeQL ids.
+      # `actions` is always included. The script fails closed on an unreadable
+      # response, so the matrix is never silently empty.
+      - name: Detect CodeQL languages
+        id: languages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/${REPO}/languages" > "${RUNNER_TEMP}/languages.json"
+          matrix="$(bash .codeql-tooling/scripts/codeql-languages.sh "${RUNNER_TEMP}/languages.json" .)"
+          echo "codeql: analyzing ${matrix}"
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # `actions: read` lets CodeQL read the run's workflow on private repos.
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the CodeQL tooling"
+            exit 1
+          fi
+
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Checked out after the caller, into its workspace (actions/checkout allows no
+      # other place). The config's paths-ignore keeps it out of the analysis.
+      - name: Check out the CodeQL config and model pack at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          ref: ${{ job.workflow_sha }}
+          path: .codeql-tooling
+          sparse-checkout: |
+            standards/codeql
+            scripts/codeql-install-model-pack.sh
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      # CodeQL uses every model pack under .github/codeql/extensions/ of the
+      # checkout. Installed before init; refuses if the caller has a file there.
+      - name: Install the first-party trusted-owner model pack
+        run: bash .codeql-tooling/scripts/codeql-install-model-pack.sh .codeql-tooling "${GITHUB_WORKSPACE}"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # No `queries:` input: the suite comes from the central config.
+          config-file: ./.codeql-tooling/standards/codeql/codeql-config.yml
+
+      # `build-mode: autobuild` (Go, Kotlin) builds inside the analyze step; no
+      # separate autobuild step is needed.
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        with:
+          # Default setup's category, so alert history carries over the cut-over.
+          category: /language:${{ matrix.language }}
+
+  CodeQL:
+    name: CodeQL
+    needs: [detect, analyze]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the CodeQL tooling"
+            exit 1
+          fi
+
+      - name: Check out the gate verdict at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          ref: ${{ job.workflow_sha }}
+          path: .codeql-tooling
+          sparse-checkout: scripts/lib/codeql-gate.sh
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Fail closed: only a fully successful detect and matrix pass. `cancelled`
+      # and `skipped` runs completed no scan, so they must not report green. The
+      # verdict is a sourceable function (scripts/lib/codeql-gate.sh), unit-tested.
+      - name: Require every language analysis to succeed
+        id: gate
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+        run: |
+          # shellcheck source=/dev/null
+          source .codeql-tooling/scripts/lib/codeql-gate.sh
+          codeql_gate_verdict "${DETECT_RESULT}" "${ANALYZE_RESULT}"

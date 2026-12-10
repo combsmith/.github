@@ -51,6 +51,10 @@ source "$SCRIPT_DIR/lib/stub-verbatim.sh"
 # sweep re-syncs rather than skipping as "already compliant" (#1236).
 # shellcheck source=scripts/lib/stub-surface.sh
 source "$SCRIPT_DIR/lib/stub-surface.sh"
+# Repos on CodeQL advanced setup — codeql_stub_applies() keeps the org CodeQL stub
+# on the repos cut over to it, shared with compliance-audit.sh (#1696).
+# shellcheck source=scripts/lib/codeql-advanced.sh
+source "$SCRIPT_DIR/lib/codeql-advanced.sh"
 
 # Global temp-file registry — cleaned up by EXIT trap even on premature exit.
 declare -a _TMPFILES=()
@@ -152,6 +156,7 @@ DEPLOYABLE_WORKFLOWS=(
   dependabot-rebase.yml
   dependency-audit.yml
   nosonar-marker-gate.yml
+  codeql.yml
   add-to-project.yml
   initiative-driver.yml
   pr-auto-review.yml
@@ -159,6 +164,11 @@ DEPLOYABLE_WORKFLOWS=(
   pr-review.yml
   dismiss-stale-bot-reviews.yml
 )
+
+# codeql.yml (#1696) is deployable but NOT universal: it goes only to the repos
+# scripts/lib/codeql-advanced.sh lists as stub consumers (codeql_stub_applies).
+# A repo still on default setup must never get it — GitHub rejects the stub's
+# upload while default setup is on, so its required CodeQL check would fail.
 
 # Deployable workflows whose stub BODY carries a documented per-repo edit the
 # sweep must never clobber. feature-ideation's `project_context` (its only
@@ -562,8 +572,11 @@ merge_guarded_surfaces() {
       echo "Skipping '$surface': cannot preserve repo-specific values while repairing" >&2
       continue
     fi
-    # Remove only the top-level block of this key from the result
-    candidate=$(printf '%s\n' "$result" | awk -v key="$surface" '
+    # Replace the top-level block of this key IN PLACE with the merged version, so
+    # its position relative to job-level blocks of the same key is preserved (the
+    # drift comparator reads same-named blocks in file order). Append only when the
+    # stub has no top-level block for the key at all.
+    candidate=$(printf '%s\n' "$result" | MERGED="$merged_surface" awk -v key="$surface" '
       function indent(s,   n) { n = match(s, /[^ ]/); return n == 0 ? 0 : n - 1 }
       {
         if (skipping) {
@@ -571,12 +584,14 @@ merge_guarded_surfaces() {
           if (indent($0) > 0) next
           skipping = 0
         }
-        if ($0 ~ ("^" key ":")) { skipping = 1; next }
+        if ($0 ~ ("^" key ":")) {
+          if (!placed) { print ENVIRON["MERGED"]; print ""; placed = 1 }
+          skipping = 1; next
+        }
         print
       }
+      END { if (!placed) { print ""; print ENVIRON["MERGED"] } }
     ')
-    # Append the merged top-level version of the surface
-    candidate="$(printf '%s\n\n%s' "$candidate" "$merged_surface")"
     # Only accept the repair if it actually clears the drift; otherwise the stub
     # would stay drifted and every sweep would open a new PR
     if stub_surface_drift "$template" "$candidate" "$surface"; then
@@ -826,6 +841,25 @@ deploy_repo() {
     if is_engine_host_target "$workflow" "$repo"; then
       skip "$repo/$workflow (engine host — this file is the reusable itself, never a caller)"
       continue
+    fi
+    # Audience guard (#1696): the CodeQL stub goes only to repos cut over to
+    # advanced setup, never to a default-setup repo or an inline meta-repo.
+    # Checked before any read, and --force does not lift it.
+    if ! codeql_stub_applies "$workflow" "$repo"; then
+      skip "$repo/$workflow (not a CodeQL stub consumer — scripts/lib/codeql-advanced.sh)"
+      continue
+    fi
+    # Cutover guard (#1696): being listed is not proof of cutover. GitHub rejects
+    # an advanced upload while default setup is on, so a stub merged then would
+    # fail every CodeQL run. Deploy only when default setup is live-confirmed off;
+    # an unreadable state fails closed (skip), and --force does not lift it.
+    if [[ "$workflow" == "$CODEQL_STUB_WORKFLOW" ]]; then
+      local cq_state
+      cq_state="$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || echo "")"
+      if [[ "$cq_state" != "not-configured" ]]; then
+        skip "$repo/$workflow (CodeQL default setup state is '${cq_state:-unknown}', not 'not-configured' — disable it first: gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured)"
+        continue
+      fi
     fi
     # feature-ideation.yml is outside the collapse (schedule-driven, per-repo project_context).
     if [[ "$ingress_rc" -eq 0 && "$workflow" != "feature-ideation.yml" ]]; then
