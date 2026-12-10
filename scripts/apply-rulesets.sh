@@ -91,8 +91,10 @@ readonly FLEET_RULESETS=(code-quality pr-quality)
 #     (`dependency-audit / Audit gate`).
 #   software-factory-control-room: no sonarcloud.yml (`SonarCloud`); it is a
 #     derived public history repo with no pr-quality/code-quality today (#1668).
+#   software-factory-canary-moved: empty repo (no commits, no workflows), so no
+#     required check could ever report there (#1668 cutover).
 # An explicit --repo still applies to them.
-readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room)
+readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room software-factory-canary-moved)
 
 # The repo-level ruleset that holds a repo's declared required checks while
 # code-quality is an org ruleset (#1668). Sanctioned by the compliance audit
