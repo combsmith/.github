@@ -35,7 +35,7 @@ See [`github-settings.md` § Repository Rulesets](github-settings.md#repository-
 for the policy this enforces:
 
 - **Only the sanctioned rulesets belong on the default branch:** `pr-quality`,
-  `code-quality`, `duplicate-decl-gate`, `nosonar-marker-gate` (org rulesets) and
+  `code-quality`, `duplicate-decl-gate` (org rulesets) and
   the per-repo `repo-required-checks` add-on. Legacy `protect-branches` and ad-hoc
   `main` rulesets are deprecated and must be migrated into the sanctioned rulesets
   and removed.
@@ -136,7 +136,7 @@ repo=<repo>; lname=<protect-branches|main>
 list=$(gh api --paginate "repos/$ORG/$repo/rulesets" | jq -s 'add')   # org rulesets included
 lid=$(jq -r --arg n "$lname" '.[]|select(.name==$n and .source_type=="Repository")|.id' <<< "$list")
 : "${lid:?no repo-level ruleset named $lname}"
-keep=$(jq -c '[.[]|select(.source_type=="Organization" or (.name|IN("pr-quality","code-quality","nosonar-marker-gate","duplicate-decl-gate","repo-required-checks")))|.id]' <<< "$list")
+keep=$(jq -c '[.[]|select(.source_type=="Organization" or (.name|IN("pr-quality","code-quality","duplicate-decl-gate","repo-required-checks")))|.id]' <<< "$list")
 branch=$(gh api "repos/$ORG/$repo" --jq .default_branch | jq -Rr @uri)
 sanctioned=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$branch" | jq -rs --argjson keep "$keep" '
   add // [] | .[] | select(.type=="required_status_checks" and (.ruleset_id|IN($keep[])))
