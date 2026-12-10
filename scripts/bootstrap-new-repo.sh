@@ -383,6 +383,18 @@ _repo_file() {
   gh api "repos/$1/contents/$2" --jq '.content' 2>/dev/null | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } || true
 }
 
+# _codeql_listed <repo-name> — 0 when the repo is on the advanced list, in this
+# checkout or in STANDARDS_REPO's default branch. A stale checkout must not miss an
+# upstream entry and then remove the stub of a repo still approved for advanced
+# setup. An unreadable upstream falls back to the checkout alone.
+_codeql_listed() {
+  local name="$1" list
+  codeql_advanced_exception "$name" && return 0
+  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")"
+  [[ -n "$list" ]] || return 1
+  printf '%s\n' "$list" | grep -qE "^[[:space:]]*\"${name}\"[[:space:]]*(#.*)?$"
+}
+
 # _codeql_list_add <repo-name> — read codeql-advanced.sh on stdin and print it with
 # <repo-name> appended to CODEQL_ADVANCED_EXCEPTIONS (unchanged if already listed).
 # Exits 3 when the multi-line `CODEQL_ADVANCED_EXCEPTIONS=(` … `)` block is absent,
@@ -548,7 +560,7 @@ step_codeql_stub() {
     advanced|default) ;;
     *) echo "::error::CODEQL_SETUP must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2; return 1 ;;
   esac
-  if codeql_advanced_exception "${repo#*/}"; then
+  if _codeql_listed "${repo#*/}"; then
     if [[ "$CODEQL_SETUP" = "default" ]]; then
       echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
       return 1
