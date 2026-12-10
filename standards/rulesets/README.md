@@ -19,10 +19,9 @@ these rulesets are enforced.
 | File | Ruleset | Target | Enforces |
 |------|---------|--------|----------|
 | [`pr-quality.json`](pr-quality.json) | `pr-quality` | `~DEFAULT_BRANCH` | 1 approval, code-owner review, thread resolution, dismiss-stale, last-push approval, squash-only merge, block force-pushes & branch deletion |
-| [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
+| [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit, nosonar-marker-gate), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
-| [`nosonar-marker-gate.json`](nosonar-marker-gate.json) | `nosonar-marker-gate` | `~DEFAULT_BRANCH` | Required status check `nosonar-marker-gate / nosonar-marker-gate` (the reusable's job, called by `nosonar-marker-gate.yml`; #1669) — rejects added SonarCloud suppression markers without a named rule or a reason ([policy](../ci-standards.md#sonarcloud-suppression-policy)). **Targeted** to `.github`, where `nosonar-marker-gate.yml` runs |
 
 The one repo-level ruleset the applier still manages is **`repo-required-checks`**. It
 is not a file here, because it is built per repo from that repo's
@@ -55,7 +54,6 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 |---------|------------------------------|
 | `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
-| `nosonar-marker-gate` | `include: [".github"]` |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -114,6 +112,11 @@ before deleting anything.
   expect. `software-factory-control-room` is excluded there, like the other
   hand-managed repos ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)),
   so it keeps its repo-level rulesets and is not part of this cutover.
+- Confirm `nosonar-marker-gate.yml` is reporting on the default branch of **every** repo
+  the fleet pattern targets, before step 2. Applying `code-quality` makes
+  `nosonar-marker-gate / nosonar-marker-gate` a required check, and a repo that does
+  not produce it is blocked from merging. Stop the cutover if any target lacks it
+  (see [Changing the required-check set](#changing-the-required-check-set)).
 - The non-meta `release-channel-tags` copies on `incubator` and `broodminder-data`
   are outside the org ruleset's targets. Leave them in place
   ([ADR §5.1](../../docs/initiatives/org-rulesets-adr.md#51-rulesets-created-by-apply-rulesetssh-to-be-replaced-by-org-rulesets)).
@@ -169,11 +172,15 @@ done
 ```
 
 Every fleet repo must list `code-quality,pr-quality`, and `.github` / `.github-private`
-must also list their targeted rulesets. No repo may print an error, with one approved
-exception: on `.github` and `.github-private` the only permitted difference is the
-added `duplicate-decl-gate` required check (inspect the diff and confirm that is all).
-Any other difference, or that one on any other repo, stops the cutover. Do not go on
-until both hold.
+must also list their targeted rulesets. No repo may print an error, with two approved
+exceptions. On `.github` and `.github-private` the `duplicate-decl-gate` required check
+may be added. On any fleet repo, the `nosonar-marker-gate / nosonar-marker-gate`
+required check may be added. On a repo that already requires that context without an
+`integration_id` (for example `.github`, via the retired targeted ruleset), the context
+may be re-bound to `integration_id` `15368`. Both are allowed only after `nosonar-marker-gate.yml` is confirmed reporting on that repo's default branch
+(see [Changing the required-check set](#changing-the-required-check-set)). Inspect the
+diff and confirm those additions are all. Any other difference stops the cutover. Do
+not go on until both hold.
 
 **4b. Compare tag protections (meta-repos only).** `summary` reads default-branch rules
 only, so it cannot see tag rules. Before deleting a `release-channel-tags` copy,
@@ -214,7 +221,7 @@ that repo after each one:
 
 ```bash
 r=<repo>
-for name in pr-quality code-quality; do   # and, on the meta-repos: release-channel-tags duplicate-decl-gate nosonar-marker-gate
+for name in pr-quality code-quality; do   # and, on the meta-repos: release-channel-tags duplicate-decl-gate
   id="$(gh api "repos/$ORG/$r/rulesets?includes_parents=false" \
     --jq ".[] | select(.name == \"$name\" and .source_type == \"Repository\") | .id")"
   [ -n "$id" ] && gh api --method DELETE "repos/$ORG/$r/rulesets/$id"
@@ -265,7 +272,6 @@ Re-enable with `-f enforcement=active` once the problem is fixed.
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github-private release-channel-tags
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github duplicate-decl-gate
   GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github-private duplicate-decl-gate
-  GH_TOKEN=<admin> bash scripts/apply-rulesets.sh --repo combsmith/.github nosonar-marker-gate
   ```
 
 - **The default (no-name) set is the `FLEET_RULESETS` allowlist**, *not* every
@@ -279,6 +285,25 @@ gate on every repo the ruleset targets**. A repo that does not *produce* that ch
 is bricked (the required check never reports). Sequence any additions safely: ship
 the producing CI job fleet-wide first, then add the context here. Keep stricter sets
 scoped to the template / new repos until the fleet backfill lands.
+
+The NOSONAR gate followed this order (#1671). The `nosonar-marker-gate.yml` stub rolled
+out first (#1670), and `nosonar-marker-gate / nosonar-marker-gate` was added to
+`code-quality.json` only once it reported on the default branch of every repo the
+ruleset targets. That retired the targeted `nosonar-marker-gate` ruleset, which had
+required the check on `.github` alone. Its JSON is gone from this directory, so
+`--org` no longer manages it. After `code-quality` is applied and verified, delete the
+org copy by hand:
+
+```bash
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality
+GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality
+# confirm the context is required on .github's default branch, then:
+id="$(GH_TOKEN=<org-owner> gh api orgs/combsmith/rulesets --jq '.[] | select(.name == "nosonar-marker-gate") | .id')"
+[ -n "$id" ] && GH_TOKEN=<org-owner> gh api --method DELETE "orgs/combsmith/rulesets/$id"
+# the repo-scoped copy on .github (ruleset 28909734 per the ADR) is separate; delete it too:
+rid="$(GH_TOKEN=<org-owner> gh api "repos/combsmith/.github/rulesets?includes_parents=false" --jq '.[] | select(.name == "nosonar-marker-gate" and .source_type == "Repository") | .id')"
+[ -n "$rid" ] && GH_TOKEN=<org-owner> gh api --method DELETE "repos/combsmith/.github/rulesets/$rid"
+```
 
 For `Secret scan (gitleaks)` + `coverage` (#581), the backfill and the gate are
 `scripts/backfill-ci-quality-jobs.sh`:
