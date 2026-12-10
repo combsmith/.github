@@ -1487,7 +1487,7 @@ check_ruleset_bypass_actors() {
 # Check: Legacy / non-sanctioned rulesets on the default branch
 # ---------------------------------------------------------------------------
 # The sanctioned rulesets are the codified ones that target a default branch
-# (`pr-quality`, `code-quality`, `nosonar-marker-gate`, `duplicate-decl-gate`) and
+# (`pr-quality`, `code-quality`, `duplicate-decl-gate`) and
 # the `repo-required-checks` add-on that apply-rulesets.sh keeps a repo's declared
 # checks in once code-quality is an org ruleset (#1668)
 # (standards/github-settings.md § Repository Rulesets). Org rulesets are never
@@ -1505,7 +1505,7 @@ check_ruleset_bypass_actors() {
 # drops a merge gate. This check computes that migration delta and reports it so
 # remediation is deterministic: "safe to delete" vs the exact checks to migrate
 # first.
-SANCTIONED_RULESETS=("pr-quality" "code-quality" "nosonar-marker-gate" "duplicate-decl-gate" "$ADDON_RULESET")
+SANCTIONED_RULESETS=("pr-quality" "code-quality" "duplicate-decl-gate" "$ADDON_RULESET")
 
 check_legacy_rulesets() {
   local repo="$1" default_branch="$2" rulesets_json="$3"
