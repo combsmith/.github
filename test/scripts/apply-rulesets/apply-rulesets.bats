@@ -1032,7 +1032,7 @@ _bodies() { grep '^{' "$CALLS"; }
 }
 
 @test "variant JSON: requires codeql / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
-  run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(startswith("CodeQL"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
+  run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(test("^[Cc]ode[Qq][Ll]"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
   [ "$output" = "codeql / CodeQL" ]
   run jq -c '[.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[]]' "$RULESETS_DIR/$_VARIANT.json"
   [ "$output" = '[{"tool":"CodeQL","security_alerts_threshold":"medium_or_higher","alerts_threshold":"errors"}]' ]
