@@ -85,6 +85,61 @@ CodeQL-supported language still receive `actions` scanning.
 
 ---
 
+## CodeQL advanced-setup repos
+
+A few repos run CodeQL **advanced setup** instead of default setup. They are
+listed in [`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh),
+and the reasons are recorded in
+[ci-standards.md §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup):
+
+- the merge-queue meta-repos (`.github`, `.github-private`), which keep an
+  inline `codeql.yml`;
+- the repos on the `security-extended` suite, which run the org-standard stub
+  [`standards/workflows/codeql.yml`](workflows/codeql.yml) (#1696). The stub
+  analyzes with `security-extended` and installs the first-party exception to
+  `actions/unpinned-tag`, a CodeQL model pack kept in git
+  ([ADR](../docs/initiatives/codeql-first-party-pin-exception-adr.md)). Without
+  it, every org caller stub raises a medium alert, and the `code_scanning` rule
+  blocks every pull request that adds or changes a stub.
+
+**Coexisting with the enforced configuration.** GitHub rejects an
+advanced-setup upload while default setup is on. The **GitHub recommended**
+configuration sets `code_scanning_default_setup: enabled` and is attached
+`enforced`, so a repo it covers cannot turn default setup off. A listed repo
+therefore needs a configuration that does not turn default setup on: a copy of
+GitHub recommended with `code_scanning_default_setup` set to `disabled` (or
+`not_set`), and every other product the same. Attach it to the listed repos
+only; every other repo stays on GitHub recommended. This is an **owner action**
+(it needs `admin:org`):
+
+```bash
+# 1. Create the configuration once (all other fields as in GitHub recommended).
+gh api --method POST orgs/combsmith/code-security/configurations \
+  -f name="GitHub recommended — CodeQL advanced setup" \
+  -f description="GitHub recommended, without CodeQL default setup, for repos in scripts/lib/codeql-advanced.sh" \
+  -f code_scanning_default_setup=disabled \
+  -f secret_scanning=enabled -f secret_scanning_push_protection=enabled \
+  -f secret_scanning_non_provider_patterns=enabled -f secret_scanning_validity_checks=enabled \
+  -f dependency_graph=enabled -f dependabot_alerts=enabled \
+  -f private_vulnerability_reporting=enabled -f enforcement=enforced
+
+# 2. Attach it to a listed repo (repeat per repo, or pass several ids).
+ADV_ID=$(gh api orgs/combsmith/code-security/configurations \
+  -q '.[] | select(.name=="GitHub recommended — CodeQL advanced setup") | .id')
+REPO_ID=$(gh api repos/combsmith/<repo> -q .id)
+gh api --method POST "orgs/combsmith/code-security/configurations/${ADV_ID}/attach" \
+  -f scope=selected -F "selected_repository_ids[]=${REPO_ID}"
+
+# 3. Confirm default setup is off before the codeql.yml stub lands.
+gh api repos/combsmith/<repo>/code-scanning/default-setup -q '.state'   # not-configured
+```
+
+The cutover order (list the repo, cut the channel tag, disable default setup,
+merge the stub) is in
+[ci-standards.md § Recording an exception](ci-standards.md#2-codeql-analysis-github-managed-default-setup).
+
+---
+
 ## Licensing & billing
 
 GHAS billing is **visibility-gated**, not plan-gated:
@@ -209,7 +264,9 @@ Avoid for canary testing:
 The weekly audit MUST confirm, for every repo:
 
 1. The "GitHub recommended" configuration is attached with status `enforced`
-   (verification step 1).
+   (verification step 1). A repo in `scripts/lib/codeql-advanced.sh` carries
+   the advanced-setup copy of it instead
+   ([CodeQL advanced-setup repos](#codeql-advanced-setup-repos)).
 2. `secret_scanning` and `secret_scanning_push_protection` are `enabled`
    (verification step 2).
 3. The secret-scanning alerts endpoint returns `200` (verification step 3).
@@ -218,6 +275,14 @@ The weekly audit MUST confirm, for every repo:
    ```bash
    gh api repos/combsmith/<repo>/code-scanning/default-setup -q '.state'
    ```
+
+   For a repo in `scripts/lib/codeql-advanced.sh` it is the reverse: default
+   setup is **off** (`codeql-default-setup-conflicts-advanced`), a
+   `.github/workflows/codeql.yml` is present (`codeql-advanced-workflow-missing`),
+   and on a stub consumer that file is the org stub at the repo's `codeql` ring
+   channel (`non-stub-codeql.yml`, with its surfaces drift-checked). The stub
+   reads its config and the first-party model pack from the channel it pins, so
+   checking the pin also checks the config.
 
 5. The default branch carries a `code_scanning` rule for CodeQL at security
    alerts `medium_or_higher` and alerts `errors`, or stricter
