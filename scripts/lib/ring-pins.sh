@@ -35,6 +35,7 @@ readonly RING_REUSABLES=(
   apply-repo-settings
   auto-rebase
   ci-failure-analyst
+  codeql
   dependabot-automerge
   dependabot-rebase
   dependency-audit
