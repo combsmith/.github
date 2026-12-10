@@ -17,6 +17,9 @@
 #   health_alert_count       — the one gh call: echo a count, or `null`
 #   health_security_json     — pure: the per-repo `security` object
 #   health_findings_score    — pure: the weighted finding score
+#   health_dependabot_preflight      — one gh call: probe one repo's Dependabot alerts
+#   health_dependabot_read_summary   — pure: fleet Dependabot read figures from the report
+#   health_preflight_failure_message — pure: the survey's failure line after a 403 probe
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
 
@@ -112,4 +115,71 @@ health_findings_score() {
   jq -n --argjson failed "$1" --argjson sec "$2" --argjson stale "$3" --argjson nobp "$4" '
     $failed + ($sec.dependabot_open // 0) + 5 * ($sec.secret_scanning_open // 0)
       + 3 * ($sec.code_scanning_open // 0) + $stale + (if $nobp then 5 else 0 end)'
+}
+
+# ── Dependabot alerts preflight (#1616) ─────────────────────────────────────
+# On 2026-11-27 every repo's Dependabot count was unknown and nothing failed.
+# The survey now probes ONE repository's Dependabot alerts before its loop. A
+# permission 403 fails the survey, but only after every repo has been read, and
+# the failure line reports the per-repository results actually collected — so
+# a 403 on the probed repository is never reported as "every repo unknown", and
+# can never contradict a count read from another repository.
+
+# health_dependabot_preflight <owner/repo>
+#   One read of the repo's open Dependabot alerts. Echo:
+#     ok        — the alert list was readable
+#     none      — GitHub says Dependabot alerts are disabled for the repo
+#     forbidden — HTTP 403 that is not a rate limit: the token lacks
+#                 Dependabot alerts read for this repo (an ::error:: naming it
+#                 goes to stderr)
+#     error     — anything else: rate limit, 404, 5xx (a ::warning:: naming it)
+#   Always returns 0: the caller decides whether the job fails.
+health_dependabot_preflight() {
+  local repo="$1" out err rc=0 msg lower
+  err=$(mktemp)
+  out=$(gh api "repos/$repo/dependabot/alerts?state=open&per_page=1" 2>"$err") || rc=$?
+  msg="$(cat "$err") $out"
+  rm -f "$err"
+  if [[ "$rc" -eq 0 ]]; then
+    echo "ok"
+    return 0
+  fi
+  if [[ "$(health_alert_error_kind dependabot "$msg")" = "none" ]]; then
+    echo "none"
+    return 0
+  fi
+  msg=$(printf '%s' "$msg" | tr '\r\n' '  ' | cut -c1-200)
+  lower=$(printf '%s' "$msg" | tr '[:upper:]' '[:lower:]')
+  if [[ "$lower" == *"http 403"* && "$lower" != *"rate limit"* ]]; then
+    echo "::error title=Dependabot alerts preflight::$repo: HTTP 403 reading repos/$repo/dependabot/alerts — the survey token lacks Dependabot alerts read for $repo: $msg" >&2
+    echo "forbidden"
+    return 0
+  fi
+  echo "::warning::Dependabot alerts preflight: $repo: probe failed (not a permission 403): $msg" >&2
+  echo "error"
+}
+
+# health_dependabot_read_summary <report_json>
+#   <report_json> — the survey report ({repos: [{full_name, security}, ...]}).
+#   Echo (compact) {scanned, unreadable, readable, unreadable_repos}: the fleet
+#   Dependabot read figures, computed from the per-repository results only.
+health_dependabot_read_summary() {
+  printf '%s' "$1" | jq -c '
+    (.repos // []) as $r
+    | ($r | map(select(.security.dependabot_read_error == true) | .full_name)) as $bad
+    | {scanned: ($r | length), unreadable: ($bad | length),
+       readable: (($r | length) - ($bad | length)), unreadable_repos: $bad}'
+}
+
+# health_preflight_failure_message <probed_repo> <summary_json>
+#   One line for the survey's failure after the preflight got a 403 on
+#   <probed_repo>. Every figure in it comes from <summary_json>
+#   (health_dependabot_read_summary).
+health_preflight_failure_message() {
+  jq -rn --arg repo "$1" --argjson s "$2" '
+    "Dependabot alerts preflight got HTTP 403 on \($repo): grant the survey token (ORG_SCORECARD_TOKEN) "
+    + "Dependabot alerts read and re-run. Collected results: Dependabot counts unreadable in "
+    + "\($s.unreadable) of \($s.scanned) scanned repos"
+    + (if $s.unreadable > 0 then " (\($s.unreadable_repos | join(", ")))" else "" end)
+    + ", readable in \($s.readable)."'
 }
