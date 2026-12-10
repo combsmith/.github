@@ -257,13 +257,15 @@ run_gate_step() {
   # on 2026-12-08, so the transitional job that kept the bare context reporting
   # is gone. A job named exactly `nosonar-marker-gate` would publish it again.
   [ -z "$(yq -r '.jobs | to_entries[] | select(.value.name == "nosonar-marker-gate") | .key' "$CALLER")" ]
-  [ "$(jq -r '.rules[].parameters.required_status_checks[].context' "$REPO_ROOT/standards/rulesets/nosonar-marker-gate.json")" = "nosonar-marker-gate / nosonar-marker-gate" ]
 }
 
-@test "ruleset: requires the new 'nosonar-marker-gate / nosonar-marker-gate' context" {
+@test "ruleset: code-quality requires the 'nosonar-marker-gate / nosonar-marker-gate' context org-wide (#1671)" {
   run jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' \
-    "$REPO_ROOT/standards/rulesets/nosonar-marker-gate.json"
-  [ "$output" = "nosonar-marker-gate / nosonar-marker-gate" ]
+    "$REPO_ROOT/standards/rulesets/code-quality.json"
+  grep -qxF 'nosonar-marker-gate / nosonar-marker-gate' <<< "$output"
+  # The bare pre-#1669 context must not be required anywhere.
+  ! grep -qxF 'nosonar-marker-gate' <<< "$output"
+  [ ! -e "$REPO_ROOT/standards/rulesets/nosonar-marker-gate.json" ]
 }
 
 # --- Canary-ring registration ---
