@@ -120,7 +120,12 @@ and default setup agree, according to `--codeql` (or `CODEQL_SETUP`):
 | Repo has no `codeql.yml` | Nothing to do. The repo stays on default setup. |
 
 **Merge the list PR promptly.** Until it lands, `apply-repo-settings.sh` does not
-know the repo is approved for advanced setup. The compliance audit reports any
+know the repo is approved for advanced setup. Merging is not sufficient on its own
+for a repo that runs the settings self-heal workflow: that workflow checks out
+`apply-repo-settings/v1-stable`, which can still predate the list entry, and its
+next run would re-enable default setup so advanced uploads fail. Confirm the
+`apply-repo-settings/v1-stable` channel includes the entry (promote it with
+`cut-release.sh` if not) before relying on that workflow. The compliance audit reports any
 repo whose stub, list membership and default setup disagree:
 
 - `stray-codeql-workflow`: the repo ships `codeql.yml` but is not listed.

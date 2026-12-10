@@ -198,14 +198,32 @@ _repin_stub() {
 # gh pr create (mirrors scripts/aw-standards-sync.sh). Returns non-zero on failure.
 _cross_repo_file_pr() {
   local repo="$1" path="$2" content="$3" branch="$4" msg="$5" title="$6" body="$7"
-  local default_branch base_sha sha encfile bodyfile rc=0
-  default_branch="$(gh api "repos/${repo}" --jq '.default_branch' 2>/dev/null || echo main)"
+  _cross_repo_ensure_branch "$repo" "$branch" || return 1
+  _cross_repo_write_file "$repo" "$path" "$content" "$branch" "$msg" || return 1
+  _cross_repo_open_pr "$repo" "$branch" "$(_cross_repo_default_branch "$repo")" "$title" "$body" "$path"
+}
+
+_cross_repo_default_branch() {
+  gh api "repos/$1" --jq '.default_branch' 2>/dev/null || echo main
+}
+
+# _cross_repo_ensure_branch <repo> <branch> — create <branch> off the default
+# branch head (reuse it if it already exists).
+_cross_repo_ensure_branch() {
+  local repo="$1" branch="$2" default_branch base_sha
+  default_branch="$(_cross_repo_default_branch "$repo")"
   base_sha="$(gh api "repos/${repo}/git/ref/heads/${default_branch}" --jq '.object.sha' 2>/dev/null || true)"
   [[ -n "$base_sha" ]] || { echo "  [warn] ${repo}: cannot read ${default_branch} head" >&2; return 1; }
   gh api "repos/${repo}/git/refs" --method POST \
     --field "ref=refs/heads/${branch}" --field "sha=${base_sha}" --silent 2>/dev/null \
     || gh api "repos/${repo}/git/ref/heads/${branch}" --silent 2>/dev/null \
     || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
+}
+
+# _cross_repo_write_file <repo> <path> <new_content> <branch> <commit_msg>
+# Writes <path> on an existing <branch> via the contents API.
+_cross_repo_write_file() {
+  local repo="$1" path="$2" content="$3" branch="$4" msg="$5" sha encfile bodyfile rc=0
   sha="$(gh api "repos/${repo}/contents/${path}?ref=${branch}" --jq '.sha' 2>/dev/null || true)"
   # Portable unwrapped base64: GNU wraps at 76 cols and BSD has no -w0, so strip
   # newlines explicitly — the Contents API rejects a wrapped payload. The request
@@ -220,6 +238,11 @@ _cross_repo_file_pr() {
   [[ "$rc" -eq 0 ]] && { gh api "repos/${repo}/contents/${path}" --method PUT --input "$bodyfile" --silent >/dev/null 2>&1 || rc=$?; }
   rm -f "$encfile" "$bodyfile"
   [[ "$rc" -eq 0 ]] || { echo "  [warn] ${repo}: cannot write ${path}" >&2; return 1; }
+}
+
+# _cross_repo_open_pr <repo> <branch> <base> <title> <body> <path-for-errors>
+_cross_repo_open_pr() {
+  local repo="$1" branch="$2" default_branch="$3" title="$4" body="$5" path="$6"
   # gh/jq availability is checked once in main(); no need to re-check here.
   local existing_pr
   existing_pr="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
@@ -457,16 +480,23 @@ _codeql_register_advanced() {
   branch="codeql-advanced/${name}"
   local title="chore: list ${name} for CodeQL advanced setup"
   local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub. Bootstrap then switches the repo's CodeQL default setup off (its attached code-security configuration must allow advanced setup) and waits for it to report not-configured; if bootstrap reported an error there, finish that step by hand (standards/advanced-security.md § CodeQL advanced-setup repos). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
-  if [[ "$new_list" != "$list" ]]; then
-    _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" "$title" "$body" || return 1
+  # Write both files to the branch first and open the PR only after both
+  # landed, so a failed write never leaves a list-only PR that a rerun (which
+  # then sees the repo listed) could not complete.
+  if [[ "$new_list" != "$list" || "$new_table" != "$table" ]]; then
+    _cross_repo_ensure_branch "$STANDARDS_REPO" "$branch" || return 1
     changed=1
+  fi
+  if [[ "$new_list" != "$list" ]]; then
+    _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" || return 1
   fi
   if [[ "$new_table" != "$table" ]]; then
-    _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "${new_table}"$'\n' "$branch" \
-      "docs: record ${name} in the CodeQL exception table" "$title" "$body" || return 1
-    changed=1
+    _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "${new_table}"$'\n' "$branch" \
+      "docs: record ${name} in the CodeQL exception table" || return 1
   fi
   if [[ "$changed" -eq 1 ]]; then
+    _cross_repo_open_pr "$STANDARDS_REPO" "$branch" "$(_cross_repo_default_branch "$STANDARDS_REPO")" \
+      "$title" "$body" "$CODEQL_LIST_PATH" || return 1
     echo "  [codeql] opened PR on ${STANDARDS_REPO} listing ${name} for advanced setup"
   else
     echo "  [codeql] ${name} is already listed in ${STANDARDS_REPO} — no list PR needed"
@@ -487,7 +517,10 @@ _codeql_disable_default_setup() {
     echo "  [dry-run] would check that the code-security configuration attached to ${repo} allows advanced setup, then switch CodeQL default setup to not-configured and confirm it"
     return 0
   fi
-  cfg="$(gh api "repos/${repo}/code-security-configuration" 2>/dev/null || true)"
+  if ! cfg="$(gh api "repos/${repo}/code-security-configuration" 2>/dev/null)"; then
+    echo "::error::cannot read the code-security configuration attached to ${repo} (API call failed); not touching default setup. Check token scope / retry — this does not mean the configuration disallows advanced setup" >&2
+    return 1
+  fi
   allow="$(printf '%s' "$cfg" | jq -r '.configuration.code_scanning_options.allow_advanced // false' 2>/dev/null || true)"
   if [[ "$allow" != "true" ]]; then
     local cfg_name
@@ -823,6 +856,12 @@ main() {
   echo "[bootstrap] repo=${repo} dry_run=${DRY_RUN} ring=${RING_AGENT}/${RING} codeql=${CODEQL_SETUP}"
 
   if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
+  # Refuse an impossible --codeql default before step_repo_settings turns default
+  # setup on, using the same current (upstream-aware) list check as step_codeql_stub.
+  if [[ "$CODEQL_SETUP" = "default" ]] && _codeql_listed "${repo#*/}"; then
+    echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
+    fail_summary "$repo" "codeql-preflight"; return 1
+  fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi
   if ! step_rulesets "$repo"; then fail_summary "$repo" "rulesets"; return 1; fi
   if ! step_codeql_stub "$repo"; then fail_summary "$repo" "codeql-stub"; return 1; fi
