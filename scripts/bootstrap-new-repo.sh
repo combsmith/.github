@@ -344,7 +344,7 @@ step_repo_settings() {
 # so its CodeQL check would fail. Open a PR deleting the inherited stub unless the
 # repo is on the advanced list (then it keeps the stub and is cut over by hand).
 step_codeql_stub() {
-  local repo="${1:-}" path=".github/workflows/codeql.yml" sha default_branch base_sha branch existing_pr
+  local repo="${1:-}" path=".github/workflows/codeql.yml" sha default_branch base_sha branch branch_sha existing_pr
   echo "  [codeql] checking ${repo} for an inherited ${path}"
   if codeql_advanced_exception "${repo#*/}"; then
     echo "  [codeql] ${repo} is on the advanced list — keeping its stub"
@@ -367,10 +367,17 @@ step_codeql_stub() {
     --field "ref=refs/heads/${branch}" --field "sha=${base_sha}" --silent 2>/dev/null \
     || gh api "repos/${repo}/git/ref/heads/${branch}" --silent 2>/dev/null \
     || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
-  gh api "repos/${repo}/contents/${path}" --method DELETE \
-    --field "message=chore: remove inherited CodeQL stub (default setup)" \
-    --field "sha=${sha}" --field "branch=${branch}" --silent 2>/dev/null \
-    || { echo "  [warn] ${repo}: cannot delete ${path}" >&2; return 1; }
+  # A rerun reuses today's branch, which may already lack the stub (deleted by an
+  # earlier run whose PR step failed). Delete only while the branch still has it.
+  branch_sha="$(gh api "repos/${repo}/contents/${path}?ref=${branch}" --jq '.sha' 2>/dev/null || true)"
+  if [[ -n "$branch_sha" ]]; then
+    gh api "repos/${repo}/contents/${path}" --method DELETE \
+      --field "message=chore: remove inherited CodeQL stub (default setup)" \
+      --field "sha=${branch_sha}" --field "branch=${branch}" --silent 2>/dev/null \
+      || { echo "  [warn] ${repo}: cannot delete ${path}" >&2; return 1; }
+  else
+    echo "  [codeql] ${branch} already lacks ${path} — skipping the delete"
+  fi
   existing_pr="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
   if [[ -n "$existing_pr" ]]; then
     echo "  [codeql] PR #$existing_pr already open for branch $branch on $repo"

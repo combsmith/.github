@@ -123,7 +123,7 @@ build_mode_of() { jq -r --arg l "$2" '.[] | select(.language == $l) | .["build-m
 @test "tree: a language present only in the checked-out ref is added to the API's (#1699)" {
   local tree="$BATS_TEST_TMPDIR/tree"
   mkdir -p "$tree/src" "$tree/node_modules/x" "$tree/.codeql-tooling"
-  touch "$tree/src/new.go" "$tree/node_modules/x/vendored.rb" "$tree/.codeql-tooling/t.rs"
+  touch "$tree/src/new.go" "$tree/src/a.py" "$tree/node_modules/x/vendored.rb" "$tree/.codeql-tooling/t.rs"
   echo '{"Python": 10}' > "$BATS_TEST_TMPDIR/langs.json"
   run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
   [ "$status" -eq 0 ]
@@ -134,4 +134,21 @@ build_mode_of() { jq -r --arg l "$2" '.[] | select(.language == $l) | .["build-m
   echo '{}' > "$BATS_TEST_TMPDIR/langs.json"
   run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$BATS_TEST_TMPDIR/nope"
   [ "$status" -eq 2 ]
+}
+
+@test "tree: a language the checked-out ref no longer holds is dropped from the API's (#1699)" {
+  local tree="$BATS_TEST_TMPDIR/tree2"
+  mkdir -p "$tree/src"
+  touch "$tree/src/a.py"
+  echo '{"Go": 100, "Python": 10, "Shell": 3}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"language":"actions","build-mode":"none"},{"language":"python","build-mode":"none"}]' ]
+}
+
+@test "tree: an empty tree leaves only actions" {
+  mkdir -p "$BATS_TEST_TMPDIR/empty"
+  echo '{"Go": 100}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$BATS_TEST_TMPDIR/empty"
+  [ "$output" = '[{"language":"actions","build-mode":"none"}]' ]
 }

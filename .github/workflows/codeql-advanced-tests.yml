@@ -12,6 +12,7 @@ on:
     paths:
       - 'scripts/codeql-languages.sh'
       - 'scripts/codeql-install-model-pack.sh'
+      - 'scripts/lib/codeql-gate.sh'
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
@@ -20,6 +21,7 @@ on:
       - '.github/workflows/canary-rollout.yml'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
+      - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
       - '.github/workflows/codeql-advanced-tests.yml'
   push:
@@ -27,6 +29,7 @@ on:
     paths:
       - 'scripts/codeql-languages.sh'
       - 'scripts/codeql-install-model-pack.sh'
+      - 'scripts/lib/codeql-gate.sh'
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
@@ -35,6 +38,7 @@ on:
       - '.github/workflows/canary-rollout.yml'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
+      - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
       - '.github/workflows/codeql-advanced-tests.yml'
 
@@ -73,7 +77,7 @@ jobs:
           done
 
       - name: shellcheck
-        run: shellcheck --severity=warning -x scripts/codeql-languages.sh scripts/codeql-install-model-pack.sh
+        run: shellcheck --severity=warning -x scripts/codeql-languages.sh scripts/codeql-install-model-pack.sh scripts/lib/codeql-gate.sh
 
       - name: bats
-        run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/workflows/codeql/
+        run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/scripts/codeql-gate/ test/workflows/codeql/

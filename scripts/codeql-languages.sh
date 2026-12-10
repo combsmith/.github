@@ -65,7 +65,16 @@ main() {
     || die "input is not a JSON object of language name -> bytes"
 
   if [[ -n "$tree" ]]; then
-    input="$(jq -c --argjson tree "$(tree_languages "$tree")" '. + $tree' <<< "$input")"
+    # The ref under analysis wins: an API language whose CodeQL id the tree no
+    # longer holds (a PR removed its last source file) is dropped, since an
+    # analysis with nothing to extract fails. Names CodeQL does not map are kept
+    # (they add nothing to the matrix).
+    input="$(jq -c --argjson tree "$(tree_languages "$tree")" '
+      def cid: {"C":"c-cpp","C++":"c-cpp","C#":"csharp","Go":"go","Java":"java-kotlin",
+        "Kotlin":"java-kotlin","JavaScript":"js","TypeScript":"js","TSX":"js","Vue":"js",
+        "Python":"python","Ruby":"ruby","Rust":"rust","Swift":"swift"}[.];
+      ($tree | keys | map(cid)) as $held
+      | with_entries(select((.key | cid) as $i | $i == null or ($held | index($i) != null))) + $tree' <<< "$input")"
   fi
 
   if jq -e 'has("Swift")' <<< "$input" > /dev/null; then

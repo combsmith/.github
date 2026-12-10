@@ -110,14 +110,18 @@ steps_of() { yq -o=json -I=0 ".jobs[\"$1\"].steps" "$REUSABLE"; }
   [ "$(yq -r '.jobs.CodeQL.name' "$REUSABLE")" = "CodeQL" ]
   [ "$(yq -r '.jobs.CodeQL.if' "$REUSABLE")" = "always()" ]
   [ "$(yq -r '.jobs.CodeQL.needs | join(",")' "$REUSABLE")" = "detect,analyze" ]
+  # The verdict is a sourceable function; the step sources it and passes the facts.
   local run
-  run="$(yq -r '.jobs.CodeQL.steps[0].run' "$REUSABLE")"
-  # Exercise the gate script with each combination.
-  local d a want
+  run="$(yq -o=json -I=0 '.jobs.CodeQL.steps[]' "$REPO_ROOT/.github/workflows/codeql-reusable.yml" | jq -r 'select(.id == "gate") | .run')"
+  [[ "$run" == *"source .codeql-tooling/scripts/lib/codeql-gate.sh"* ]]
+  [[ "$run" == *'codeql_gate_verdict "${DETECT_RESULT}" "${ANALYZE_RESULT}"'* ]]
+  local work="$BATS_TEST_TMPDIR/gate" d a want got
+  mkdir -p "$work"
+  ln -s "$REPO_ROOT" "$work/.codeql-tooling"
   for d in success failure cancelled skipped; do
     for a in success failure cancelled skipped; do
       want=1; [ "$d" = success ] && [ "$a" = success ] && want=0
-      DETECT_RESULT="$d" ANALYZE_RESULT="$a" bash -e -c "$run" > /dev/null 2>&1 && got=0 || got=1
+      (cd "$work" && DETECT_RESULT="$d" ANALYZE_RESULT="$a" bash -e -c "$run" > /dev/null 2>&1) && got=0 || got=1
       [ "$got" -eq "$want" ] || { echo "detect=$d analyze=$a → $got (want $want)"; return 1; }
     done
   done
@@ -128,6 +132,7 @@ steps_of() { yq -o=json -I=0 ".jobs[\"$1\"].steps" "$REUSABLE"; }
   local work="$BATS_TEST_TMPDIR/detect" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$work" "$bin"
   ln -s "$REPO_ROOT" "$work/.codeql-tooling"
+  touch "$work/app.py"  # the analyzed tree holds Python, as the API says
   cat > "$bin/gh" <<'GH'
 #!/usr/bin/env bash
 [ "$1 $2" = "api repos/combsmith/worldchest/languages" ] || { echo "unexpected: $*" >&2; exit 1; }

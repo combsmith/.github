@@ -161,16 +161,38 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the CodeQL tooling"
+            exit 1
+          fi
+
+      - name: Check out the gate verdict at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          ref: ${{ job.workflow_sha }}
+          path: .codeql-tooling
+          sparse-checkout: scripts/lib/codeql-gate.sh
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
       # Fail closed: only a fully successful detect and matrix pass. `cancelled`
-      # and `skipped` runs completed no scan, so they must not report green.
+      # and `skipped` runs completed no scan, so they must not report green. The
+      # verdict is a sourceable function (scripts/lib/codeql-gate.sh), unit-tested.
       - name: Require every language analysis to succeed
+        id: gate
         env:
           DETECT_RESULT: ${{ needs.detect.result }}
           ANALYZE_RESULT: ${{ needs.analyze.result }}
         run: |
-          if [[ "${DETECT_RESULT}" != "success" || "${ANALYZE_RESULT}" != "success" ]]; then
-            echo "CodeQL detect result: ${DETECT_RESULT}, analyze result: ${ANALYZE_RESULT} (expected success for both)" >&2
-            exit 1
-          fi
+          # shellcheck source=/dev/null
+          source .codeql-tooling/scripts/lib/codeql-gate.sh
+          codeql_gate_verdict "${DETECT_RESULT}" "${ANALYZE_RESULT}"

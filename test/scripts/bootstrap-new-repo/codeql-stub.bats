@@ -49,3 +49,22 @@ run_step() { run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; DRY
   [ "$status" -eq 0 ]
   ! grep -q -- "DELETE\|pr create" "$GH_LOG"
 }
+
+@test "a rerun whose removal branch already lacks the stub skips the delete and still opens the PR" {
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  *"contents/.github/workflows/codeql.yml?ref="*) exit 1 ;;
+  *"--method DELETE"*) exit 1 ;;
+  *"/contents/.github/workflows/codeql.yml"*) echo abc123 ;;
+  *"git/ref/heads/main"*) echo base000 ;;
+  *"default_branch"*) echo main ;;
+esac
+exit 0
+GH
+  run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  ! grep -q -- "--method DELETE" "$GH_LOG"
+  grep -q "pr create" "$GH_LOG"
+}

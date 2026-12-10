@@ -1205,12 +1205,14 @@
       "agent_ref_paths": [
         "scripts/codeql-languages.sh",
         "scripts/codeql-install-model-pack.sh",
+        "scripts/lib/codeql-gate.sh",
         "standards/codeql/"
       ],
       "autocut": {
         "watched_paths": [
           "scripts/codeql-languages.sh",
           "scripts/codeql-install-model-pack.sh",
+          "scripts/lib/codeql-gate.sh",
           "standards/codeql/"
         ]
       },
