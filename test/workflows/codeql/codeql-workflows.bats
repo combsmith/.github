@@ -146,7 +146,8 @@ GH
   run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT=ffffffffffffffffffffffffffffffffffffffff bash -e -c "cd '$work' && $script"
   [ "$status" -ne 0 ] || { echo "accepted a pin whose tag resolves elsewhere"; return 1; }
   # An unannotated pin cannot be checked, so it fails closed.
-  sed -i -E 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1/' "$work/.github/workflows/codeql-reusable.yml"
+  sed -E 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1/' "$work/.github/workflows/codeql-reusable.yml" > "$work/.github/workflows/codeql-reusable.yml.tmp" \
+    && mv "$work/.github/workflows/codeql-reusable.yml.tmp" "$work/.github/workflows/codeql-reusable.yml"
   run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT="$sha" bash -e -c "cd '$work' && $script"
   [ "$status" -ne 0 ] || { echo "accepted an unannotated pin"; return 1; }
 }
