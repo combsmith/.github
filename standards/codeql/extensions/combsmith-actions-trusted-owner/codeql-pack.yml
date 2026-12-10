@@ -1,0 +1,20 @@
+# The org's first-party exception to CodeQL's `actions/unpinned-tag` (#1696).
+#
+# combsmith pins its own reusable workflows to moving channel tags on purpose:
+# the channel tag is the release and rollback mechanism (AGENTS.md, "Release
+# channel tags & the mutable-ref exception"). This model pack adds the owner
+# `combsmith` to `trustedActionsOwnerDataModel`, the allow list the query
+# already keeps for `actions`, `github` and `advanced-security`. A third-party
+# action or reusable pinned by tag is still flagged.
+#
+# .github/workflows/codeql-reusable.yml installs this pack into the caller's
+# checkout at .github/codeql/extensions/ (scripts/codeql-install-model-pack.sh).
+# Changing what it trusts needs a reviewed change to
+# docs/initiatives/codeql-first-party-pin-exception-adr.md.
+name: combsmith/actions-trusted-owner
+version: 1.0.0
+library: true
+extensionTargets:
+  codeql/actions-all: '*'
+dataExtensions:
+  - models/**/*.yml

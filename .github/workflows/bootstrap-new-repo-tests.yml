@@ -29,6 +29,7 @@ on:
       - 'standards/canary-rings.json'
       - '.gitignore'
       - 'tests/test_bootstrap_new_repo.bats'
+      - 'test/scripts/bootstrap-new-repo/**'
       - '.github/workflows/bootstrap-new-repo-tests.yml'
   push:
     branches:
@@ -45,6 +46,7 @@ on:
       - 'standards/canary-rings.json'
       - '.gitignore'
       - 'tests/test_bootstrap_new_repo.bats'
+      - 'test/scripts/bootstrap-new-repo/**'
       - '.github/workflows/bootstrap-new-repo-tests.yml'
 
 permissions:
@@ -78,4 +80,4 @@ jobs:
           shellcheck --severity=warning -x scripts/bootstrap-new-repo.sh
 
       - name: Run bats suite
-        run: bats --print-output-on-failure tests/test_bootstrap_new_repo.bats
+        run: bats --print-output-on-failure tests/test_bootstrap_new_repo.bats test/scripts/bootstrap-new-repo/

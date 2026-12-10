@@ -1,0 +1,25 @@
+# Fixture for .github/workflows/codeql-trusted-owner-tests.yml (#1696). It is
+# copied to .github/workflows/ of a scratch workspace and analyzed by CodeQL
+# with security-extended. Not a workflow of this repo: the .fixture suffix
+# keeps it out of this repo's own linters and scans.
+#
+# First-party (combsmith) tag pins must NOT be flagged by actions/unpinned-tag
+# once the trusted-owner model pack is installed; third-party ones must be.
+name: unpinned-tag fixture
+
+on: push
+
+permissions: {}
+
+jobs:
+  first-party-reusable:
+    uses: combsmith/.github/.github/workflows/nosonar-marker-gate-reusable.yml@nosonar-marker-gate/v1-stable
+
+  third-party-reusable:
+    uses: octo-third-party/workflows/.github/workflows/build.yml@v1
+
+  steps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: combsmith/example-action@v1
+      - uses: octo-third-party/example-action@v1
