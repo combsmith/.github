@@ -339,3 +339,52 @@ _addon() {
   run _audit
   ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
 }
+
+# ── code-quality-codeql-reusable (#1706) ──────────────────────────────────────
+# A repo listed in CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh)
+# carries the variant instead of code-quality: it requires `CodeQL / CodeQL`.
+
+# _audit_listed "<list>" — _audit with CODEQL_REUSABLE_RULESET_REPOS set.
+_audit_listed() {
+  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" RULESETS_SRC_DIR="$SRC" LISTED="$1" bash -c '
+    set -uo pipefail
+    echo "[]" > "$REPORT_DIR/findings.json"
+    # shellcheck disable=SC1090
+    source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
+    read -ra CODEQL_REUSABLE_RULESET_REPOS <<< "$LISTED"
+    check_rulesets "demo-repo" "{\"default_branch\":\"main\"}"
+    cat "$REPORT_DIR/findings.json"
+  '
+}
+
+@test "listed repo with the org variant → no missing-code-quality" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 902 Organization "$SRC/code-quality-codeql-reusable.json"
+  run _audit_listed "demo-repo"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx 'missing-code-quality' <<< "$(_checks "$output")")" -eq 0 ] || { _checks "$output"; return 1; }
+}
+
+@test "unlisted repo with only the variant → still missing-code-quality" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 902 Organization "$SRC/code-quality-codeql-reusable.json"
+  run _audit_listed "other-repo"
+  [ "$status" -eq 0 ]
+  grep -qx 'missing-code-quality' <<< "$(_checks "$output")"
+}
+
+@test "listed repo with neither ruleset → missing-code-quality" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  run _audit_listed "demo-repo"
+  [ "$status" -eq 0 ]
+  grep -qx 'missing-code-quality' <<< "$(_checks "$output")"
+}
+
+@test "a repo-level variant copy is sanctioned, not legacy" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 104 Repository "$SRC/code-quality-codeql-reusable.json" 'del(.conditions.repository_name)'
+  run _audit_listed "demo-repo"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^legacy-ruleset' <<< "$(_checks "$output")")" -eq 0 ] || { _checks "$output"; return 1; }
+  [ "$(grep -cx 'missing-code-quality' <<< "$(_checks "$output")")" -eq 0 ] || { _checks "$output"; return 1; }
+}

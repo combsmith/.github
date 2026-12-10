@@ -20,6 +20,7 @@ these rulesets are enforced.
 |------|---------|--------|----------|
 | [`pr-quality.json`](pr-quality.json) | `pr-quality` | `~DEFAULT_BRANCH` | 1 approval, code-owner review, thread resolution, dismiss-stale, last-push approval, squash-only merge, block force-pushes & branch deletion |
 | [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit, nosonar-marker-gate), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
+| [`code-quality-codeql-reusable.json`](code-quality-codeql-reusable.json) | `code-quality-codeql-reusable` | `~DEFAULT_BRANCH` | `code-quality` with `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow. **Replaces** `code-quality` on the repos in `CODEQL_REUSABLE_RULESET_REPOS` (see [below](#codeql-reusable-variant-1706)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
 
@@ -52,7 +53,8 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 
 | Ruleset | `conditions.repository_name` |
 |---------|------------------------------|
-| `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` |
+| `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` (`code-quality` also excludes the repos in `CODEQL_REUSABLE_RULESET_REPOS`, added by the applier) |
+| `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
 
 ```bash
@@ -87,6 +89,33 @@ repo-level ruleset. After the cutover they matter for two things:
 # Preview one repo (no writes):
 GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh <repo> --dry-run
 ```
+
+## CodeQL reusable variant (#1706)
+
+A repo on the org CodeQL reusable workflow (#1689) reports its CodeQL gate as
+`CodeQL / CodeQL`, so it gets `code-quality-codeql-reusable` instead of
+`code-quality`. The adopting repos are listed once, in `CODEQL_REUSABLE_RULESET_REPOS`
+in [`scripts/lib/codeql-advanced.sh`](../../scripts/lib/codeql-advanced.sh), and every
+entry must be a CodeQL stub consumer. The applier keeps the two rulesets apart:
+
+- **`--org`** adds the listed repos to `code-quality`'s `repository_name.exclude` and
+  makes them the variant's `repository_name.include` (`org_cq_targeting`). The JSON
+  files stay static, so the list is the only place a repo is named. With an empty
+  list, the variant is skipped and `code-quality` is sent exactly as the file. Apply
+  the two together (the applier warns if you name only one):
+  ```bash
+  GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality code-quality-codeql-reusable
+  GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality code-quality-codeql-reusable
+  ```
+  This is the **org-owner step**: the CI tokens cannot write org rulesets, so a change
+  to the list reaches the org rulesets only when an org owner runs it.
+- **Repo modes** treat either name as "the code-quality ruleset" and apply the right
+  one for the repo. Once that one is written, or an org ruleset of its name applies,
+  a leftover repo-level copy of the other is deleted. Declared checks and the
+  `repo-required-checks` add-on work the same for both.
+
+The adopt order (list, apply, switch default setup off, merge the stub) is in
+[`ci-standards.md` §2](../ci-standards.md#2-codeql-analysis-github-managed-default-setup).
 
 ## Cutover to org rulesets (#1668)
 

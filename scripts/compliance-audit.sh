@@ -939,7 +939,10 @@ check_rulesets() {
       "standards/github-settings.md#pr-quality--standard-ruleset-all-repositories"
   fi
 
-  if ! grep -qx "code-quality" <<< "$names"; then
+  # A repo in CODEQL_REUSABLE_RULESET_REPOS carries the variant instead
+  # (scripts/lib/codeql-advanced.sh, #1706): it requires `CodeQL / CodeQL`.
+  if ! grep -qx "code-quality" <<< "$names" \
+    && ! { codeql_reusable_ruleset "$repo" && grep -qxF "$CODEQL_REUSABLE_RULESET_NAME" <<< "$names"; }; then
     add_finding "$repo" "rulesets" "missing-code-quality" "error" \
       "Missing \`code-quality\` ruleset (required status checks): neither the org ruleset nor a repository ruleset of that name applies to this repo" \
       "standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories"
@@ -1489,7 +1492,9 @@ check_ruleset_bypass_actors() {
 # The sanctioned rulesets are the codified ones that target a default branch
 # (`pr-quality`, `code-quality`, `duplicate-decl-gate`) and
 # the `repo-required-checks` add-on that apply-rulesets.sh keeps a repo's declared
-# checks in once code-quality is an org ruleset (#1668)
+# checks in once code-quality is an org ruleset (#1668), and
+# `code-quality-codeql-reusable`, which replaces code-quality on the repos in
+# CODEQL_REUSABLE_RULESET_REPOS (#1706)
 # (standards/github-settings.md § Repository Rulesets). Org rulesets are never
 # reported here: a repo admin cannot delete them, and their required checks count
 # as covered. Classic
@@ -1505,7 +1510,7 @@ check_ruleset_bypass_actors() {
 # drops a merge gate. This check computes that migration delta and reports it so
 # remediation is deterministic: "safe to delete" vs the exact checks to migrate
 # first.
-SANCTIONED_RULESETS=("pr-quality" "code-quality" "duplicate-decl-gate" "$ADDON_RULESET")
+SANCTIONED_RULESETS=("pr-quality" "code-quality" "$CODEQL_REUSABLE_RULESET_NAME" "duplicate-decl-gate" "$ADDON_RULESET")
 
 check_legacy_rulesets() {
   local repo="$1" default_branch="$2" rulesets_json="$3"

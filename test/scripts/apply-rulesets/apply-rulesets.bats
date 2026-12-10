@@ -1002,3 +1002,226 @@ EOS
   [ "$status" -eq 0 ]
   jq -e '.rules | length == 1' <<< "$output"
 }
+
+# ── code-quality-codeql-reusable: repos on the org CodeQL reusable (#1706) ─────
+# A repo running the org CodeQL stub reports its gate as `CodeQL / CodeQL`
+# (caller job / reusable job), not `CodeQL`. The repos listed in
+# CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get the variant
+# ruleset instead of code-quality; every other repo keeps code-quality.
+_VARIANT=code-quality-codeql-reusable
+
+# _apply_listed "<space-separated list>" <args...> — run the applier's main with
+# CODEQL_REUSABLE_RULESET_REPOS set to the given repos ("" → empty list).
+_apply_listed() {
+  local list="$1"; shift
+  bash -c 'source "$1"; shift; read -ra CODEQL_REUSABLE_RULESET_REPOS <<< "$1"; shift; main "$@"' _ "$APPLY" "$list" "$@"
+}
+# _bodies — every write body recorded in $CALLS (the JSON lines), one per line.
+_bodies() { grep '^{' "$CALLS"; }
+
+@test "variant JSON: code-quality with only its name, the CodeQL context and the repo include changed" {
+  [ "$(jq -r .name "$RULESETS_DIR/$_VARIANT.json")" = "$_VARIANT" ]
+  local want got
+  want="$(jq -cS '.rules |= map(if .type == "required_status_checks"
+      then .parameters.required_status_checks |= map(if .context == "CodeQL" then .context = "CodeQL / CodeQL" else . end)
+      else . end) | del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/code-quality.json")"
+  got="$(jq -cS 'del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/$_VARIANT.json")"
+  [ "$want" = "$got" ]
+  # The applier fills the include from the list; the file targets nothing by itself.
+  [ "$(jq -c .conditions.repository_name.include "$RULESETS_DIR/$_VARIANT.json")" = '[]' ]
+}
+
+@test "variant JSON: requires CodeQL / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
+  run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(startswith("CodeQL"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$output" = "CodeQL / CodeQL" ]
+  run jq -c '[.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[]]' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$output" = '[{"tool":"CodeQL","security_alerts_threshold":"medium_or_higher","alerts_threshold":"errors"}]' ]
+}
+
+@test "CODEQL_REUSABLE_RULESET_REPOS: every listed repo is a CodeQL stub consumer" {
+  run bash -c 'source "$1"; for r in "${CODEQL_REUSABLE_RULESET_REPOS[@]}"; do codeql_uses_org_stub "$r" || { echo "$r"; exit 1; }; done' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
+  [ "$status" -eq 0 ] || { echo "not a stub consumer: $output"; return 1; }
+}
+
+@test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {
+  run bash -c 'source "$1"; CODEQL_REUSABLE_RULESET_REPOS=(worldchest)
+    codeql_reusable_ruleset worldchest           || { echo bare; exit 1; }
+    codeql_reusable_ruleset combsmith/worldchest || { echo qualified; exit 1; }
+    codeql_reusable_ruleset incubator            && { echo unlisted; exit 1; }
+    codeql_reusable_ruleset ""                   && { echo empty; exit 1; }
+    CODEQL_REUSABLE_RULESET_REPOS=()
+    codeql_reusable_ruleset worldchest           && { echo "empty list"; exit 1; }
+    exit 0' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
+  [ "$status" -eq 0 ] || { echo "failed: $output"; return 1; }
+}
+
+@test "apply --repo: a listed repo gets the variant instead of code-quality" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "acme" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST repos/combsmith/acme/rulesets' "$CALLS")" -eq 2 ]
+  [ "$(_bodies | jq -r .name | sort | paste -sd,)" = "$_VARIANT,pr-quality" ]
+  _bodies | jq -e --arg v "$_VARIANT" 'select(.name == $v)
+    | [.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context]
+    | index("CodeQL / CodeQL") != null and index("CodeQL") == null'
+}
+
+@test "apply --repo: naming code-quality on a listed repo applies the variant" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r .name)" = "$_VARIANT" ]
+}
+
+@test "apply --repo: an unlisted repo gets code-quality, even when the variant is named" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "other" --repo combsmith/acme "$_VARIANT"
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r .name)" = "code-quality" ]
+  run _apply_listed "other" --repo combsmith/acme code-quality "$_VARIANT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$_VARIANT"* ]]
+}
+
+@test "apply --repo: an empty list changes nothing (code-quality, no variant, no delete)" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality"}]'
+  RULESET_DETAIL="$(jq -c '.id = 7' "$RULESETS_DIR/code-quality.json")"; export RULESET_DETAIL
+  run _apply_listed "" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  # The --input temp file name differs per run; the calls and bodies must not.
+  local listed; listed="$(sed 's|--input [^ ]*|--input F|' "$CALLS")"
+  rm -f "$CALLS"
+  run bash "$APPLY" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  [ "$listed" = "$(sed 's|--input [^ ]*|--input F|' "$CALLS")" ]
+  [ "$(grep -c 'method DELETE' "$CALLS")" -eq 0 ]
+  [[ "$output" != *"$_VARIANT"* ]]
+}
+
+@test "apply --repo: a listed repo's leftover repo code-quality copy is deleted once the variant is written" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"}]'
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method POST repos/combsmith/acme/rulesets' "$CALLS"
+  grep -q 'method DELETE repos/combsmith/acme/rulesets/7' "$CALLS"
+  # The variant is written before the old copy goes, so the repo is never unprotected.
+  [ "$(grep -n 'method POST' "$CALLS" | cut -d: -f1)" -lt "$(grep -n 'method DELETE' "$CALLS" | cut -d: -f1)" ]
+}
+
+@test "apply --repo: org-owned variant on a listed repo → no repo variant copy, leftover code-quality copy deleted" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":7,"name":"code-quality","source_type":"Repository"}]'
+  run _apply_listed "acme" --repo combsmith/acme
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST' "$CALLS")" -eq 0 ]
+  [ "$(grep -c 'method DELETE' "$CALLS")" -eq 1 ]
+  grep -q 'method DELETE repos/combsmith/acme/rulesets/7' "$CALLS"
+}
+
+@test "apply --repo: an unlisted repo's leftover repo variant copy is deleted" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":8,"name":"code-quality-codeql-reusable","source_type":"Repository"}]'
+  run _apply_listed "" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r .name)" = "code-quality" ]
+  grep -q 'method DELETE repos/combsmith/acme/rulesets/8' "$CALLS"
+}
+
+@test "apply --repo: a failed variant write keeps the old code-quality copy" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"}]'
+  export DECLARED=FAIL
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -ne 0 ]
+  [ ! -f "$CALLS" ]
+}
+
+@test "apply --repo: a listed repo's declared checks go into the variant" {
+  _stub_gh
+  export RULESETS_LIST='[]' DECLARED="$_mut"
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  _bodies | jq -e '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | index("mutation (all)") != null'
+}
+
+@test "apply --repo: org-owned variant + declared checks → the repo-required-checks add-on" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"}]' DECLARED="$_mut"
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r .name)" = "repo-required-checks" ]
+}
+
+@test "apply --repo: --dry-run on a listed repo prints the swap and the delete, and writes nothing" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"}]'
+  run _apply_listed "acme" --repo combsmith/acme --dry-run
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"create ruleset '$_VARIANT' on combsmith/acme"* ]]
+  [[ "$output" == *"delete ruleset 'code-quality' (id 7) on combsmith/acme"* ]]
+  [[ "$output" == *"[dry-run] DELETE repos/combsmith/acme/rulesets/7"* ]]
+}
+
+@test "apply --all: the listed repo gets the variant, the others code-quality" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  REPO_LIST="$(_repo_list "$(_repo alpha false true)" "$(_repo beta false true)")"; export REPO_LIST
+  run _apply_listed "beta" --all code-quality
+  [ "$status" -eq 0 ]
+  [ "$(grep -A1 'method POST repos/combsmith/alpha/' "$CALLS" | tail -1 | jq -r .name)" = "code-quality" ]
+  [ "$(grep -A1 'method POST repos/combsmith/beta/' "$CALLS" | tail -1 | jq -r .name)" = "$_VARIANT" ]
+}
+
+@test "apply --org: the listed repos are excluded from code-quality and included in the variant" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "acme beta" --org code-quality "$_VARIANT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 2 ]
+  local base variant
+  base="$(_bodies | jq -c 'select(.name == "code-quality")')"
+  variant="$(_bodies | jq -c --arg v "$_VARIANT" 'select(.name == $v)')"
+  [ "$(jq -c .conditions.repository_name.exclude <<< "$base")" = \
+    "$(jq -c '.conditions.repository_name.exclude + ["acme","beta"]' "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(jq -c .conditions.repository_name.include <<< "$base")" = '["~ALL"]' ]
+  [ "$(jq -c .conditions.repository_name.include <<< "$variant")" = '["acme","beta"]' ]
+  # Everything but the targeting is the file as is.
+  [ "$(jq -cS 'del(.conditions.repository_name)' <<< "$base")" = "$(jq -cS 'del(.conditions.repository_name)' "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(jq -cS 'del(.conditions.repository_name.include)' <<< "$variant")" = "$(jq -cS 'del(.conditions.repository_name.include)' "$RULESETS_DIR/$_VARIANT.json")" ]
+}
+
+@test "apply --org: an empty list skips the variant and leaves code-quality as the file" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "" --org
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 4 ]
+  [ -z "$(_bodies | jq -c --arg v "$_VARIANT" 'select(.name == $v)')" ]
+  [ "$(_bodies | jq -cS 'select(.name == "code-quality")')" = "$(jq -cS . "$RULESETS_DIR/code-quality.json")" ]
+  [[ "$output" == *"skip org ruleset '$_VARIANT'"* ]]
+}
+
+@test "apply --org: --dry-run prints the targeting the list produces, and writes nothing" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "acme" --org --dry-run code-quality "$_VARIANT"
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"create org ruleset '$_VARIANT'"* ]]
+  [[ "$output" == *'targets repository_name {"include":["acme"],'* ]]
+  [[ "$output" == *'"*-ghsa-????-????-????","acme"]}'* ]]
+}
+
+@test "apply --org: applying only one of the pair with a non-empty list warns" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "acme" --org --dry-run code-quality
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::"*"$_VARIANT"* ]]
+}

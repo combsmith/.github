@@ -20,6 +20,9 @@
 #                                          inherits the stub from repo-template to
 #                                          this list, and switches its CodeQL
 #                                          default setup off (#1701).
+#   scripts/apply-rulesets.sh            — applies code-quality-codeql-reusable
+#                                          instead of code-quality to the repos in
+#                                          CODEQL_REUSABLE_RULESET_REPOS (#1706).
 #
 # One list, so the applier, the sweep and the audit cannot disagree about a repo.
 #
@@ -72,6 +75,26 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 # repos). compliance-audit.sh flags a listed repo whose attached configuration
 # does not allow advanced setup.
 
+# Stub consumers whose required CodeQL check is `CodeQL / CodeQL` (#1706).
+# The stub runs the gate inside a reusable workflow, so GitHub reports it as
+# `<caller job> / <reusable job>`, not as the `CodeQL` that code-quality
+# requires. A listed repo gets the ruleset CODEQL_REUSABLE_RULESET_NAME
+# (standards/rulesets/code-quality-codeql-reusable.json) instead of
+# code-quality. apply-rulesets.sh applies one or the other, never both, and
+# --org excludes these repos from the org code-quality ruleset.
+#
+# Every entry must also be a stub consumer (codeql_uses_org_stub). Add a repo in
+# this order (standards/ci-standards.md §2, "Adopting the reusable"): list it
+# here, apply the rulesets, then set its default setup to `not-configured` and
+# merge the stub PR. Listing a repo that does not run the stub would block
+# every merge there: nothing reports `CodeQL / CodeQL`.
+CODEQL_REUSABLE_RULESET_REPOS=()
+
+# The ruleset name those repos get, in place of code-quality. Read by the
+# sourcing scripts (apply-rulesets.sh, compliance-audit.sh).
+# shellcheck disable=SC2034
+CODEQL_REUSABLE_RULESET_NAME="code-quality-codeql-reusable"
+
 # codeql_advanced_exception <repo>
 #   Returns 0 when <repo> is approved for advanced CodeQL setup, 1 otherwise.
 codeql_advanced_exception() {
@@ -101,4 +124,17 @@ codeql_uses_org_stub() {
 codeql_stub_applies() {
   [[ "$1" != "$CODEQL_STUB_WORKFLOW" ]] && return 0
   codeql_uses_org_stub "$2"
+}
+
+# codeql_reusable_ruleset <repo>
+#   Returns 0 when <repo> (bare or org-qualified) is in
+#   CODEQL_REUSABLE_RULESET_REPOS, i.e. gets CODEQL_REUSABLE_RULESET_NAME
+#   instead of code-quality; 1 otherwise.
+codeql_reusable_ruleset() {
+  local repo="${1##*/}" listed
+  [[ -n "$repo" ]] || return 1
+  for listed in ${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"}; do
+    [[ "$repo" == "$listed" ]] && return 0
+  done
+  return 1
 }

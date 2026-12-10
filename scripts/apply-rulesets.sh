@@ -51,6 +51,19 @@ set -euo pipefail
 # (`repo-required-checks`). It is created or updated from the declaration, and
 # deleted once the repo declares nothing beyond the codified contexts.
 #
+# CodeQL reusable variant (#1706): a repo on the org CodeQL reusable workflow
+# reports its CodeQL gate as `CodeQL / CodeQL`, not `CodeQL`. The repos listed in
+# CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get
+# code-quality-codeql-reusable.json (CQ_VARIANT) in place of code-quality, and
+# every other repo gets code-quality. No repo gets both:
+#   - repo modes: either name selects the right one of the pair for each repo
+#     (select_repo_files). Once that one is written, or an org ruleset of its
+#     name applies, a leftover repo-level copy of the other is deleted.
+#   - --org: the listed repos are added to code-quality's repository_name.exclude
+#     and become the variant's repository_name.include (org_cq_targeting). With an
+#     empty list, the variant is skipped and code-quality is sent as the file.
+# The variant handles declared checks and the add-on exactly like code-quality.
+#
 # Default set: with NO ruleset name, only the FLEET_RULESETS allowlist (code-quality,
 # pr-quality) is applied — NOT every *.json in the dir. standards/rulesets/ also holds
 # release-channel-tags.json (a tag ruleset protecting the reusable-hosting meta-repos'
@@ -112,6 +125,51 @@ readonly ADDON_RULESET="repo-required-checks"
 # merges exactly those declared entries, so they survive the weekly self-heal.
 # shellcheck source=lib/required-checks.sh
 . "${SCRIPT_DIR}/lib/required-checks.sh"
+
+# The repos on the org CodeQL reusable workflow (CODEQL_REUSABLE_RULESET_REPOS,
+# codeql_reusable_ruleset) and the name of the ruleset they get (#1706).
+# shellcheck source=lib/codeql-advanced.sh
+. "${SCRIPT_DIR}/lib/codeql-advanced.sh"
+
+# code-quality for the repos in CODEQL_REUSABLE_RULESET_REPOS: the same ruleset,
+# except that it requires `CodeQL / CodeQL` instead of `CodeQL`.
+readonly CQ_VARIANT="$CODEQL_REUSABLE_RULESET_NAME"
+
+# is_code_quality <name> — succeed for code-quality and its variant, the two
+# rulesets that carry a repo's declared checks.
+is_code_quality() {
+  [[ "$1" = "code-quality" || "$1" = "$CQ_VARIANT" ]]
+}
+
+# cq_sibling <name> — echo the other ruleset of the code-quality pair; fail for
+# any other name.
+cq_sibling() {
+  case "$1" in
+    code-quality)   printf '%s' "$CQ_VARIANT" ;;
+    "$CQ_VARIANT")  printf 'code-quality' ;;
+    *) return 1 ;;
+  esac
+}
+
+# select_repo_files <repo> <file...> — print the ruleset files to apply to <repo>,
+# one per line. code-quality.json and the variant's file both stand for "the
+# code-quality ruleset": a repo in CODEQL_REUSABLE_RULESET_REPOS gets the
+# variant, any other repo gets code-quality. Duplicates are dropped.
+select_repo_files() {
+  local repo="$1" want drop f seen=$'\n'
+  shift
+  if codeql_reusable_ruleset "$repo"; then
+    want="$CQ_VARIANT"; drop="code-quality"
+  else
+    want="code-quality"; drop="$CQ_VARIANT"
+  fi
+  for f in "$@"; do
+    [[ "$(basename "$f" .json)" = "$drop" ]] && f="$(dirname "$f")/${want}.json"
+    [[ "$seen" == *$'\n'"$f"$'\n'* ]] && continue
+    seen+="$f"$'\n'
+    printf '%s\n' "$f"
+  done
+}
 
 # read_declared_checks <repo> — echo the repo's declared extra required checks
 # (compact JSON array, `[]` when the repo declares none). Fail closed: an
@@ -202,7 +260,7 @@ apply_one() {
   # code-quality carries the repo's declared extra checks (#1410); read them before
   # any write so an unreadable declaration stops the update instead of dropping them.
   local declared='[]'
-  if [[ "$name" = "code-quality" ]]; then
+  if is_code_quality "$name"; then
     declared="$(read_declared_checks "$repo")" || {
       echo "::error::not applying ruleset '${name}' on ${repo}, so its declared required checks are not dropped" >&2
       return 1
@@ -214,32 +272,44 @@ apply_one() {
   else
     write_repo_ruleset "$repo" "$file" "$name" "$id" "$declared" || return 1
   fi
-  if [[ "$name" = "code-quality" ]]; then
+  if is_code_quality "$name"; then
+    # The right one of the pair is now in place (written above, or applied by
+    # the org), so a repo-level copy of the other one goes (#1706).
+    local sibling listed="is not"
+    sibling="$(cq_sibling "$name")"
+    codeql_reusable_ruleset "$repo" && listed="is"
+    delete_repo_ruleset "$repo" "$sibling" \
+      "${repo} ${listed} in CODEQL_REUSABLE_RULESET_REPOS, so '${name}' replaces it" || return 1
     if [[ "$owned" = true ]]; then
       apply_addon "$repo" "$file" "$declared" || return 1
     else
       # The org ruleset no longer owns code-quality (e.g. rollback): a leftover
       # add-on would keep stale required checks blocking PRs, so remove it.
-      local addon_id addon_rc=0
-      addon_id="$(ruleset_id_by_name "$repo" "$ADDON_RULESET")" && addon_rc=0 || addon_rc=$?
-      if [[ "$addon_rc" -ne 0 ]]; then
-        echo "::error::failed to resolve ruleset ID for '${ADDON_RULESET}' on ${repo}" >&2
-        return "$addon_rc"
-      fi
-      if [[ -n "$addon_id" ]]; then
-        echo "  delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}: the org no longer owns code-quality"
-        if [[ "$DRY_RUN" = "true" ]]; then
-          echo "    [dry-run] DELETE repos/${repo}/rulesets/${addon_id}"
-        else
-          gh api --method DELETE "repos/${repo}/rulesets/${addon_id}" >/dev/null || {
-            echo "::error::failed to delete ruleset '${ADDON_RULESET}' (id ${addon_id}) on ${repo}" >&2
-            return 1
-          }
-        fi
-      fi
+      delete_repo_ruleset "$repo" "$ADDON_RULESET" "the org no longer owns ${name}" || return 1
     fi
   fi
   return 0
+}
+
+# delete_repo_ruleset <repo> <name> <reason> — delete the repo-level ruleset of
+# that name, if there is one. Fails when the list cannot be read.
+delete_repo_ruleset() {
+  local repo="$1" name="$2" reason="$3" id rc=0
+  id="$(ruleset_id_by_name "$repo" "$name")" && rc=0 || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "::error::failed to resolve ruleset ID for '${name}' on ${repo}" >&2
+    return "$rc"
+  fi
+  [[ -n "$id" ]] || return 0
+  echo "  delete ruleset '${name}' (id ${id}) on ${repo}: ${reason}"
+  if [[ "$DRY_RUN" = "true" ]]; then
+    echo "    [dry-run] DELETE repos/${repo}/rulesets/${id}"
+    return 0
+  fi
+  gh api --method DELETE "repos/${repo}/rulesets/${id}" >/dev/null || {
+    echo "::error::failed to delete ruleset '${name}' (id ${id}) on ${repo}" >&2
+    return 1
+  }
 }
 
 # write_repo_ruleset <repo> <json_file> <name> <id|""> <declared_checks_json> —
@@ -408,13 +478,18 @@ repo_payload() {
     'if (.conditions | type) == "object" then .conditions |= with_entries(select(.key as $x | $k | index($x) | not)) else . end' "$1"
 }
 
-# apply_repo <repo> <file...> — apply each ruleset file to one repo.
+# apply_repo <repo> <file...> — apply each ruleset file to one repo, with the
+# code-quality pair resolved for that repo (select_repo_files).
 apply_repo() {
   local repo="$1"; shift
   echo "[apply-rulesets] repo=${repo} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
-  local file rc=0 tmp
+  local file rc=0 tmp selected=()
+  mapfile -t selected < <(select_repo_files "$repo" "$@")
+  if codeql_reusable_ruleset "$repo" && [[ " ${selected[*]##*/} " == *" ${CQ_VARIANT}.json "* ]]; then
+    echo "  ${repo} is in CODEQL_REUSABLE_RULESET_REPOS: applying '${CQ_VARIANT}' instead of 'code-quality'"
+  fi
   tmp="$(mktemp -d)"
-  for file in "$@"; do
+  for file in "${selected[@]}"; do
     # apply_one works from the repo-level form of the file (repository targeting
     # stripped), so the repo modes send what they sent before #1667.
     repo_payload "$file" > "${tmp}/$(basename "$file")" || {
@@ -440,6 +515,23 @@ org_payload() {
     echo "::error::${file} has no repository targeting (conditions.repository_name, repository_property or repository_id); not applying it as an org ruleset" >&2
     return 1
   }
+}
+
+# org_cq_targeting <name> <payload> — echo the org payload (compact JSON) with the
+# repos in CODEQL_REUSABLE_RULESET_REPOS moved from code-quality to its variant
+# (#1706): added to code-quality's repository_name.exclude, and set as the
+# variant's repository_name.include. Any other ruleset is echoed unchanged.
+org_cq_targeting() {
+  local name="$1" payload="$2" listed
+  listed="$(jq -cn '$ARGS.positional' --args ${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"})" || return 1
+  case "$name" in
+    code-quality)
+      jq -c --argjson l "$listed" \
+        '.conditions.repository_name.exclude |= ((. // []) as $e | $e + ($l - $e))' <<< "$payload" ;;
+    "$CQ_VARIANT")
+      jq -c --argjson l "$listed" '.conditions.repository_name.include = $l' <<< "$payload" ;;
+    *) printf '%s\n' "$payload" ;;
+  esac
 }
 
 # org_ruleset_id_by_name <name> — echo the id of the org's own ruleset of that name,
@@ -469,6 +561,10 @@ apply_org_one() {
   name="$(jq -r '.name' "$file")"
   [[ -n "$name" && "$name" != "null" ]] || { echo "::error::$file has no .name" >&2; return 1; }
   payload="$(org_payload "$file")" || return 1
+  payload="$(org_cq_targeting "$name" "$payload")" || {
+    echo "::error::failed to set the repository targeting of org ruleset '${name}'" >&2
+    return 1
+  }
   id="$(org_ruleset_id_by_name "$name")" && id_rc=0 || id_rc=$?
   if [[ "$id_rc" -ne 0 ]]; then
     echo "::error::failed to resolve org ruleset ID for '${name}' in ${ORG}" >&2
@@ -618,6 +714,26 @@ main() {
   [[ "${#files[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
 
   if [[ "$org" = true ]]; then
+    # The variant targets exactly the listed repos (org_cq_targeting): with none
+    # listed it would target nothing, so it is not applied (#1706).
+    local kept=() f has_cq=false has_variant=false
+    for f in "${files[@]}"; do
+      case "$(basename "$f" .json)" in
+        "$CQ_VARIANT")
+          if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -eq 0 ]]; then
+            echo "  skip org ruleset '${CQ_VARIANT}': CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) is empty, so no repo is on it"
+            continue
+          fi
+          has_variant=true ;;
+        code-quality) has_cq=true ;;
+      esac
+      kept+=("$f")
+    done
+    if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -gt 0 ]] && [[ "$has_cq" != "$has_variant" ]]; then
+      echo "::warning::apply 'code-quality' and '${CQ_VARIANT}' together: one moves the CODEQL_REUSABLE_RULESET_REPOS repos out and the other moves them in, so applying one alone leaves those repos with both or neither"
+    fi
+    [[ "${#kept[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
+    files=("${kept[@]}")
     apply_org "${files[@]}" || { echo "::error::failed to apply one or more org rulesets in ${ORG}" >&2; return 1; }
     echo "[apply-rulesets] done (${#files[@]} org ruleset(s))"
     return 0
