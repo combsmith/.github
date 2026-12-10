@@ -19,6 +19,9 @@
 # Required checks: on a pull request, the code-scanning results check `CodeQL`
 # (posted for every CodeQL upload) satisfies the ruleset's `CodeQL` context, and
 # the results feed its `code_scanning` rule under the tool name `CodeQL`.
+# The final job here is named `CodeQL` and the caller stub's job is named
+# `CodeQL`, so this gate reports as `CodeQL / CodeQL` (maintainer decision
+# 2026-12-10, #1689); an adopting repo's ruleset requires that context.
 # Categories are `/language:<id>`, as default setup used, so the cut-over
 # repo's existing alerts carry on rather than being duplicated.
 #
@@ -140,7 +143,7 @@ jobs:
         run: bash .codeql-tooling/scripts/codeql-install-model-pack.sh .codeql-tooling "${GITHUB_WORKSPACE}"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -150,7 +153,7 @@ jobs:
       # `build-mode: autobuild` (Go, Kotlin) builds inside the analyze step; no
       # separate autobuild step is needed.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           # Default setup's category, so alert history carries over the cut-over.
           category: /language:${{ matrix.language }}

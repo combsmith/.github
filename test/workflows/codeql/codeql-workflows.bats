@@ -77,6 +77,80 @@ steps_of() { yq -o=json -I=0 ".jobs[\"$1\"].steps" "$REUSABLE"; }
   done
 }
 
+# #1689 AC 5: run the guard the way the reusable does — the step's own `run`
+# script with WORKFLOW_SHA set as `job.workflow_sha` would set it — not a grep.
+@test "reusable: the job.workflow_sha guard accepts only a full lowercase commit SHA, in every job" {
+  local job script v
+  for job in detect analyze CodeQL; do
+    [ "$(steps_of "$job" | jq -r '.[0].env.WORKFLOW_SHA')" = '${{ job.workflow_sha }}' ] \
+      || { echo "$job: first step does not read job.workflow_sha"; return 1; }
+    script="$(steps_of "$job" | jq -r '.[0].run')"
+    run env WORKFLOW_SHA=0123456789abcdef0123456789abcdef01234567 bash -e -c "$script"
+    [ "$status" -eq 0 ] || { echo "$job: rejected a commit SHA: $output"; return 1; }
+    # Empty (an unresolved expression), short, uppercase, a channel tag, a branch,
+    # an unexpanded expression and a SHA with trailing text all fail closed.
+    for v in "" 0123456 0123456789ABCDEF0123456789ABCDEF01234567 codeql/v1-stable main \
+             '${{ job.workflow_sha }}' "0123456789abcdef0123456789abcdef01234567 x" \
+             0123456789abcdef0123456789abcdef012345678; do
+      run env WORKFLOW_SHA="$v" bash -e -c "$script"
+      [ "$status" -ne 0 ] || { echo "$job: accepted WORKFLOW_SHA='$v'"; return 1; }
+      [[ "$output" == *"::error::"* ]] || { echo "$job: no ::error:: for '$v'"; return 1; }
+    done
+  done
+}
+
+# #1689 AC 4/5: Dependabot (github-actions, directory "/") tracks an action pin by
+# the release tag in its trailing comment. A CodeQL *bundle* tag
+# (codeql-bundle-v2.x) is not an action release, so such a pin is never bumped.
+@test "reusable: github/codeql-action steps share one SHA annotated with an action release tag" {
+  local pins
+  pins="$(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/' "$REUSABLE")"
+  [ -n "$pins" ]
+  local bad
+  bad="$(grep -vE 'github/codeql-action/(init|analyze)@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$pins" || true)"
+  [ -z "$bad" ] || { echo "not SHA + '# vX.Y.Z': $bad"; return 1; }
+  [ "$(sed -E 's/.*@([0-9a-f]{40}) # (v[0-9.]+)$/\1 \2/' <<< "$pins" | sort -u | wc -l)" -eq 1 ]
+}
+
+@test "fixture workflow: proves the exception on the reusable's own codeql-action commit" {
+  local want got
+  want="$(grep -Eo 'github/codeql-action/[a-z-]+@[0-9a-f]{40} # v[0-9.]+' "$REUSABLE" | sed 's#.*@##' | sort -u)"
+  got="$(grep -Eo 'github/codeql-action/[a-z-]+@[0-9a-f]{40}.*' "$FIXTURE_WF" | sed 's#.*@##' | sort -u)"
+  [ -n "$want" ] && [ "$got" = "$want" ] || { echo "reusable: $want / fixture: $got"; return 1; }
+}
+
+# The CI step that checks the pin against the GitHub API, run against a fake gh.
+@test "ci: the codeql-action pin check accepts the tag's commit and rejects a mismatch" {
+  local tests_wf="$REPO_ROOT/.github/workflows/codeql-advanced-tests.yml"
+  local script work="$BATS_TEST_TMPDIR/pin" bin="$BATS_TEST_TMPDIR/pinbin"
+  script="$(yq -r '.jobs[].steps[] | select(.name == "Verify the codeql-action pin against its release tag") | .run' "$tests_wf")"
+  [ -n "$script" ] && [ "$script" != "null" ]
+  mkdir -p "$work/.github/workflows" "$bin"
+  local sha tag
+  sha="$(grep -Eo 'github/codeql-action/init@[0-9a-f]{40}' "$REUSABLE" | head -1 | sed 's#.*@##')"
+  tag="$(grep -E 'github/codeql-action/init@' "$REUSABLE" | head -1 | sed -E 's/.*# (v[0-9.]+)$/\1/')"
+  cp "$REUSABLE" "$work/.github/workflows/codeql-reusable.yml"
+  cp "$FIXTURE_WF" "$work/.github/workflows/codeql-trusted-owner-tests.yml"
+  # The fake API resolves the tag to $TAG_COMMIT and knows only that commit.
+  cat > "$bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  "api repos/github/codeql-action/commits/${TAG}"*) echo "$TAG_COMMIT" ;;
+  "api repos/github/codeql-action/commits/${TAG_COMMIT}"*) echo "$TAG_COMMIT" ;;
+  *) echo "gh: not found: $*" >&2; exit 1 ;;
+esac
+GH
+  chmod +x "$bin/gh"
+  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT="$sha" bash -e -c "cd '$work' && $script"
+  [ "$status" -eq 0 ] || { echo "rejected the matching commit: $output"; return 1; }
+  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT=ffffffffffffffffffffffffffffffffffffffff bash -e -c "cd '$work' && $script"
+  [ "$status" -ne 0 ] || { echo "accepted a pin whose tag resolves elsewhere"; return 1; }
+  # An unannotated pin cannot be checked, so it fails closed.
+  sed -i -E 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1/' "$work/.github/workflows/codeql-reusable.yml"
+  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT="$sha" bash -e -c "cd '$work' && $script"
+  [ "$status" -ne 0 ] || { echo "accepted an unannotated pin"; return 1; }
+}
+
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {
   [ "$(yq -r '.jobs.detect.outputs.matrix' "$REUSABLE")" = '${{ steps.languages.outputs.matrix }}' ]
   steps_of detect | jq -e '.[] | select(.id == "languages") | .run | test("codeql-languages\\.sh")' > /dev/null
@@ -154,6 +228,14 @@ GH
   [ -f "$TEMPLATE" ]
   grep -qE '^    uses: combsmith/\.github/\.github/workflows/codeql-reusable\.yml@codeql/v1-stable  # NOSONAR\(githubactions:S7637\) first-party channel ref$' "$TEMPLATE"
   [ "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses:' "$TEMPLATE")" -eq 1 ]
+}
+
+# Maintainer decision 2026-12-10 (#1689): the caller job is named `CodeQL` and
+# the reusable's final job is `CodeQL`, so the check context is `CodeQL / CodeQL`.
+@test "stub: the caller job is named CodeQL, so the gate reports as 'CodeQL / CodeQL'" {
+  [ "$(yq -r '.jobs.codeql.name' "$TEMPLATE")" = "CodeQL" ]
+  [ "$(yq -r '.jobs.CodeQL.name' "$REUSABLE")" = "CodeQL" ]
+  grep -qF 'CodeQL / CodeQL' "$TEMPLATE"
 }
 
 @test "stub: forwards no inputs and no secrets (channel-skew guardrail)" {

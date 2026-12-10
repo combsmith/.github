@@ -36,8 +36,9 @@ The options for scoping the exception:
 
 `UnpinnedActionsTag.ql` skips any `uses:` whose owner is in the extensible
 predicate `trustedActionsOwnerDataModel` (`codeql/actions-all` 0.4.3 and later,
-first shipped in CodeQL CLI 2.20.5). The CodeQL Action commit the org pins (tag
-`codeql-bundle-v2.27.0`) defaults to CLI 2.26.4, well past that. The default data trusts
+first shipped in CodeQL CLI 2.20.5). The CodeQL Action commit the org pins
+(release `v4.39.6`, annotated with that action tag so Dependabot bumps it, #1689)
+defaults to CLI 2.27.6, well past that. The default data trusts
 `actions`, `github` and `advanced-security`. GitHub documents adding an owner
 through a model pack. Model packs under `.github/codeql/extensions/` of the
 checkout are picked up automatically by both default and advanced setup.
@@ -108,8 +109,9 @@ checkout are picked up automatically by both default and advanced setup.
   post-filter. They run the default suite, so the filter has nothing to drop
   today. Moving them to the model pack is optional and not part of this change.
 - The ruleset's `CodeQL` context on a pull request is met by the code-scanning
-  results check that every CodeQL upload posts. The stub's own gate job reports
-  as `codeql / CodeQL`. A stub consumer that later adopts a merge queue needs the
+  results check that every CodeQL upload posts. The stub's caller job is named
+  `CodeQL`, so its gate reports as `CodeQL / CodeQL` (maintainer decision
+  2026-12-10, #1689). A stub consumer that later adopts a merge queue needs the
   bare `CodeQL` context on `merge_group`, as the meta-repos do.
 
 ## Follow-up
