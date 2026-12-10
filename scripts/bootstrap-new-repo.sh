@@ -437,7 +437,7 @@ _codeql_register_advanced() {
   # $(...) above dropped each file's final newline; it is restored on write.
   branch="codeql-advanced/${name}"
   local title="chore: list ${name} for CodeQL advanced setup"
-  local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub, and bootstrap attached it to the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
+  local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub. Bootstrap then attaches the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off) and verifies it; until that is confirmed, treat the attachment as pending (the compliance audit flags a listed repo that is not attached). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
   if [[ "$new_list" != "$list" ]]; then
     _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" "$title" "$body" || return 1
     changed=1
@@ -475,16 +475,21 @@ _codeql_attach_advanced_config() {
   gh api --method POST "orgs/${owner}/code-security/configurations/${cfg_id}/attach" \
     -f scope=selected -F "selected_repository_ids[]=${repo_id}" --silent 2>/dev/null \
     || { echo "::error::cannot attach \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo}" >&2; return 1; }
-  # The attach call is asynchronous (202 Accepted): wait, bounded, until default
-  # setup actually reports not-configured, and fail visibly otherwise.
-  local tries="${CODEQL_ATTACH_POLL_TRIES:-30}" delay="${CODEQL_ATTACH_POLL_SLEEP:-5}" i state=""
+  # The attach call is asynchronous (202 Accepted): wait, bounded, until the
+  # configuration reports this repo `enforced` AND default setup reports
+  # not-configured (standards/advanced-security.md § attachment status), and fail
+  # visibly otherwise. Default setup alone is not enough: a repo already on
+  # not-configured passes it while the attach is still pending.
+  local tries="${CODEQL_ATTACH_POLL_TRIES:-30}" delay="${CODEQL_ATTACH_POLL_SLEEP:-5}" i state="" att_status=""
   for ((i = 1; i <= tries; i++)); do
+    att_status="$(gh api "orgs/${owner}/code-security/configurations/${cfg_id}/repositories" --paginate 2>/dev/null \
+      | jq -r --argjson id "$repo_id" '.[]? | select(.repository.id == $id) | .status' 2>/dev/null | head -1 || true)"
     state="$(gh api "repos/${repo}/code-scanning/default-setup" --jq '.state' 2>/dev/null || true)"
-    [[ "$state" == "not-configured" ]] && break
+    [[ "$att_status" == "enforced" && "$state" == "not-configured" ]] && break
     sleep "$delay"
   done
-  if [[ "$state" != "not-configured" ]]; then
-    echo "::error::attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo} but default setup still reports '${state:-unknown}' after $((tries * delay))s" >&2
+  if [[ "$att_status" != "enforced" || "$state" != "not-configured" ]]; then
+    echo "::error::attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo} but after $((tries * delay))s the attachment status is '${att_status:-unknown}' (want enforced) and default setup still reports '${state:-unknown}' (want not-configured)" >&2
     return 1
   fi
   echo "  [codeql] attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" (default setup off) to ${repo}"
@@ -545,6 +550,13 @@ step_codeql_stub() {
   if codeql_advanced_exception "${repo#*/}"; then
     if [[ "$CODEQL_SETUP" = "default" ]]; then
       echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
+      return 1
+    fi
+    # Attaching turns default setup off; with no stub there would be no CodeQL
+    # analysis at all. Verify the workflow first and leave default setup alone.
+    sha="$(_contents_sha "$repo" "$path")" || return 1
+    if [[ -z "$sha" ]]; then
+      echo "::error::${repo} is on the advanced list but has no ${path}; not attaching the advanced configuration (it would switch default setup off and leave no CodeQL analysis) — add the stub first" >&2
       return 1
     fi
     echo "  [codeql] ${repo} is on the advanced list — keeping its stub"

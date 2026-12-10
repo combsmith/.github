@@ -22,6 +22,7 @@ echo "$*" >> "$GH_LOG"
 case "$*" in
   *"code-security/configurations/"*"/attach"*) exit 0 ;;
   *"code-scanning/default-setup"*) echo "${DS_STATE:-not-configured}" ;;
+  *"code-security/configurations/"*"/repositories"*) echo "[{\"status\":\"${ATT_STATUS:-enforced}\",\"repository\":{\"id\":9001}}]" ;;
   *"code-security/configurations"*)
     if [ "${NO_ADV_CONFIG:-0}" = 1 ]; then
       echo '[{"id":17,"name":"GitHub recommended"}]'
@@ -106,6 +107,18 @@ _put_content() {
   DS_STATE=configured CODEQL_ATTACH_POLL_TRIES=2 CODEQL_ATTACH_POLL_SLEEP=0 run_step combsmith/new-thing
   [ "$status" -ne 0 ]
   [[ "$output" == *"default setup still reports 'configured'"* ]]
+}
+
+@test "advanced: fails visibly when the attachment never reports enforced" {
+  ATT_STATUS=attaching CODEQL_ATTACH_POLL_TRIES=2 CODEQL_ATTACH_POLL_SLEEP=0 run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"attachment status is 'attaching'"* ]]
+}
+
+@test "advanced: a listed repo without a codeql.yml fails and is not attached" {
+  HAS_STUB=0 run_step combsmith/worldchest
+  [ "$status" -ne 0 ]
+  ! grep -q "/attach" "$GH_LOG"
 }
 
 @test "advanced: a repo already on the list keeps its stub and only gets the configuration" {

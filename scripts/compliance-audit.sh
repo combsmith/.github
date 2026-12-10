@@ -2232,6 +2232,8 @@ check_codeql_security_configuration() {
   if [[ "$api_ok" -ne 0 ]]; then
     if [[ "$raw_response" == *"HTTP 403"* || "$raw_response" == *'"status":"403"'* ]]; then
       info "  Code security configuration not readable for $repo — audit token lacks required permissions (403)"
+      # Keep any open missing/unlisted finding open: the check did not run.
+      mark_checks_inconclusive "$repo" "codeql-advanced-config-*"
       return 0
     elif ! response_is_http_404 "$raw_response"; then
       info "  Code security configuration not readable for $repo — marking the repo inconclusive"
