@@ -392,7 +392,11 @@ _codeql_listed() {
   codeql_advanced_exception "$name" && return 0
   list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")"
   [[ -n "$list" ]] || return 1
-  printf '%s\n' "$list" | grep -qE "^[[:space:]]*\"${name}\"[[:space:]]*(#.*)?$"
+  # Literal comparison (awk -v, not a regex): names may contain `.`.
+  printf '%s\n' "$list" | awk -v repo="$name" '
+    { sub(/[[:space:]]*#.*$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+    $0 == "\"" repo "\"" { found = 1 }
+    END { exit !found }'
 }
 
 # _codeql_list_add <repo-name> — read codeql-advanced.sh on stdin and print it with
