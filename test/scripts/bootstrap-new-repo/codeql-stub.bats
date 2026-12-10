@@ -21,6 +21,7 @@ setup() {
 echo "$*" >> "$GH_LOG"
 case "$*" in
   *"code-security/configurations/"*"/attach"*) exit 0 ;;
+  *"code-scanning/default-setup"*) echo "${DS_STATE:-not-configured}" ;;
   *"code-security/configurations"*)
     if [ "${NO_ADV_CONFIG:-0}" = 1 ]; then
       echo '[{"id":17,"name":"GitHub recommended"}]'
@@ -99,6 +100,12 @@ _put_content() {
   [ "$status" -eq 0 ]
   grep -q "orgs/combsmith/code-security/configurations/42/attach" "$GH_LOG"
   grep -q "selected_repository_ids\[\]=9001" "$GH_LOG"
+}
+
+@test "advanced: fails visibly when default setup never reports not-configured after the attach" {
+  DS_STATE=configured CODEQL_ATTACH_POLL_TRIES=2 CODEQL_ATTACH_POLL_SLEEP=0 run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"default setup still reports 'configured'"* ]]
 }
 
 @test "advanced: a repo already on the list keeps its stub and only gets the configuration" {

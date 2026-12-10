@@ -475,6 +475,18 @@ _codeql_attach_advanced_config() {
   gh api --method POST "orgs/${owner}/code-security/configurations/${cfg_id}/attach" \
     -f scope=selected -F "selected_repository_ids[]=${repo_id}" --silent 2>/dev/null \
     || { echo "::error::cannot attach \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo}" >&2; return 1; }
+  # The attach call is asynchronous (202 Accepted): wait, bounded, until default
+  # setup actually reports not-configured, and fail visibly otherwise.
+  local tries="${CODEQL_ATTACH_POLL_TRIES:-30}" delay="${CODEQL_ATTACH_POLL_SLEEP:-5}" i state=""
+  for ((i = 1; i <= tries; i++)); do
+    state="$(gh api "repos/${repo}/code-scanning/default-setup" --jq '.state' 2>/dev/null || true)"
+    [[ "$state" == "not-configured" ]] && break
+    sleep "$delay"
+  done
+  if [[ "$state" != "not-configured" ]]; then
+    echo "::error::attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo} but default setup still reports '${state:-unknown}' after $((tries * delay))s" >&2
+    return 1
+  fi
   echo "  [codeql] attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" (default setup off) to ${repo}"
 }
 
