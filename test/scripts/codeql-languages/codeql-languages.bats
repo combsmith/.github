@@ -152,3 +152,16 @@ build_mode_of() { jq -r --arg l "$2" '.[] | select(.language == $l) | .["build-m
   run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$BATS_TEST_TMPDIR/empty"
   [ "$output" = '[{"language":"actions","build-mode":"none"}]' ]
 }
+
+@test "tree: upper-case and c++ source suffixes keep C++ (.C, .c++)" {
+  local tree="$BATS_TEST_TMPDIR/tree3"
+  mkdir -p "$tree"
+  touch "$tree/main.C"
+  echo '{"C++": 100}' > "$BATS_TEST_TMPDIR/langs.json"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"language":"c-cpp"'* ]]
+  rm "$tree/main.C"; touch "$tree/main.c++"
+  run bash "${BATS_TEST_DIRNAME}/../../../scripts/codeql-languages.sh" "$BATS_TEST_TMPDIR/langs.json" "$tree"
+  [[ "$output" == *'"language":"c-cpp"'* ]]
+}

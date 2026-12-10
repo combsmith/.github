@@ -612,8 +612,8 @@ main() {
 
   if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi
-  if ! step_codeql_stub "$repo"; then fail_summary "$repo" "codeql-stub"; return 1; fi
   if ! step_rulesets "$repo"; then fail_summary "$repo" "rulesets"; return 1; fi
+  if ! step_codeql_stub "$repo"; then fail_summary "$repo" "codeql-stub"; return 1; fi
   if ! step_labels "$repo"; then fail_summary "$repo" "labels"; return 1; fi
   if ! step_codeowners "$repo"; then fail_summary "$repo" "codeowners"; return 1; fi
   if ! step_gitignore "$repo"; then fail_summary "$repo" "gitignore"; return 1; fi

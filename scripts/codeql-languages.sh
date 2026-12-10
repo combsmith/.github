@@ -37,9 +37,9 @@ die() {
 tree_languages() {
   local dir="$1" exts
   exts="$(find "$dir" \( -name .git -o -name node_modules -o -name .codeql-tooling -o -name vendor \) -prune -o -type f -name '*.*' -print 2> /dev/null \
-    | sed -E 's/.*\.([^./]+)$/\1/' | sort -u)"
+    | sed -E 's/.*\.([^./]+)$/\1/' | tr 'A-Z' 'a-z' | sort -u)"
   jq -Rn -c '
-    {c:"C", h:"C", cpp:"C++", cc:"C++", cxx:"C++", hpp:"C++", cs:"C#", go:"Go",
+    {c:"C", h:"C", cpp:"C++", cc:"C++", cxx:"C++", hpp:"C++", "c++":"C++", "h++":"C++", hh:"C++", hxx:"C++", cp:"C++", tpp:"C++", ipp:"C++", cs:"C#", go:"Go",
      java:"Java", kt:"Kotlin", kts:"Kotlin", js:"JavaScript", jsx:"JavaScript",
      mjs:"JavaScript", cjs:"JavaScript", ts:"TypeScript", tsx:"TSX", vue:"Vue",
      py:"Python", rb:"Ruby", rs:"Rust", swift:"Swift"} as $map
