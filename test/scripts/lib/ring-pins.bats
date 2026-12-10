@@ -36,12 +36,29 @@ setup() {
 @test "ring_tier_for_repo: TalkTerm/.github/.github-private are agent-invariant (#1092 AC4)" {
   local a
   for a in $(jq -r '(.agents // {}) | keys[]?' "${REPO_ROOT}/standards/canary-rings.json"); do
+    # #1696: codeql's rings hold only its stub consumers (scripts/lib/codeql-advanced.sh);
+    # none of these three repos runs the CodeQL stub. Asserted in its own test below.
+    [ "$a" = "codeql" ] && continue
     [ "$(ring_tier_for_repo "$a" TalkTerm)" = "ring1" ]
     [ "$(ring_tier_for_repo "$a" .github)" = "ring0" ]
     # #1594: dev-lead's pin_overrides moves its host's own stub to ring0 (SC2, #503).
     [ "$a" = "dev-lead" ] && continue
     [ "$(ring_tier_for_repo "$a" .github-private)" = "next" ]
   done
+}
+
+# #1696 — codeql's rings name only CodeQL stub consumers. The usual canaries run an
+# inline CodeQL workflow (.github, .github-private) or default setup (TalkTerm), so
+# they never execute the candidate and would stall the gate.
+@test "ring_tier_for_repo: codeql rings are its stub consumers, not the usual canaries (#1696)" {
+  [ "$(ring_tier_for_repo codeql incubator)" = "next" ]
+  [ "$(ring_tier_for_repo codeql worldchest)" = "ring0" ]
+  [ "$(ring_tier_for_repo codeql empower-personal-dashboard)" = "ring1" ]
+  [ "$(ring_tier_for_repo codeql broodminder-data)" = "stable" ]
+  [ "$(ring_tier_for_repo codeql repo-template)" = "stable" ]
+  # Non-consumers fall to the wildcard; the sweep never deploys the stub to them anyway.
+  [ "$(ring_tier_for_repo codeql .github-private)" = "stable" ]
+  [ "$(ring_tier_for_repo codeql TalkTerm)" = "stable" ]
 }
 
 # #1594 — per-agent pin_overrides. Safe Release SC2 (#503) requires dev-lead's host
@@ -127,6 +144,8 @@ _override_fixture() {  # <name> <pin_overrides-json>
                   broodly ContentTwin google-app-scripts some-unlisted-repo)
   for a in $(jq -r '(.agents // {}) | keys[]?' "${REPO_ROOT}/standards/canary-rings.json"); do
     [ "$a" = "apply-repo-settings" ] && continue
+    # #1696: codeql's rings are its stub consumers, not the usual canaries (own test above).
+    [ "$a" = "codeql" ] && continue
     for repo in "${repos[@]}"; do
       # #1594: dev-lead's pin_overrides pins its host's own stub to ring0 (SC2, #503) —
       # an intended PIN difference, asserted in its own test below.
