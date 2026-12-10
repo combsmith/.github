@@ -138,7 +138,7 @@ are defined in `.github/standards/rulesets/`.
 See the repo-boundary rule in [`AGENTS.md`](../AGENTS.md).
 
 **The sanctioned default-branch rulesets are `pr-quality` and `code-quality`, plus the
-targeted `duplicate-decl-gate` / `nosonar-marker-gate` and the per-repo
+targeted `duplicate-decl-gate` and the per-repo
 `repo-required-checks` add-on** (see [Repo-declared required checks](#repo-declared-required-checks)).
 All except the add-on are org rulesets. Legacy
 `protect-branches` rulesets and ad-hoc `main` rulesets are deprecated: they
@@ -156,7 +156,7 @@ ruleset as legacy, because a repo admin cannot delete one. The checks an org rul
 requires count as covered.
 
 **Source of truth.** All ruleset JSONs (`pr-quality`, `code-quality`,
-`release-channel-tags`, `duplicate-decl-gate`, `nosonar-marker-gate`) live in this repo
+`release-channel-tags`, `duplicate-decl-gate`) live in this repo
 at [`standards/rulesets/`](rulesets/). `.github` owns org-wide compliance policy (see
 [`AGENTS.md`](../AGENTS.md#organization-standards) for the repo-boundary rule, codified
 in #576). Run `apply-rulesets.sh --org` (org owner token) to converge the org rulesets
@@ -173,7 +173,6 @@ can therefore add to an org ruleset but never loosen it.
 |-------------|-----------------------------------------------|
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
-| `nosonar-marker-gate` | `.github` |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
   repo's copy of the same name is deleted. `apply-rulesets.sh <repo>` (the weekly
@@ -339,7 +338,7 @@ reconciles to `code-quality.json`; keep the two in sync. All ruleset JSONs, incl
 
 #### Required Check Categories
 
-The four contexts below are the **unconditional fleet-wide required checks** codified
+The five contexts below are the **unconditional fleet-wide required checks** codified
 in `code-quality.json`. `Dev-Lead Agent` is intentionally excluded, and
 `Secret scan (gitleaks)` + `coverage` are staged (template / new repos first) — see
 the reclassification table and sequencing note that follow.
@@ -350,6 +349,7 @@ the reclassification table and sequencing note that follow.
 | **CodeQL** | ✅ Required (codified) | `CodeQL` | SAST via GitHub-managed default setup — auto-detects all supported languages (see [ci-standards.md §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup)) |
 | **AgentShield** | ✅ Required (codified) | `agent-shield / AgentShield` | Deep agent-config security scan on every PR |
 | **Dependency Audit** | ✅ Required (codified) | `dependency-audit / Audit gate` | The reusable's aggregate job: it runs on every run (`if: always()`) and fails when detection or any per-ecosystem audit job failed or was cancelled; an audit skipped because its ecosystem was not detected passes (npm and pnpm are detected by lockfile; Go, Cargo and Python by manifest: `go.mod`, `Cargo.toml`, `pyproject.toml` or `requirements.txt`). Bound to the GitHub Actions app (`integration_id` 15368), so a status posted by any other app or token cannot satisfy it. It replaced `dependency-audit / Detect ecosystems`, which passed once discovery finished whatever the scanners found, so a vulnerable dependency never blocked a merge (#1406). Do not require the per-ecosystem audit jobs themselves: GitHub treats a job skipped by its `if:` as passing, so a required scanner that never ran would still satisfy its check |
+| **NOSONAR gate** | ✅ Required (codified) | `nosonar-marker-gate / nosonar-marker-gate` | Rejects added SonarCloud suppression markers without a named rule or a reason, and added `sonar.issue.ignore.*` keys ([policy](ci-standards.md#sonarcloud-suppression-policy)). Produced by the `nosonar-marker-gate.yml` stub on every PR, push and merge-queue run, and bound to the GitHub Actions app (`integration_id` 15368). Required fleet-wide since #1671, which retired the targeted `nosonar-marker-gate` ruleset that required it on `.github` only |
 
 The following are **intentionally NOT** in `code-quality.json` today:
 

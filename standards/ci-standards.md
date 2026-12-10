@@ -49,7 +49,8 @@ trigger, permission, or concurrency surface.
 **Required-check stubs must support `merge_group`.** Any org-standard stub that
 provides a **required status check** (e.g. `agent-shield.yml` →
 `agent-shield / AgentShield`, `dependency-audit.yml` →
-`dependency-audit / Audit gate`) MUST include the **`merge_group`** event
+`dependency-audit / Audit gate`, `nosonar-marker-gate.yml` →
+`nosonar-marker-gate / nosonar-marker-gate`) MUST include the **`merge_group`** event
 in its `on:` trigger set, alongside `push`/`pull_request`:
 
 ```yaml
@@ -978,7 +979,7 @@ Decision record: [`docs/initiatives/sonarcloud-suppression-adr.md`](../docs/init
 
 | Where | What it checks | Result |
 |-------|----------------|--------|
-| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by the reusable [`nosonar-marker-gate-reusable.yml`](../.github/workflows/nosonar-marker-gate-reusable.yml) through each repo's `nosonar-marker-gate.yml` caller stub | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the required `nosonar-marker-gate / nosonar-marker-gate` check ([ruleset](rulesets/nosonar-marker-gate.json)) |
+| PR time: [`scripts/check-nosonar-markers.sh --base HEAD^1`](../scripts/check-nosonar-markers.sh), run by the reusable [`nosonar-marker-gate-reusable.yml`](../.github/workflows/nosonar-marker-gate-reusable.yml) through each repo's `nosonar-marker-gate.yml` caller stub | Only lines the change adds: each new marker, and any new `sonar.issue.ignore.*` key | Fails the required `nosonar-marker-gate / nosonar-marker-gate` check ([`code-quality` ruleset](rulesets/code-quality.json)) |
 | Org-wide: the compliance audit's `check_nosonar_markers` | Every file that mentions the keyword, in each SonarCloud-gated repo | `nosonar-marker-invalid` (warning) and `sonar-issue-ignore-deprecated` (warning) |
 
 A marker is any comment that contains the keyword, so prose comments must not
@@ -1010,11 +1011,13 @@ when `before` is unreachable).
   reusables. A change to any of the three gate scripts cuts a new candidate
   (`agent_ref_paths`).
 - The job id `nosonar-marker-gate` plus the reusable's job name give the check
-  `nosonar-marker-gate / nosonar-marker-gate`. Apply the ruleset only after the
-  workflow runs there: a required check that never reports blocks every merge.
-- `.github` calls the reusable by a local ref (ring0 dogfood). Its caller keeps a
-  transitional job that still publishes the pre-#1669 bare `nosonar-marker-gate`
-  context until the re-applied ruleset requires the new one.
+  `nosonar-marker-gate / nosonar-marker-gate`. The org `code-quality` ruleset
+  requires it on every repo it targets (#1671). It was added there only once the
+  check reported on each of them, because a required check that never reports
+  blocks every merge. That retired the targeted `nosonar-marker-gate` ruleset,
+  which required it on `.github` alone.
+- `.github` calls the reusable by a local ref (ring0 dogfood). The pre-#1669 bare
+  `nosonar-marker-gate` context is retired and must not be published again.
 - **Fleet rollout (#1670).** The stub is in `deploy-standard-workflows.sh`'s
   `DEPLOYABLE_WORKFLOWS`. The sweep pins each repo's ring-tier channel, and the
   compliance audit requires the stub (`REQUIRED_WORKFLOWS`), pin-checks it as a
