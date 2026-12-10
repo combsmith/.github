@@ -1,0 +1,8 @@
+# Trust the org's own refs in `actions/unpinned-tag`. Owner `combsmith` only:
+# see ../codeql-pack.yml and docs/initiatives/codeql-first-party-pin-exception-adr.md.
+extensions:
+  - addsTo:
+      pack: codeql/actions-all
+      extensible: trustedActionsOwnerDataModel
+    data:
+      - ["combsmith"]
