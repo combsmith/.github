@@ -840,10 +840,12 @@ Adopt a repo in this order:
 1. **Add the repo to `CODEQL_REUSABLE_RULESET_REPOS`** and merge the change.
 2. **Apply the rulesets.** An org owner runs both halves of the pair together,
    because one moves the repo out and the other moves it in:
+
    ```bash
    GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality code-quality-codeql-reusable
    GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality code-quality-codeql-reusable
    ```
+
    The dry run prints each ruleset's new targeting. The CI tokens cannot write
    org rulesets, so this step is manual. Then run
    `apply-rulesets.sh --repo combsmith/<repo> --dry-run` to see what the repo mode

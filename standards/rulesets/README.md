@@ -103,10 +103,12 @@ entry must be a CodeQL stub consumer. The applier keeps the two rulesets apart:
   files stay static, so the list is the only place a repo is named. With an empty
   list, the variant is skipped and `code-quality` is sent exactly as the file. Apply
   the two together (the applier warns if you name only one):
+
   ```bash
   GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality code-quality-codeql-reusable
   GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality code-quality-codeql-reusable
   ```
+
   This is the **org-owner step**: the CI tokens cannot write org rulesets, so a change
   to the list reaches the org rulesets only when an org owner runs it.
 - **Repo modes** treat either name as "the code-quality ruleset" and apply the right
