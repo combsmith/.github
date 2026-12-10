@@ -10,7 +10,8 @@
 #   - agent-shield.yml       → required check `agent-shield / AgentShield`
 #   - dependency-audit.yml   → required check `dependency-audit / Audit gate`
 #   - nosonar-marker-gate.yml → required check
-#                              `nosonar-marker-gate / nosonar-marker-gate` (#1669)
+#                              `nosonar-marker-gate / nosonar-marker-gate` (#1669),
+#                              required org-wide by code-quality (#1671)
 #
 # Consumer repos may NOT add `merge_group` themselves (the stubs forbid editing
 # trigger events), so the trigger belongs in the template. This guard fails in CI
