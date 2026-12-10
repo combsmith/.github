@@ -48,6 +48,9 @@ set -euo pipefail
 #   STANDARDS_REPO   repo holding the cross-repo ring-pins.sh (default combsmith/.github).
 #   RING_PINS_PATH   ring-pins.sh path within STANDARDS_REPO (default scripts/lib/ring-pins.sh).
 #   CODEQL_SETUP     advanced | default — same as --codeql (default advanced).
+#   CODEQL_DEFAULT_SETUP_POLL_TRIES / CODEQL_DEFAULT_SETUP_POLL_SLEEP
+#                    bound the wait for default setup to report not-configured
+#                    (default 30 tries, 5s apart).
 #
 # Args:
 #   --ring <stable|ring1|ring0|next>   release ring to confirm (default stable).
@@ -55,16 +58,16 @@ set -euo pipefail
 #   --codeql <advanced|default>        what to do with the codeql.yml stub inherited
 #                                      from repo-template (default advanced, #1701):
 #                                      advanced — PR adding the repo to the advanced
-#                                      list in STANDARDS_REPO + attach the advanced
-#                                      code-security configuration (default setup off);
+#                                      list in STANDARDS_REPO + switch CodeQL default
+#                                      setup off (the attached code-security
+#                                      configuration must allow advanced setup);
 #                                      default  — opt out: PR removing the stub.
 #
 # Test seams: APPLY_REPO_SETTINGS / APPLY_RULESETS override the sub-script paths.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
-# Repos approved for CodeQL advanced setup (#1696) and the advanced code-security
-# configuration they are attached to. A new repo that inherits the codeql.yml stub
+# Repos approved for CodeQL advanced setup (#1696). A new repo that inherits the codeql.yml stub
 # from repo-template joins the list (#1701) unless it opts out with --codeql default.
 # shellcheck source=scripts/lib/codeql-advanced.sh
 source "$SCRIPT_DIR/lib/codeql-advanced.sh"
@@ -437,7 +440,7 @@ _codeql_register_advanced() {
   # $(...) above dropped each file's final newline; it is restored on write.
   branch="codeql-advanced/${name}"
   local title="chore: list ${name} for CodeQL advanced setup"
-  local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub. Bootstrap then attaches the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off) and verifies it; until that is confirmed, treat the attachment as pending (the compliance audit flags a listed repo that is not attached). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
+  local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub. Bootstrap then switches the repo's CodeQL default setup off (its attached code-security configuration must allow advanced setup) and waits for it to report not-configured; if bootstrap reported an error there, finish that step by hand (standards/advanced-security.md § CodeQL advanced-setup repos). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
   if [[ "$new_list" != "$list" ]]; then
     _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" "$title" "$body" || return 1
     changed=1
@@ -454,45 +457,43 @@ _codeql_register_advanced() {
   fi
 }
 
-# _codeql_attach_advanced_config <repo> — attach the advanced code-security
-# configuration (CodeQL default setup off) to <repo>. Needs admin:org. Fails when
-# the configuration does not exist: an owner creates it once, as in
-# standards/advanced-security.md § CodeQL advanced-setup repos.
-_codeql_attach_advanced_config() {
-  local repo="$1" owner="${1%%/*}" cfg_id repo_id
+# _codeql_disable_default_setup <repo> — switch CodeQL default setup off on
+# <repo> so its codeql.yml upload is accepted. There is no separate advanced
+# code-security configuration: the org default configuration allows advanced
+# setup (code_scanning_options.allow_advanced), and on such a configuration a
+# per-repo PATCH of default setup to not-configured sticks. Refuses (without
+# touching default setup) when the attached configuration does not allow
+# advanced setup — the PATCH would not stick, or the configuration would put
+# default setup back. Needs repo admin.
+_codeql_disable_default_setup() {
+  local repo="$1" cfg="" allow=""
   if _is_dry; then
-    echo "  [dry-run] would attach the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off) to ${repo}"
+    echo "  [dry-run] would check that the code-security configuration attached to ${repo} allows advanced setup, then switch CodeQL default setup to not-configured and confirm it"
     return 0
   fi
-  cfg_id="$(gh api "orgs/${owner}/code-security/configurations" --paginate 2>/dev/null \
-    | jq -r --arg n "$CODEQL_ADVANCED_CONFIG_NAME" '.[]? | select(.name == $n) | .id' 2>/dev/null | head -1 || true)"
-  if [[ ! "$cfg_id" =~ ^[0-9]+$ ]]; then
-    echo "::error::code-security configuration \"${CODEQL_ADVANCED_CONFIG_NAME}\" not found in ${owner} — create it (standards/advanced-security.md § CodeQL advanced-setup repos) and re-run" >&2
+  cfg="$(gh api "repos/${repo}/code-security-configuration" 2>/dev/null || true)"
+  allow="$(printf '%s' "$cfg" | jq -r '.configuration.code_scanning_options.allow_advanced // false' 2>/dev/null || true)"
+  if [[ "$allow" != "true" ]]; then
+    local cfg_name
+    cfg_name="$(printf '%s' "$cfg" | jq -r '.configuration.name // "none"' 2>/dev/null || echo none)"
+    echo "::error::the code-security configuration attached to ${repo} (\"${cfg_name:-none}\") does not allow advanced setup (code_scanning_options.allow_advanced is not true); not touching default setup. An org owner must attach a configuration that allows advanced setup (the org default does) and re-run — standards/advanced-security.md § CodeQL advanced-setup repos" >&2
     return 1
   fi
-  repo_id="$(gh api "repos/${repo}" --jq .id 2>/dev/null || true)"
-  [[ "$repo_id" =~ ^[0-9]+$ ]] || { echo "::error::cannot read the id of ${repo}" >&2; return 1; }
-  gh api --method POST "orgs/${owner}/code-security/configurations/${cfg_id}/attach" \
-    -f scope=selected -F "selected_repository_ids[]=${repo_id}" --silent 2>/dev/null \
-    || { echo "::error::cannot attach \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo}" >&2; return 1; }
-  # The attach call is asynchronous (202 Accepted): wait, bounded, until the
-  # configuration reports this repo `enforced` AND default setup reports
-  # not-configured (standards/advanced-security.md § attachment status), and fail
-  # visibly otherwise. Default setup alone is not enough: a repo already on
-  # not-configured passes it while the attach is still pending.
-  local tries="${CODEQL_ATTACH_POLL_TRIES:-30}" delay="${CODEQL_ATTACH_POLL_SLEEP:-5}" i state="" att_status=""
+  gh api --method PATCH "repos/${repo}/code-scanning/default-setup" -f state=not-configured --silent 2>/dev/null \
+    || { echo "::error::cannot switch CodeQL default setup off on ${repo}" >&2; return 1; }
+  # The PATCH is asynchronous: wait, bounded, until default setup reports
+  # not-configured, and fail visibly otherwise.
+  local tries="${CODEQL_DEFAULT_SETUP_POLL_TRIES:-30}" delay="${CODEQL_DEFAULT_SETUP_POLL_SLEEP:-5}" i state=""
   for ((i = 1; i <= tries; i++)); do
-    att_status="$(gh api "orgs/${owner}/code-security/configurations/${cfg_id}/repositories" --paginate 2>/dev/null \
-      | jq -r --argjson id "$repo_id" '.[]? | select(.repository.id == $id) | .status' 2>/dev/null | head -1 || true)"
     state="$(gh api "repos/${repo}/code-scanning/default-setup" --jq '.state' 2>/dev/null || true)"
-    [[ "$att_status" == "enforced" && "$state" == "not-configured" ]] && break
+    [[ "$state" == "not-configured" ]] && break
     sleep "$delay"
   done
-  if [[ "$att_status" != "enforced" || "$state" != "not-configured" ]]; then
-    echo "::error::attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo} but after $((tries * delay))s the attachment status is '${att_status:-unknown}' (want enforced) and default setup still reports '${state:-unknown}' (want not-configured)" >&2
+  if [[ "$state" != "not-configured" ]]; then
+    echo "::error::switched CodeQL default setup off on ${repo} but after $((tries * delay))s it still reports '${state:-unknown}' (want not-configured)" >&2
     return 1
   fi
-  echo "  [codeql] attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" (default setup off) to ${repo}"
+  echo "  [codeql] CodeQL default setup is off on ${repo} (advanced setup)"
 }
 
 # _codeql_remove_stub <repo> — open a PR deleting the inherited stub (opt-out).
@@ -533,12 +534,12 @@ _codeql_remove_stub() {
 # step_codeql_stub <repo> — a repo created from repo-template inherits the org
 # CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
 # on default setup, and GitHub rejects an advanced upload while default setup is
-# on, so its CodeQL check would fail. Make the stub, the list and the
-# configuration agree before the first PR (#1701):
-#   - repo already listed       → keep the stub, attach the advanced configuration;
+# on, so its CodeQL check would fail. Make the stub, the list and default setup
+# agree before the first PR (#1701):
+#   - repo already listed       → keep the stub, switch default setup off;
 #   - no stub                   → default setup, nothing to do;
 #   - CODEQL_SETUP=advanced     → PR listing the repo in STANDARDS_REPO, then
-#                                 attach the advanced configuration (default setup off);
+#                                 switch default setup off;
 #   - CODEQL_SETUP=default      → opt out: PR removing the stub.
 step_codeql_stub() {
   local repo="${1:-}" path=".github/workflows/codeql.yml" sha
@@ -552,15 +553,15 @@ step_codeql_stub() {
       echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
       return 1
     fi
-    # Attaching turns default setup off; with no stub there would be no CodeQL
-    # analysis at all. Verify the workflow first and leave default setup alone.
+    # With default setup off and no stub there would be no CodeQL analysis at
+    # all. Verify the workflow first and leave default setup alone.
     sha="$(_contents_sha "$repo" "$path")" || return 1
     if [[ -z "$sha" ]]; then
-      echo "::error::${repo} is on the advanced list but has no ${path}; not attaching the advanced configuration (it would switch default setup off and leave no CodeQL analysis) — add the stub first" >&2
+      echo "::error::${repo} is on the advanced list but has no ${path}; not switching default setup off (that would leave no CodeQL analysis) — add the stub first" >&2
       return 1
     fi
     echo "  [codeql] ${repo} is on the advanced list — keeping its stub"
-    _codeql_attach_advanced_config "$repo"
+    _codeql_disable_default_setup "$repo"
     return
   fi
   sha="$(_contents_sha "$repo" "$path")" || return 1
@@ -570,7 +571,7 @@ step_codeql_stub() {
   fi
   if [[ "$CODEQL_SETUP" = "advanced" ]]; then
     _codeql_register_advanced "$repo" || return 1
-    _codeql_attach_advanced_config "$repo"
+    _codeql_disable_default_setup "$repo"
     return
   fi
   if _is_dry; then

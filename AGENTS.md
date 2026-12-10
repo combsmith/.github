@@ -98,8 +98,8 @@ bootstrap PR in step 3 is opened.
    applies repo settings, GHAS + secret-scanning push protection, the `pr-quality` and
    `code-quality` rulesets (bypass actors + required checks), the standard label set,
    CODEOWNERS verification, and the release-ring record. It also puts the repo on CodeQL
-   advanced setup: it opens a PR here listing the repo, which you merge, and attaches the
-   advanced code-security configuration. Pass `--codeql default` to opt out and remove the
+   advanced setup: it opens a PR here listing the repo, which you merge, and switches its
+   CodeQL default setup off (the org default configuration allows advanced setup). Pass `--codeql default` to opt out and remove the
    inherited `codeql.yml` instead
    ([new-repo-validation.md](docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
    Then, by hand:

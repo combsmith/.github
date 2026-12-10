@@ -103,31 +103,33 @@ caller stub — and asserts no drift before writing:
 ## CodeQL: advanced path (default) and opt-out (#1701)
 
 `repo-template` runs CodeQL advanced setup (#1696), so a repo created from it
-inherits the org-standard `.github/workflows/codeql.yml` stub. The org's enforced
-**GitHub recommended** code-security configuration turns default setup on, and
-GitHub rejects an advanced upload while default setup is on, so without this step
-the new repo's `CodeQL` check fails from its first PR. The CodeQL step
+inherits the org-standard `.github/workflows/codeql.yml` stub. The repo settings
+step turns CodeQL default setup on, and GitHub rejects an advanced upload while
+default setup is on, so without this step the new repo's `CodeQL` check fails
+from its first PR. There is no separate code-security configuration to attach:
+the org default configuration has `code_scanning_options.allow_advanced: true`,
+so switching default setup off per repo sticks. The CodeQL step
 (`step_codeql_stub`, run after the rulesets) makes the stub, the advanced list
-and the configuration agree, according to `--codeql` (or `CODEQL_SETUP`):
+and default setup agree, according to `--codeql` (or `CODEQL_SETUP`):
 
 | Situation | What bootstrap does |
 |---|---|
-| `--codeql advanced` (the default), repo has the stub, not yet listed | 1. Opens one PR on `combsmith/.github` (branch `codeql-advanced/<repo>`) that adds the repo to `CODEQL_ADVANCED_EXCEPTIONS` in `scripts/lib/codeql-advanced.sh` and adds its row to the exception table in `standards/ci-standards.md` §2. It edits the upstream files, not your checkout, and opens no PR if the repo is already listed upstream. 2. Attaches the **"GitHub recommended — CodeQL advanced setup"** code-security configuration (default setup off) to the repo. If that configuration does not exist the step fails: create it once as shown in [advanced-security.md § CodeQL advanced-setup repos](../../standards/advanced-security.md#codeql-advanced-setup-repos). |
-| Repo already on the advanced list | Keeps the stub and attaches the advanced configuration. |
+| `--codeql advanced` (the default), repo has the stub, not yet listed | 1. Opens one PR on `combsmith/.github` (branch `codeql-advanced/<repo>`) that adds the repo to `CODEQL_ADVANCED_EXCEPTIONS` in `scripts/lib/codeql-advanced.sh` and adds its row to the exception table in `standards/ci-standards.md` §2. It edits the upstream files, not your checkout, and opens no PR if the repo is already listed upstream. 2. Reads the repo's attached code-security configuration and fails, without touching default setup, unless it allows advanced setup (`code_scanning_options.allow_advanced`); an org owner then attaches one that does (the org default does) and re-runs. 3. Switches default setup to `not-configured` and waits (bounded by `CODEQL_DEFAULT_SETUP_POLL_TRIES` × `CODEQL_DEFAULT_SETUP_POLL_SLEEP`, default 30 × 5s) until it reports `not-configured`, else fails. See [advanced-security.md § CodeQL advanced-setup repos](../../standards/advanced-security.md#codeql-advanced-setup-repos). |
+| Repo already on the advanced list | Keeps the stub and runs steps 2–3 above. If the repo has no `codeql.yml`, fails without touching default setup (switching it off would leave no CodeQL analysis). |
 | `--codeql default` (opt-out), repo has the stub | Opens a PR on the new repo deleting `codeql.yml`. The repo stays on default setup. Bootstrap refuses this for a repo that is already on the advanced list; take it off the list first. |
 | Repo has no `codeql.yml` | Nothing to do. The repo stays on default setup. |
 
 **Merge the list PR promptly.** Until it lands, `apply-repo-settings.sh` does not
 know the repo is approved for advanced setup. The compliance audit reports any
-repo whose stub, list membership and configuration disagree:
+repo whose stub, list membership and default setup disagree:
 
 - `stray-codeql-workflow`: the repo ships `codeql.yml` but is not listed.
 - `codeql-advanced-workflow-missing`: the repo is listed but ships no `codeql.yml`.
-- `codeql-advanced-config-missing`: the repo is listed but is not on the advanced configuration.
-- `codeql-advanced-config-unlisted`: the repo is on the advanced configuration but is not listed.
+- `codeql-advanced-config-disallows-advanced`: the repo is listed but its attached configuration does not allow advanced setup.
+- `codeql-default-setup-not-configured`: the repo is not listed but default setup is off.
 - `codeql-default-setup-conflicts-advanced`: the repo is listed but default setup is still on.
 
-Preview: `DRY_RUN=true` prints the list PR and the attach for the advanced path,
+Preview: `DRY_RUN=true` prints the list PR and the default-setup switch for the advanced path,
 or the removal PR for the opt-out, and writes nothing. The executable form is
 `test/scripts/bootstrap-new-repo/codeql-stub.bats` (both paths), and the audit
 side is `test/scripts/compliance-audit/codeql-advanced-exception.bats`.
@@ -136,7 +138,7 @@ side is `test/scripts/compliance-audit/codeql-advanced-exception.bats`.
 $ DRY_RUN=true bash scripts/bootstrap-new-repo.sh combsmith/acme-service
   [codeql] setup=advanced: checking combsmith/acme-service for an inherited .github/workflows/codeql.yml
   [dry-run] would open a PR on combsmith/.github adding acme-service to CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh) and the exception table (standards/ci-standards.md)
-  [dry-run] would attach the "GitHub recommended — CodeQL advanced setup" code-security configuration (default setup off) to combsmith/acme-service
+  [dry-run] would check that the code-security configuration attached to combsmith/acme-service allows advanced setup, then switch CodeQL default setup to not-configured and confirm it
 
 $ DRY_RUN=true bash scripts/bootstrap-new-repo.sh --codeql default combsmith/acme-service
   [codeql] setup=default: checking combsmith/acme-service for an inherited .github/workflows/codeql.yml

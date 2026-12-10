@@ -3,8 +3,9 @@
 # step_codeql_stub makes the new repo consistent before its first PR:
 #
 #   advanced (default, #1701) — open a PR on combsmith/.github adding the repo to
-#     CODEQL_ADVANCED_EXCEPTIONS and the ci-standards.md §2 exception table, and
-#     attach the advanced code-security configuration (default setup off);
+#     CODEQL_ADVANCED_EXCEPTIONS and the ci-standards.md §2 exception table, then
+#     switch CodeQL default setup off (the attached code-security configuration
+#     must allow advanced setup) and wait for it to report not-configured;
 #   default (opt-out, --codeql default) — open a PR removing the inherited stub,
 #     since the default setup bootstrap enables rejects the stub's upload (#1699).
 
@@ -20,15 +21,10 @@ setup() {
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
-  *"code-security/configurations/"*"/attach"*) exit 0 ;;
+  *"--method PATCH"*"code-scanning/default-setup"*) exit 0 ;;
   *"code-scanning/default-setup"*) echo "${DS_STATE:-not-configured}" ;;
-  *"code-security/configurations/"*"/repositories"*) echo "[{\"status\":\"${ATT_STATUS:-enforced}\",\"repository\":{\"id\":9001}}]" ;;
-  *"code-security/configurations"*)
-    if [ "${NO_ADV_CONFIG:-0}" = 1 ]; then
-      echo '[{"id":17,"name":"GitHub recommended"}]'
-    else
-      echo '[{"id":17,"name":"GitHub recommended"},{"id":42,"name":"GitHub recommended — CodeQL advanced setup"}]'
-    fi ;;
+  *"code-security-configuration"*)
+    echo "{\"status\":\"enforced\",\"configuration\":{\"id\":280881,\"name\":\"Org Custom Config\",\"code_scanning_options\":{\"allow_advanced\":${ALLOW_ADV:-true}}}}" ;;
   *"--method PUT"*)
     # Keep the request body (sent with --input) per target path for inspection.
     prev=""; for a in "$@"; do
@@ -96,83 +92,93 @@ _put_content() {
   [ "$(diff "$TABLE_FIXTURE" "$BATS_TEST_TMPDIR/table.md" | grep -c '^[<>]')" -eq 1 ]
 }
 
-@test "advanced: attaches the advanced code-security configuration to the repo" {
+@test "advanced: checks the attached configuration allows advanced setup, then switches default setup off" {
   run_step combsmith/new-thing
   [ "$status" -eq 0 ]
-  grep -q "orgs/combsmith/code-security/configurations/42/attach" "$GH_LOG"
-  grep -q "selected_repository_ids\[\]=9001" "$GH_LOG"
+  grep -q "repos/combsmith/new-thing/code-security-configuration" "$GH_LOG"
+  grep -q -- "--method PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=not-configured" "$GH_LOG"
+  # Polled default setup after the PATCH.
+  [ "$(grep -c "repos/combsmith/new-thing/code-scanning/default-setup --jq .state" "$GH_LOG")" -ge 1 ]
+  ! grep -q -- "/attach\|code-security/configurations" "$GH_LOG"
+  [[ "$output" == *"default setup is off on combsmith/new-thing"* ]]
 }
 
-@test "advanced: fails visibly when default setup never reports not-configured after the attach" {
-  DS_STATE=configured CODEQL_ATTACH_POLL_TRIES=2 CODEQL_ATTACH_POLL_SLEEP=0 run_step combsmith/new-thing
+@test "advanced: a configuration that does not allow advanced setup fails the step without a PATCH" {
+  ALLOW_ADV=false run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  [[ "$output" == *"default setup still reports 'configured'"* ]]
+  [[ "$output" == *"does not allow advanced setup"* ]]
+  [[ "$output" == *"Org Custom Config"* ]]
+  ! grep -q -- "--method PATCH" "$GH_LOG"
 }
 
-@test "advanced: fails visibly when the attachment never reports enforced" {
-  ATT_STATUS=attaching CODEQL_ATTACH_POLL_TRIES=2 CODEQL_ATTACH_POLL_SLEEP=0 run_step combsmith/new-thing
+@test "advanced: a missing allow_advanced (no configuration attached) fails without a PATCH" {
+  ALLOW_ADV=null run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  [[ "$output" == *"attachment status is 'attaching'"* ]]
+  [[ "$output" == *"does not allow advanced setup"* ]]
+  ! grep -q -- "--method PATCH" "$GH_LOG"
 }
 
-@test "advanced: a listed repo without a codeql.yml fails and is not attached" {
+@test "advanced: fails visibly when default setup never reports not-configured after the PATCH" {
+  DS_STATE=configured CODEQL_DEFAULT_SETUP_POLL_TRIES=2 CODEQL_DEFAULT_SETUP_POLL_SLEEP=0 run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  grep -q -- "--method PATCH" "$GH_LOG"
+  [[ "$output" == *"still reports 'configured'"* ]]
+  [ "$(grep -c "code-scanning/default-setup --jq .state" "$GH_LOG")" -eq 2 ]
+}
+
+@test "advanced: a listed repo without a codeql.yml fails and default setup is not touched" {
   HAS_STUB=0 run_step combsmith/worldchest
   [ "$status" -ne 0 ]
-  ! grep -q "/attach" "$GH_LOG"
+  [[ "$output" == *"has no .github/workflows/codeql.yml"* ]]
+  ! grep -q -- "--method PATCH\|code-security-configuration" "$GH_LOG"
 }
 
-@test "advanced: a repo already on the list keeps its stub and only gets the configuration" {
+@test "advanced: a repo already on the list keeps its stub and only gets default setup switched off" {
   run_step combsmith/worldchest
   [ "$status" -eq 0 ]
-  grep -q "code-security/configurations/42/attach" "$GH_LOG"
+  grep -q -- "--method PATCH repos/combsmith/worldchest/code-scanning/default-setup" "$GH_LOG"
   ! grep -q -- "--method PUT\|DELETE\|pr create" "$GH_LOG"
 }
 
-@test "advanced: a repo already listed upstream (stale checkout) opens no list PR but is attached" {
+@test "advanced: a repo already listed upstream (stale checkout) opens no list PR but default setup is switched off" {
   sed 's/^  "worldchest"$/  "worldchest"\n  "new-thing"/' "$REPO_ROOT/scripts/lib/codeql-advanced.sh" > "$BATS_TEST_TMPDIR/upstream-list.sh"
   printf '| `new-thing` | security-extended suite | org stub |\n' | cat "$REPO_ROOT/standards/ci-standards.md" - > "$BATS_TEST_TMPDIR/upstream-table.md"
   LIST_FIXTURE="$BATS_TEST_TMPDIR/upstream-list.sh" TABLE_FIXTURE="$BATS_TEST_TMPDIR/upstream-table.md" run_step combsmith/new-thing
   [ "$status" -eq 0 ]
   ! grep -q -- "--method PUT\|pr create" "$GH_LOG"
-  grep -q "code-security/configurations/42/attach" "$GH_LOG"
-}
-
-@test "advanced: a missing advanced configuration fails the step and attaches nothing" {
-  NO_ADV_CONFIG=1 run_step combsmith/new-thing
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"GitHub recommended — CodeQL advanced setup"* ]]
-  ! grep -q "/attach" "$GH_LOG"
+  grep -q -- "--method PATCH repos/combsmith/new-thing/code-scanning/default-setup" "$GH_LOG"
 }
 
 @test "advanced: a list without the CODEQL_ADVANCED_EXCEPTIONS anchor fails instead of corrupting it" {
   printf '# no list here\n' > "$BATS_TEST_TMPDIR/broken.sh"
   LIST_FIXTURE="$BATS_TEST_TMPDIR/broken.sh" run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  ! grep -q -- "--method PUT\|/attach" "$GH_LOG"
+  ! grep -q -- "--method PUT\|--method PATCH" "$GH_LOG"
 }
 
 @test "advanced: a repo without a codeql.yml stays on default setup untouched" {
   HAS_STUB=0 run_step combsmith/new-thing
   [ "$status" -eq 0 ]
-  ! grep -q -- "--method PUT\|--method POST\|DELETE\|pr create" "$GH_LOG"
+  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
 }
 
-@test "advanced: dry run prints the registration and the attach and writes nothing" {
+@test "advanced: dry run prints the registration and the default-setup switch and writes nothing" {
   DRY_RUN=true run_step combsmith/new-thing
   [ "$status" -eq 0 ]
   [[ "$output" == *"CODEQL_ADVANCED_EXCEPTIONS"* ]]
-  [[ "$output" == *"GitHub recommended — CodeQL advanced setup"* ]]
-  ! grep -q -- "--method PUT\|--method POST\|DELETE\|pr create" "$GH_LOG"
+  [[ "$output" == *"would check that the code-security configuration attached to combsmith/new-thing allows advanced setup"* ]]
+  [[ "$output" == *"not-configured"* ]]
+  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
 }
 
 # ── default path (opt-out) ────────────────────────────────────────────────────
 
-@test "opt-out: a repo with an inherited stub gets a removal PR and no advanced configuration" {
+@test "opt-out: a repo with an inherited stub gets a removal PR and default setup is left on" {
   CODEQL_SETUP=default run_step combsmith/new-thing
   [ "$status" -eq 0 ]
   grep -q -- "--method DELETE" "$GH_LOG"
   grep -q "pr create --repo combsmith/new-thing" "$GH_LOG"
-  ! grep -q -- "/attach\|--method PUT" "$GH_LOG"
+  ! grep -q -- "--method PATCH\|--method PUT\|code-security-configuration" "$GH_LOG"
 }
 
 @test "opt-out: a repo without a stub is left alone" {
@@ -185,7 +191,7 @@ _put_content() {
   CODEQL_SETUP=default run_step combsmith/worldchest
   [ "$status" -ne 0 ]
   [[ "$output" == *"advanced list"* ]]
-  ! grep -q -- "DELETE\|--method PUT\|/attach\|pr create" "$GH_LOG"
+  ! grep -q -- "DELETE\|--method PUT\|--method PATCH\|pr create" "$GH_LOG"
 }
 
 @test "opt-out: dry run makes no write" {
@@ -227,7 +233,7 @@ GH
   [ "$status" -ne 0 ]
   run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  ! grep -q -- "DELETE\|pr create\|--method PUT\|/attach" "$GH_LOG"
+  ! grep -q -- "DELETE\|pr create\|--method PUT\|--method PATCH" "$GH_LOG"
 }
 
 # ── the --codeql flag ─────────────────────────────────────────────────────────

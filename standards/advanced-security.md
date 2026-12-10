@@ -103,55 +103,44 @@ and the reasons are recorded in
   blocks every pull request that adds or changes a stub.
 
 **Coexisting with the enforced configuration.** GitHub rejects an
-advanced-setup upload while default setup is on. The **GitHub recommended**
-configuration sets `code_scanning_default_setup: enabled` and is attached
-`enforced`, so a repo it covers cannot turn default setup off. A listed repo
-therefore needs a configuration that does not turn default setup on: a copy of
-GitHub recommended with `code_scanning_default_setup` set to `disabled` (or
-`not_set`), and every other product the same. Attach it to the listed repos
-only; every other repo stays on GitHub recommended. This is an **owner action**
-(it needs `admin:org`):
+advanced-setup upload while default setup is on. There is **no separate
+code-security configuration** for the listed repos: they stay on the org's
+default configuration (the one `orgs/combsmith/code-security/configurations/defaults`
+returns for new repos), which is attached `enforced` with
+`code_scanning_default_setup: enabled` **and**
+`code_scanning_options.allow_advanced: true`. Because it allows advanced setup,
+a per-repo switch of default setup to `not-configured` sticks, and that switch
+is all a listed repo needs. A configuration without `allow_advanced` does not
+let default setup stay off, so a listed repo must never be moved to one.
 
-The flags below are a starting point. Before running step 1, read the live
-**GitHub recommended** configuration and copy every product setting it enables
-(for example AI secret detection), so the copy differs only in
-`code_scanning_default_setup`.
+Per listed repo (needs repo admin):
 
 ```bash
-# 0. Read the live GitHub recommended configuration to copy from.
-gh api orgs/combsmith/code-security/configurations \
-  -q '.[] | select(.name=="GitHub recommended")'
+# 1. Verify the attached configuration allows advanced setup (must print true).
+gh api repos/combsmith/<repo>/code-security-configuration \
+  -q '.configuration.code_scanning_options.allow_advanced'
 
-# 1. Create the configuration once (all other fields as in GitHub recommended).
-gh api --method POST orgs/combsmith/code-security/configurations \
-  -f name="GitHub recommended — CodeQL advanced setup" \
-  -f description="GitHub recommended, without CodeQL default setup, for repos in scripts/lib/codeql-advanced.sh" \
-  -f code_scanning_default_setup=disabled \
-  -f secret_scanning=enabled -f secret_scanning_push_protection=enabled \
-  -f secret_scanning_non_provider_patterns=enabled -f secret_scanning_validity_checks=enabled \
-  -f dependency_graph=enabled -f dependabot_alerts=enabled \
-  -f private_vulnerability_reporting=enabled -f enforcement=enforced
+# 2. Switch default setup off.
+gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured
 
-# 2. Attach it to a listed repo (repeat per repo, or pass several ids).
-ADV_ID=$(gh api orgs/combsmith/code-security/configurations \
-  -q '.[] | select(.name=="GitHub recommended — CodeQL advanced setup") | .id')
-REPO_ID=$(gh api repos/combsmith/<repo> -q .id)
-gh api --method POST "orgs/combsmith/code-security/configurations/${ADV_ID}/attach" \
-  -f scope=selected -F "selected_repository_ids[]=${REPO_ID}"
-
-# 3. Confirm default setup is off before the codeql.yml stub lands.
+# 3. Confirm default setup is off before the codeql.yml stub lands
+#    (the PATCH is asynchronous; re-check until it reports not-configured).
 gh api repos/combsmith/<repo>/code-scanning/default-setup -q '.state'   # not-configured
 ```
 
+If step 1 does not print `true`, stop: an org owner must attach a configuration
+that allows advanced setup (the org default does) before step 2.
+
 A new repo created from `repo-template` gets this done by
-`scripts/bootstrap-new-repo.sh`, which attaches the configuration by name and
-opens the PR that lists the repo (#1701,
+`scripts/bootstrap-new-repo.sh`, which opens the PR that lists the repo, then
+runs the three steps above and fails visibly if step 1 or step 3 does not pass
+(#1701,
 [new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
-The compliance audit flags a listed repo on any other configuration
-(`codeql-advanced-config-missing`) and an unlisted repo on this one
-(`codeql-advanced-config-unlisted`). Both look the configuration up by the name
-in `CODEQL_ADVANCED_CONFIG_NAME` (`scripts/lib/codeql-advanced.sh`), so create it
-with exactly the name above.
+The compliance audit flags a listed repo whose attached configuration does not
+allow advanced setup (`codeql-advanced-config-disallows-advanced`) and a listed
+repo with default setup on (`codeql-default-setup-conflicts-advanced`); an
+unlisted repo with default setup off is already
+`codeql-default-setup-not-configured`.
 
 The cutover order (list the repo, cut the channel tag, disable default setup,
 merge the stub) is in
@@ -283,9 +272,11 @@ Avoid for canary testing:
 The weekly audit MUST confirm, for every repo:
 
 1. The "GitHub recommended" configuration is attached with status `enforced`
-   (verification step 1). A repo in `scripts/lib/codeql-advanced.sh` carries
-   the advanced-setup copy of it instead
-   ([CodeQL advanced-setup repos](#codeql-advanced-setup-repos)).
+   (verification step 1). A repo in `scripts/lib/codeql-advanced.sh` has no
+   separate configuration; its attached configuration must allow advanced setup
+   (`code_scanning_options.allow_advanced`, audit finding
+   `codeql-advanced-config-disallows-advanced`;
+   [CodeQL advanced-setup repos](#codeql-advanced-setup-repos)).
 2. `secret_scanning` and `secret_scanning_push_protection` are `enabled`
    (verification step 2).
 3. The secret-scanning alerts endpoint returns `200` (verification step 3).
