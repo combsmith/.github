@@ -618,8 +618,8 @@ _only_real_step() {
   gh() {
     [[ "$*" == *"-X PATCH"* ]] && return 0
     if [[ "$*" == *"repos/$ORG/acme"* ]]; then
-      # Core keys enabled, but a plan-gated key is "disabled" not "null"
-      printf '{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"}}'
+      # Core keys enabled, GHAS available, but a plan-gated key is "disabled" not "null"
+      printf '{"advanced_security":{"status":"enabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"}}'
       return 0
     fi
     printf '{}'
@@ -645,6 +645,66 @@ _only_real_step() {
   run pp_apply_security_and_analysis acme
   [ "$status" -eq 0 ]
   [[ "$output" == *"secret_scanning_non_provider_patterns still disabled"* ]]
+}
+
+@test "pp_apply_security_and_analysis omits GHAS-gated keys from the PATCH when GHAS is not enabled (#1651)" {
+  # GitHub rejects the whole PATCH (HTTP 422) when it includes
+  # secret_scanning_ai_detection on a repo without GHAS / Secret Protection, which
+  # would also block the core keys. GHAS-gated keys must not be sent at all.
+  local PAYLOAD="$BATS_TEST_TMPDIR/sa-payload"
+  gh() {
+    if [[ "$*" == *"-X PATCH"* ]]; then
+      cat > "$PAYLOAD"
+      return 0
+    fi
+    if [[ "$*" == *"repos/$ORG/acme"* ]]; then
+      printf '{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"disabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"disabled"},"dependabot_security_updates":{"status":"enabled"}}'
+      return 0
+    fi
+    printf '{}'
+  }
+  run pp_apply_security_and_analysis acme
+  [ -f "$PAYLOAD" ]
+  jq -e '.security_and_analysis.secret_scanning_push_protection.status == "enabled"' "$PAYLOAD"
+  jq -e '.security_and_analysis | has("secret_scanning_ai_detection") | not' "$PAYLOAD"
+  jq -e '.security_and_analysis | has("secret_scanning_non_provider_patterns") | not' "$PAYLOAD"
+}
+
+@test "pp_apply_security_and_analysis is a no-op when only GHAS-gated keys differ and GHAS is not enabled (#1651)" {
+  local PATCHED="$BATS_TEST_TMPDIR/sa-patched"
+  gh() {
+    if [[ "$*" == *"-X PATCH"* ]]; then
+      : > "$PATCHED"
+      return 0
+    fi
+    if [[ "$*" == *"repos/$ORG/acme"* ]]; then
+      printf '{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"disabled"},"dependabot_security_updates":{"status":"enabled"}}'
+      return 0
+    fi
+    printf '{}'
+  }
+  run pp_apply_security_and_analysis acme
+  [ "$status" -eq 0 ]
+  [ ! -f "$PATCHED" ]
+}
+
+@test "pp_apply_security_and_analysis still PATCHes GHAS-gated keys when GHAS is enabled (#1651)" {
+  local PAYLOAD="$BATS_TEST_TMPDIR/sa-payload"
+  gh() {
+    if [[ "$*" == *"-X PATCH"* ]]; then
+      cat > "$PAYLOAD"
+      return 0
+    fi
+    if [[ "$*" == *"repos/$ORG/acme"* ]]; then
+      printf '{"advanced_security":{"status":"enabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"disabled"},"dependabot_security_updates":{"status":"enabled"}}'
+      return 0
+    fi
+    printf '{}'
+  }
+  run pp_apply_security_and_analysis acme
+  [ -f "$PAYLOAD" ]
+  jq -e '.security_and_analysis.secret_scanning_ai_detection.status == "enabled"' "$PAYLOAD"
+  jq -e '.security_and_analysis.secret_scanning_non_provider_patterns.status == "enabled"' "$PAYLOAD"
 }
 
 @test "a failing pp_apply_security_and_analysis propagates its name into FAILED_STEPS (AC6b/AC6d)" {
