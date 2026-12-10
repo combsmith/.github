@@ -3,9 +3,14 @@ set -euo pipefail
 # scripts/codeql-languages.sh — turn a repo's GitHub language breakdown into the
 # CodeQL analysis matrix of the org-standard reusable (#1696).
 #
-# Usage: codeql-languages.sh [LANGUAGES_JSON]
+# Usage: codeql-languages.sh [LANGUAGES_JSON [TREE_DIR]]
 #   LANGUAGES_JSON  the body of `GET /repos/{owner}/{repo}/languages`, a JSON
 #                   object of Linguist language name -> bytes (default: stdin).
+#                   That endpoint reports the DEFAULT branch, not the ref under
+#                   analysis.
+#   TREE_DIR        a checkout of the ref under analysis. Languages whose source
+#                   files it holds are added to the API's, so a PR that introduces
+#                   a language is scanned for it too.
 #
 # Prints one line: a JSON array of {"language", "build-mode"} objects, for
 # `strategy.matrix.include` in .github/workflows/codeql-reusable.yml.
@@ -26,10 +31,30 @@ die() {
   exit 2
 }
 
+# tree_languages <dir> — print a JSON object (name -> 1) of the Linguist names of
+# the CodeQL-supported languages whose source files <dir> holds, by extension.
+# Vendored and tooling directories are not read.
+tree_languages() {
+  local dir="$1" exts
+  exts="$(find "$dir" \( -name .git -o -name node_modules -o -name .codeql-tooling -o -name vendor \) -prune -o -type f -name '*.*' -print 2> /dev/null \
+    | sed -E 's/.*\.([^./]+)$/\1/' | sort -u)"
+  jq -Rn -c '
+    {c:"C", h:"C", cpp:"C++", cc:"C++", cxx:"C++", hpp:"C++", cs:"C#", go:"Go",
+     java:"Java", kt:"Kotlin", kts:"Kotlin", js:"JavaScript", jsx:"JavaScript",
+     mjs:"JavaScript", cjs:"JavaScript", ts:"TypeScript", tsx:"TSX", vue:"Vue",
+     py:"Python", rb:"Ruby", rs:"Rust", swift:"Swift"} as $map
+    | [inputs | select(. != "") | $map[.] // empty] | unique | map({key: ., value: 1}) | from_entries' <<< "$exts" 2> /dev/null \
+    || echo '{}'
+}
+
 main() {
-  [[ $# -le 1 ]] || die "usage: codeql-languages.sh [LANGUAGES_JSON]"
-  local input
-  if [[ $# -eq 1 ]]; then
+  [[ $# -le 2 ]] || die "usage: codeql-languages.sh [LANGUAGES_JSON [TREE_DIR]]"
+  local input tree=""
+  if [[ $# -eq 2 ]]; then
+    tree="$2"
+    [[ -d "$tree" ]] || die "no tree directory at '$tree'"
+  fi
+  if [[ $# -ge 1 ]]; then
     [[ -f "$1" && -r "$1" ]] || die "no languages file at '$1'"
     input="$(cat -- "$1")"
   else
@@ -38,6 +63,10 @@ main() {
 
   jq -e 'type == "object" and all(.[]; type == "number")' <<< "$input" > /dev/null 2>&1 \
     || die "input is not a JSON object of language name -> bytes"
+
+  if [[ -n "$tree" ]]; then
+    input="$(jq -c --argjson tree "$(tree_languages "$tree")" '. + $tree' <<< "$input")"
+  fi
 
   if jq -e 'has("Swift")' <<< "$input" > /dev/null; then
     echo "::notice::codeql-languages: Swift detected but not analyzed (it needs a macOS runner and a manual build)" >&2

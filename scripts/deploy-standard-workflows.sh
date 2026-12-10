@@ -572,8 +572,11 @@ merge_guarded_surfaces() {
       echo "Skipping '$surface': cannot preserve repo-specific values while repairing" >&2
       continue
     fi
-    # Remove only the top-level block of this key from the result
-    candidate=$(printf '%s\n' "$result" | awk -v key="$surface" '
+    # Replace the top-level block of this key IN PLACE with the merged version, so
+    # its position relative to job-level blocks of the same key is preserved (the
+    # drift comparator reads same-named blocks in file order). Append only when the
+    # stub has no top-level block for the key at all.
+    candidate=$(printf '%s\n' "$result" | MERGED="$merged_surface" awk -v key="$surface" '
       function indent(s,   n) { n = match(s, /[^ ]/); return n == 0 ? 0 : n - 1 }
       {
         if (skipping) {
@@ -581,12 +584,14 @@ merge_guarded_surfaces() {
           if (indent($0) > 0) next
           skipping = 0
         }
-        if ($0 ~ ("^" key ":")) { skipping = 1; next }
+        if ($0 ~ ("^" key ":")) {
+          if (!placed) { print ENVIRON["MERGED"]; print ""; placed = 1 }
+          skipping = 1; next
+        }
         print
       }
+      END { if (!placed) { print ""; print ENVIRON["MERGED"] } }
     ')
-    # Append the merged top-level version of the surface
-    candidate="$(printf '%s\n\n%s' "$candidate" "$merged_surface")"
     # Only accept the repair if it actually clears the drift; otherwise the stub
     # would stay drifted and every sweep would open a new PR
     if stub_surface_drift "$template" "$candidate" "$surface"; then

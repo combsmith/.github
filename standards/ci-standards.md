@@ -2396,7 +2396,8 @@ PR-based standards sync (`deploy-standard-workflows.sh`), not by re-templating.
 Still unique to this document:
 
 1. **CodeQL is GitHub default setup — never a `codeql.yml`.** `bootstrap-new-repo.sh` (via
-   `apply-repo-settings.sh`) enables it; do not add a workflow file. A repo that needs a
+   `apply-repo-settings.sh`) enables it, and opens a PR removing the `codeql.yml` stub the
+   repo inherits from `repo-template` (`step_codeql_stub`); do not add a workflow file. A repo that needs a
    merge queue is the exception: see [§2](#2-codeql-analysis-github-managed-default-setup).
 2. **Verify check names before requiring them.** The `code-quality` ruleset requires checks
    by name; after the first `ci.yml` run, confirm the job names match what the ruleset

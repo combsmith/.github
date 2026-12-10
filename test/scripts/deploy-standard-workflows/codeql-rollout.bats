@@ -335,3 +335,17 @@ jobs:
     fi
   done
 }
+
+@test "merge_guarded_surfaces: a drifted top-level permissions block is replaced in place, ahead of job-level permissions" {
+  run bash -c '
+    source "'"$SCRIPT"'"
+    template="$(< "'"$TEMPLATE"'")"
+    drifted="$(printf "%s\n" "$template" | awk "/^permissions:/ { print \"permissions: read-all\"; skip = 1; next } skip && /^[[:space:]]/ { next } { skip = 0; print }")"
+    merged="$(merge_guarded_surfaces codeql.yml "$template" "$drifted" 2>/dev/null)"
+    if stub_surface_drift "$template" "$merged" permissions; then echo "still drifted"; exit 1; fi
+    first="$(printf "%s\n" "$merged" | grep -n "permissions:" | head -1 | cut -d: -f1)"
+    jobs="$(printf "%s\n" "$merged" | grep -n "^jobs:" | cut -d: -f1)"
+    [ "$first" -lt "$jobs" ]
+  '
+  [ "$status" -eq 0 ]
+}

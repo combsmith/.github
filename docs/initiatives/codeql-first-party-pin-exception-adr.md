@@ -120,11 +120,12 @@ checkout are picked up automatically by both default and advanced setup.
   disabling its default setup. On the first canary (`incubator`, the `next`
   ring), confirm that: the `CodeQL` context reports; the alert on the stub
   closes rather than being duplicated; and the five #1670 PRs go green on re-run.
-- `repo-template` is a stub consumer, and new repos are created from it. A new
-  repo inherits `codeql.yml` but is not on the list, so the audit flags it
-  `stray-codeql-workflow`. Worse, the enforced configuration turns default setup
-  on for the new repo, so the stub's upload is rejected and its CodeQL check
-  fails. `bootstrap-new-repo.sh` should either list the new repo or drop the stub.
+- `repo-template` is a stub consumer, and new repos are created from it, so a new
+  repo inherits `codeql.yml` but is not on the list. `bootstrap-new-repo.sh`
+  (`step_codeql_stub`) now opens a PR removing the inherited stub from any repo
+  not on the advanced list, since the default setup it enables would otherwise
+  reject the stub's upload and fail the CodeQL check. To adopt advanced setup,
+  list the repo in `scripts/lib/codeql-advanced.sh` before bootstrapping it.
 - Optional: an audit check that no repo-side model pack extends
   `trustedActionsOwnerDataModel`.
 - Optional: move the rest of the fleet from default setup to the stub, if the

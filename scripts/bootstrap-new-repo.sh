@@ -55,6 +55,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
+# Repos approved for CodeQL advanced setup (#1696) — every other new repo runs
+# default setup and must not carry the codeql.yml stub it inherits from repo-template.
+# shellcheck source=scripts/lib/codeql-advanced.sh
+source "$SCRIPT_DIR/lib/codeql-advanced.sh"
+
 # Shared, idempotent .gitignore secrets-baseline upsert (issue #798). Sourced so
 # the new repo auto-onboards the marker-wrapped L1 block; L2 stays per-repo.
 # shellcheck source=scripts/lib/gitignore-baseline.sh
@@ -333,6 +338,52 @@ step_repo_settings() {
     bash "$APPLY_REPO_SETTINGS" "${repo#*/}"
 }
 
+# step_codeql_stub <repo> — a repo created from repo-template inherits the org
+# CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
+# on default setup, and GitHub rejects an advanced upload while default setup is on,
+# so its CodeQL check would fail. Open a PR deleting the inherited stub unless the
+# repo is on the advanced list (then it keeps the stub and is cut over by hand).
+step_codeql_stub() {
+  local repo="${1:-}" path=".github/workflows/codeql.yml" sha default_branch base_sha branch existing_pr
+  echo "  [codeql] checking ${repo} for an inherited ${path}"
+  if codeql_advanced_exception "${repo#*/}"; then
+    echo "  [codeql] ${repo} is on the advanced list — keeping its stub"
+    return 0
+  fi
+  if _is_dry; then
+    echo "  [dry-run] would open a PR removing an inherited ${path} from ${repo} (default setup is on)"
+    return 0
+  fi
+  sha="$(gh api "repos/${repo}/contents/${path}" --jq '.sha' 2>/dev/null || true)"
+  if [[ -z "$sha" ]]; then
+    echo "  [codeql] no ${path} on ${repo} — nothing to remove"
+    return 0
+  fi
+  default_branch="$(gh api "repos/${repo}" --jq '.default_branch' 2>/dev/null || echo main)"
+  base_sha="$(gh api "repos/${repo}/git/ref/heads/${default_branch}" --jq '.object.sha' 2>/dev/null || true)"
+  [[ -n "$base_sha" ]] || { echo "  [warn] ${repo}: cannot read ${default_branch} head" >&2; return 1; }
+  branch="codeql-stub-removal/$(date -u +%Y-%m-%d)"
+  gh api "repos/${repo}/git/refs" --method POST \
+    --field "ref=refs/heads/${branch}" --field "sha=${base_sha}" --silent 2>/dev/null \
+    || gh api "repos/${repo}/git/ref/heads/${branch}" --silent 2>/dev/null \
+    || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
+  gh api "repos/${repo}/contents/${path}" --method DELETE \
+    --field "message=chore: remove inherited CodeQL stub (default setup)" \
+    --field "sha=${sha}" --field "branch=${branch}" --silent 2>/dev/null \
+    || { echo "  [warn] ${repo}: cannot delete ${path}" >&2; return 1; }
+  existing_pr="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
+  if [[ -n "$existing_pr" ]]; then
+    echo "  [codeql] PR #$existing_pr already open for branch $branch on $repo"
+    return 0
+  fi
+  gh pr create --repo "$repo" --head "$branch" --base "$default_branch" \
+    --title "chore: remove inherited CodeQL stub (default setup)" \
+    --body "This repo runs GitHub-managed CodeQL default setup. GitHub rejects an advanced-setup upload while default setup is on, so the \`codeql.yml\` stub inherited from repo-template would fail every run. Removes it (bootstrap, #1696)." \
+    >/dev/null 2>&1 \
+    || { echo "  [warn] ${repo}: cannot open the stub-removal PR" >&2; return 1; }
+  echo "  [codeql] opened PR removing the inherited stub from ${repo}"
+}
+
 # step_rulesets <repo> — apply the sanctioned fleet rulesets (pr-quality +
 # code-quality), which apply-rulesets.sh sources from combsmith/.github. With
 # no explicit RULESETS_DIR the applier is in fleet mode, so exactly those two are
@@ -554,6 +605,7 @@ main() {
 
   if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi
+  if ! step_codeql_stub "$repo"; then fail_summary "$repo" "codeql-stub"; return 1; fi
   if ! step_rulesets "$repo"; then fail_summary "$repo" "rulesets"; return 1; fi
   if ! step_labels "$repo"; then fail_summary "$repo" "labels"; return 1; fi
   if ! step_codeowners "$repo"; then fail_summary "$repo" "codeowners"; return 1; fi

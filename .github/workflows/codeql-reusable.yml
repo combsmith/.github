@@ -55,6 +55,14 @@ jobs:
           fi
           echo "codeql: running the tooling at combsmith/.github@${WORKFLOW_SHA}"
 
+      # The languages endpoint reports the default branch, so the ref under analysis
+      # is read too: a PR that adds a language is scanned for it. Checked out first,
+      # since a later checkout of the caller would clean the tooling directory.
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Check out the language map at this reusable's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,9 +75,10 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The languages GitHub detects for the repo, as default setup used, mapped to
-      # CodeQL ids. `actions` is always included. The script fails closed on an
-      # unreadable response, so the matrix is never silently empty.
+      # The languages GitHub detects for the repo, as default setup used, plus those
+      # whose source files the checked-out ref holds, mapped to CodeQL ids.
+      # `actions` is always included. The script fails closed on an unreadable
+      # response, so the matrix is never silently empty.
       - name: Detect CodeQL languages
         id: languages
         env:
@@ -77,7 +86,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           gh api "repos/${REPO}/languages" > "${RUNNER_TEMP}/languages.json"
-          matrix="$(bash .codeql-tooling/scripts/codeql-languages.sh "${RUNNER_TEMP}/languages.json")"
+          matrix="$(bash .codeql-tooling/scripts/codeql-languages.sh "${RUNNER_TEMP}/languages.json" .)"
           echo "codeql: analyzing ${matrix}"
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
 
