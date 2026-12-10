@@ -33,8 +33,8 @@ set -euo pipefail
 # copying it onto every repo. Which repos an org ruleset covers is part of the JSON:
 # conditions.repository_name (or repository_property / repository_id), following the
 # name patterns in docs/initiatives/org-rulesets-adr.md §6 — fleet-wide for
-# pr-quality and code-quality, meta-repos only for release-channel-tags,
-# duplicate-decl-gate and nosonar-marker-gate. A JSON without targeting is refused.
+# pr-quality and code-quality, meta-repos only for release-channel-tags and
+# duplicate-decl-gate. A JSON without targeting is refused.
 # Repo-level rulesets only take ref_name, so the repo modes strip those org-only
 # conditions (repo_payload) and send exactly what they sent before.
 #
