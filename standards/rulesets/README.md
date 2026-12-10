@@ -167,11 +167,14 @@ done
 ```
 
 Every fleet repo must list `code-quality,pr-quality`, and `.github` / `.github-private`
-must also list their targeted rulesets. No repo may print an error, with one approved
-exception: on `.github` and `.github-private` the only permitted difference is the
-added `duplicate-decl-gate` required check (inspect the diff and confirm that is all).
-Any other difference, or that one on any other repo, stops the cutover. Do not go on
-until both hold.
+must also list their targeted rulesets. No repo may print an error, with two approved
+exceptions. On `.github` and `.github-private` the `duplicate-decl-gate` required check
+may be added. On any fleet repo that did not already require it, the
+`nosonar-marker-gate / nosonar-marker-gate` required check may be added, but only
+after `nosonar-marker-gate.yml` is confirmed reporting on that repo's default branch
+(see [Changing the required-check set](#changing-the-required-check-set)). Inspect the
+diff and confirm those additions are all. Any other difference stops the cutover. Do
+not go on until both hold.
 
 **4b. Compare tag protections (meta-repos only).** `summary` reads default-branch rules
 only, so it cannot see tag rules. Before deleting a `release-channel-tags` copy,
@@ -291,6 +294,9 @@ GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality
 # confirm the context is required on .github's default branch, then:
 id="$(GH_TOKEN=<org-owner> gh api orgs/combsmith/rulesets --jq '.[] | select(.name == "nosonar-marker-gate") | .id')"
 [ -n "$id" ] && GH_TOKEN=<org-owner> gh api --method DELETE "orgs/combsmith/rulesets/$id"
+# the repo-scoped copy on .github (ruleset 28909734 per the ADR) is separate; delete it too:
+rid="$(GH_TOKEN=<org-owner> gh api "repos/combsmith/.github/rulesets?includes_parents=false" --jq '.[] | select(.name == "nosonar-marker-gate" and .source_type == "Repository") | .id')"
+[ -n "$rid" ] && GH_TOKEN=<org-owner> gh api --method DELETE "repos/combsmith/.github/rulesets/$rid"
 ```
 
 For `Secret scan (gitleaks)` + `coverage` (#581), the backfill and the gate are
