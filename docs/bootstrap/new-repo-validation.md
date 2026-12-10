@@ -100,6 +100,49 @@ caller stub — and asserts no drift before writing:
 | Recorded ring | `standards/canary-rings.json` (+ cross-repo `ring-pins.sh`) | audited; stable record-only / non-stable registered with no drift |
 | No drift | — | `DRY_RUN` emits **zero** write API calls |
 
+## CodeQL: advanced path (default) and opt-out (#1701)
+
+`repo-template` runs CodeQL advanced setup (#1696), so a repo created from it
+inherits the org-standard `.github/workflows/codeql.yml` stub. The org's enforced
+**GitHub recommended** code-security configuration turns default setup on, and
+GitHub rejects an advanced upload while default setup is on, so without this step
+the new repo's `CodeQL` check fails from its first PR. The CodeQL step
+(`step_codeql_stub`, run after the rulesets) makes the stub, the advanced list
+and the configuration agree, according to `--codeql` (or `CODEQL_SETUP`):
+
+| Situation | What bootstrap does |
+|---|---|
+| `--codeql advanced` (the default), repo has the stub, not yet listed | 1. Opens one PR on `combsmith/.github` (branch `codeql-advanced/<repo>`) that adds the repo to `CODEQL_ADVANCED_EXCEPTIONS` in `scripts/lib/codeql-advanced.sh` and adds its row to the exception table in `standards/ci-standards.md` §2. It edits the upstream files, not your checkout, and opens no PR if the repo is already listed upstream. 2. Attaches the **"GitHub recommended — CodeQL advanced setup"** code-security configuration (default setup off) to the repo. If that configuration does not exist the step fails: create it once as shown in [advanced-security.md § CodeQL advanced-setup repos](../../standards/advanced-security.md#codeql-advanced-setup-repos). |
+| Repo already on the advanced list | Keeps the stub and attaches the advanced configuration. |
+| `--codeql default` (opt-out), repo has the stub | Opens a PR on the new repo deleting `codeql.yml`. The repo stays on default setup. Bootstrap refuses this for a repo that is already on the advanced list; take it off the list first. |
+| Repo has no `codeql.yml` | Nothing to do. The repo stays on default setup. |
+
+**Merge the list PR promptly.** Until it lands, `apply-repo-settings.sh` does not
+know the repo is approved for advanced setup. The compliance audit reports any
+repo whose stub, list membership and configuration disagree:
+
+- `stray-codeql-workflow`: the repo ships `codeql.yml` but is not listed.
+- `codeql-advanced-workflow-missing`: the repo is listed but ships no `codeql.yml`.
+- `codeql-advanced-config-missing`: the repo is listed but is not on the advanced configuration.
+- `codeql-advanced-config-unlisted`: the repo is on the advanced configuration but is not listed.
+- `codeql-default-setup-conflicts-advanced`: the repo is listed but default setup is still on.
+
+Preview: `DRY_RUN=true` prints the list PR and the attach for the advanced path,
+or the removal PR for the opt-out, and writes nothing. The executable form is
+`test/scripts/bootstrap-new-repo/codeql-stub.bats` (both paths), and the audit
+side is `test/scripts/compliance-audit/codeql-advanced-exception.bats`.
+
+```text
+$ DRY_RUN=true bash scripts/bootstrap-new-repo.sh combsmith/acme-service
+  [codeql] setup=advanced: checking combsmith/acme-service for an inherited .github/workflows/codeql.yml
+  [dry-run] would open a PR on combsmith/.github adding acme-service to CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh) and the exception table (standards/ci-standards.md)
+  [dry-run] would attach the "GitHub recommended — CodeQL advanced setup" code-security configuration (default setup off) to combsmith/acme-service
+
+$ DRY_RUN=true bash scripts/bootstrap-new-repo.sh --codeql default combsmith/acme-service
+  [codeql] setup=default: checking combsmith/acme-service for an inherited .github/workflows/codeql.yml
+  [dry-run] would open a PR removing the inherited .github/workflows/codeql.yml from combsmith/acme-service (opted out: default setup)
+```
+
 ## AC #1 — cross-repo checklist cutover (combsmith/.github)
 
 The two onboarding checklists live in **`combsmith/.github`**, not in this

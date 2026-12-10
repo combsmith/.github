@@ -32,6 +32,7 @@ set -euo pipefail
 # Usage:
 #   bash scripts/bootstrap-new-repo.sh owner/new-repo
 #   bash scripts/bootstrap-new-repo.sh --ring ring1 owner/new-repo
+#   bash scripts/bootstrap-new-repo.sh --codeql default owner/new-repo
 #   DRY_RUN=true bash scripts/bootstrap-new-repo.sh owner/new-repo
 #
 # Env:
@@ -46,17 +47,25 @@ set -euo pipefail
 #   CANARY_RINGS     ring SoT path (default standards/canary-rings.json next to this repo).
 #   STANDARDS_REPO   repo holding the cross-repo ring-pins.sh (default combsmith/.github).
 #   RING_PINS_PATH   ring-pins.sh path within STANDARDS_REPO (default scripts/lib/ring-pins.sh).
+#   CODEQL_SETUP     advanced | default — same as --codeql (default advanced).
 #
 # Args:
 #   --ring <stable|ring1|ring0|next>   release ring to confirm (default stable).
 #   --agent <name>                     agent whose rings/stub this repo joins (default dev-lead).
+#   --codeql <advanced|default>        what to do with the codeql.yml stub inherited
+#                                      from repo-template (default advanced, #1701):
+#                                      advanced — PR adding the repo to the advanced
+#                                      list in STANDARDS_REPO + attach the advanced
+#                                      code-security configuration (default setup off);
+#                                      default  — opt out: PR removing the stub.
 #
 # Test seams: APPLY_REPO_SETTINGS / APPLY_RULESETS override the sub-script paths.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
-# Repos approved for CodeQL advanced setup (#1696) — every other new repo runs
-# default setup and must not carry the codeql.yml stub it inherits from repo-template.
+# Repos approved for CodeQL advanced setup (#1696) and the advanced code-security
+# configuration they are attached to. A new repo that inherits the codeql.yml stub
+# from repo-template joins the list (#1701) unless it opts out with --codeql default.
 # shellcheck source=scripts/lib/codeql-advanced.sh
 source "$SCRIPT_DIR/lib/codeql-advanced.sh"
 
@@ -77,6 +86,10 @@ STANDARDS_REPO="${STANDARDS_REPO:-combsmith/.github}"
 RING_PINS_PATH="${RING_PINS_PATH:-scripts/lib/ring-pins.sh}"
 RING="${RING:-stable}"
 RING_AGENT="${RING_AGENT:-dev-lead}"
+CODEQL_SETUP="${CODEQL_SETUP:-advanced}"
+# Registry files in STANDARDS_REPO that record an advanced-setup repo (#1701).
+CODEQL_LIST_PATH="${CODEQL_LIST_PATH:-scripts/lib/codeql-advanced.sh}"
+CODEQL_TABLE_PATH="${CODEQL_TABLE_PATH:-standards/ci-standards.md}"
 
 # Standard org label set every repo carries — the labels the shared automation
 # keys on. Format: "name|hex-color|description". Applied idempotently (--force).
@@ -182,8 +195,7 @@ _repin_stub() {
 # gh pr create (mirrors scripts/aw-standards-sync.sh). Returns non-zero on failure.
 _cross_repo_file_pr() {
   local repo="$1" path="$2" content="$3" branch="$4" msg="$5" title="$6" body="$7"
-  local default_branch base_sha sha encoded
-  local -a sha_arg=()
+  local default_branch base_sha sha encfile bodyfile rc=0
   default_branch="$(gh api "repos/${repo}" --jq '.default_branch' 2>/dev/null || echo main)"
   base_sha="$(gh api "repos/${repo}/git/ref/heads/${default_branch}" --jq '.object.sha' 2>/dev/null || true)"
   [[ -n "$base_sha" ]] || { echo "  [warn] ${repo}: cannot read ${default_branch} head" >&2; return 1; }
@@ -192,19 +204,24 @@ _cross_repo_file_pr() {
     || gh api "repos/${repo}/git/ref/heads/${branch}" --silent 2>/dev/null \
     || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
   sha="$(gh api "repos/${repo}/contents/${path}?ref=${branch}" --jq '.sha' 2>/dev/null || true)"
-  [[ -n "$sha" ]] && sha_arg=(--field "sha=${sha}")
   # Portable unwrapped base64: GNU wraps at 76 cols and BSD has no -w0, so strip
-  # newlines explicitly — the Contents API rejects a wrapped payload.
-  encoded="$(printf '%s' "$content" | base64 | tr -d '\n')"
-  gh api "repos/${repo}/contents/${path}" --method PUT \
-    --field "message=${msg}" --field "content=${encoded}" --field "branch=${branch}" \
-    "${sha_arg[@]}" --silent 2>/dev/null \
-    || { echo "  [warn] ${repo}: cannot write ${path}" >&2; return 1; }
+  # newlines explicitly — the Contents API rejects a wrapped payload. The request
+  # body goes through a file (--input), not --field: a large file such as
+  # standards/ci-standards.md encodes past the kernel's per-argument limit
+  # (MAX_ARG_STRLEN, 128 KiB) and the exec would fail with E2BIG (#1701).
+  encfile="$(mktemp)"; bodyfile="$(mktemp)"
+  printf '%s' "$content" | base64 | tr -d '\n' > "$encfile"
+  jq -n --rawfile content "$encfile" --arg message "$msg" --arg branch "$branch" --arg sha "$sha" \
+    '{message: $message, content: $content, branch: $branch} + (if $sha == "" then {} else {sha: $sha} end)' \
+    > "$bodyfile" || rc=$?
+  [[ "$rc" -eq 0 ]] && { gh api "repos/${repo}/contents/${path}" --method PUT --input "$bodyfile" --silent >/dev/null 2>&1 || rc=$?; }
+  rm -f "$encfile" "$bodyfile"
+  [[ "$rc" -eq 0 ]] || { echo "  [warn] ${repo}: cannot write ${path}" >&2; return 1; }
   # gh/jq availability is checked once in main(); no need to re-check here.
   local existing_pr
   existing_pr="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
   if [[ -n "$existing_pr" ]]; then
-    echo "  [ring] PR #$existing_pr already open for branch $branch on $repo"
+    echo "  PR #$existing_pr already open for branch $branch on $repo"
   else
     gh pr create --repo "$repo" --head "$branch" --base "$default_branch" \
       --title "$title" --body "$body" 2>/dev/null \
@@ -357,27 +374,111 @@ _contents_sha() {
   printf '%s' "$out"
 }
 
-# step_codeql_stub <repo> — a repo created from repo-template inherits the org
-# CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
-# on default setup, and GitHub rejects an advanced upload while default setup is on,
-# so its CodeQL check would fail. Open a PR deleting the inherited stub unless the
-# repo is on the advanced list (then it keeps the stub and is cut over by hand).
-step_codeql_stub() {
-  local repo="${1:-}" path=".github/workflows/codeql.yml" sha default_branch base_sha branch branch_sha existing_pr
-  echo "  [codeql] checking ${repo} for an inherited ${path}"
-  if codeql_advanced_exception "${repo#*/}"; then
-    echo "  [codeql] ${repo} is on the advanced list — keeping its stub"
-    return 0
-  fi
+# _repo_file <repo> <path> — print <path> from <repo>'s default branch (empty on
+# any failure; callers treat empty as an error).
+_repo_file() {
+  gh api "repos/$1/contents/$2" --jq '.content' 2>/dev/null | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } || true
+}
+
+# _codeql_list_add <repo-name> — read codeql-advanced.sh on stdin and print it with
+# <repo-name> appended to CODEQL_ADVANCED_EXCEPTIONS (unchanged if already listed).
+# Exits 3 when the multi-line `CODEQL_ADVANCED_EXCEPTIONS=(` … `)` block is absent,
+# so a reshaped list fails loudly instead of being corrupted.
+_codeql_list_add() {
+  awk -v repo="$1" '
+    /^CODEQL_ADVANCED_EXCEPTIONS=\($/ { inblk = 1; print; next }
+    inblk && $1 == ("\"" repo "\"") { have = 1 }
+    inblk && /^\)/ { if (!have) print "  \"" repo "\""; inblk = 0; done = 1 }
+    { print }
+    END { if (!done) exit 3 }'
+}
+
+# _codeql_table_add <repo-name> — read ci-standards.md on stdin and print it with a
+# row for <repo-name> after the last row of the §2 exception table (unchanged if
+# the repo already has a row). Exits 3 when the table is absent.
+_codeql_table_add() {
+  awk -v repo="$1" '
+    { line[NR] = $0 }
+    /^\| `[^`]+` \| (Merge queue|security-extended)/ {
+      last = NR
+      if (index($0, "| `" repo "` |") == 1) have = 1
+    }
+    END {
+      if (!last) exit 3
+      for (i = 1; i <= NR; i++) {
+        print line[i]
+        if (i == last && !have)
+          print "| `" repo "` | security-extended suite, needs the first-party `actions/unpinned-tag` exception; created from `repo-template` (#1701) | org stub |"
+      }
+    }'
+}
+
+# _codeql_register_advanced <repo> — open a PR on STANDARDS_REPO that lists the
+# repo in CODEQL_ADVANCED_EXCEPTIONS and records it in the ci-standards.md §2
+# exception table (the audit test requires both). Reads the upstream files, not
+# this checkout, so a stale checkout neither reverts other entries nor re-adds
+# a repo already listed upstream.
+_codeql_register_advanced() {
+  local repo="$1" name="${1#*/}" list table new_list new_table branch changed=0
   if _is_dry; then
-    echo "  [dry-run] would open a PR removing an inherited ${path} from ${repo} (default setup is on)"
+    echo "  [dry-run] would open a PR on ${STANDARDS_REPO} adding ${name} to CODEQL_ADVANCED_EXCEPTIONS (${CODEQL_LIST_PATH}) and the exception table (${CODEQL_TABLE_PATH})"
     return 0
   fi
-  sha="$(_contents_sha "$repo" "$path")" || return 1
-  if [[ -z "$sha" ]]; then
-    echo "  [codeql] no ${path} on ${repo} — nothing to remove"
+  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")"
+  table="$(_repo_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH")"
+  [[ -n "$list" && -n "$table" ]] \
+    || { echo "::error::cannot fetch ${STANDARDS_REPO}:${CODEQL_LIST_PATH} / ${CODEQL_TABLE_PATH} to register ${name}" >&2; return 1; }
+  new_list="$(printf '%s\n' "$list" | _codeql_list_add "$name")" \
+    || { echo "::error::no 'CODEQL_ADVANCED_EXCEPTIONS=(' block in ${CODEQL_LIST_PATH} — register ${name} by hand" >&2; return 1; }
+  new_table="$(printf '%s\n' "$table" | _codeql_table_add "$name")" \
+    || { echo "::error::no CodeQL exception table in ${CODEQL_TABLE_PATH} — register ${name} by hand" >&2; return 1; }
+  # $(...) above dropped each file's final newline; it is restored on write.
+  branch="codeql-advanced/${name}"
+  local title="chore: list ${name} for CodeQL advanced setup"
+  local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub, and bootstrap attached it to the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
+  if [[ "$new_list" != "$list" ]]; then
+    _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" "$title" "$body" || return 1
+    changed=1
+  fi
+  if [[ "$new_table" != "$table" ]]; then
+    _cross_repo_file_pr "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "${new_table}"$'\n' "$branch" \
+      "docs: record ${name} in the CodeQL exception table" "$title" "$body" || return 1
+    changed=1
+  fi
+  if [[ "$changed" -eq 1 ]]; then
+    echo "  [codeql] opened PR on ${STANDARDS_REPO} listing ${name} for advanced setup"
+  else
+    echo "  [codeql] ${name} is already listed in ${STANDARDS_REPO} — no list PR needed"
+  fi
+}
+
+# _codeql_attach_advanced_config <repo> — attach the advanced code-security
+# configuration (CodeQL default setup off) to <repo>. Needs admin:org. Fails when
+# the configuration does not exist: an owner creates it once, as in
+# standards/advanced-security.md § CodeQL advanced-setup repos.
+_codeql_attach_advanced_config() {
+  local repo="$1" owner="${1%%/*}" cfg_id repo_id
+  if _is_dry; then
+    echo "  [dry-run] would attach the \"${CODEQL_ADVANCED_CONFIG_NAME}\" code-security configuration (default setup off) to ${repo}"
     return 0
   fi
+  cfg_id="$(gh api "orgs/${owner}/code-security/configurations" --paginate 2>/dev/null \
+    | jq -r --arg n "$CODEQL_ADVANCED_CONFIG_NAME" '.[]? | select(.name == $n) | .id' 2>/dev/null | head -1 || true)"
+  if [[ ! "$cfg_id" =~ ^[0-9]+$ ]]; then
+    echo "::error::code-security configuration \"${CODEQL_ADVANCED_CONFIG_NAME}\" not found in ${owner} — create it (standards/advanced-security.md § CodeQL advanced-setup repos) and re-run" >&2
+    return 1
+  fi
+  repo_id="$(gh api "repos/${repo}" --jq .id 2>/dev/null || true)"
+  [[ "$repo_id" =~ ^[0-9]+$ ]] || { echo "::error::cannot read the id of ${repo}" >&2; return 1; }
+  gh api --method POST "orgs/${owner}/code-security/configurations/${cfg_id}/attach" \
+    -f scope=selected -F "selected_repository_ids[]=${repo_id}" --silent 2>/dev/null \
+    || { echo "::error::cannot attach \"${CODEQL_ADVANCED_CONFIG_NAME}\" to ${repo}" >&2; return 1; }
+  echo "  [codeql] attached \"${CODEQL_ADVANCED_CONFIG_NAME}\" (default setup off) to ${repo}"
+}
+
+# _codeql_remove_stub <repo> — open a PR deleting the inherited stub (opt-out).
+_codeql_remove_stub() {
+  local repo="$1" path=".github/workflows/codeql.yml" default_branch base_sha branch branch_sha existing_pr
   default_branch="$(gh api "repos/${repo}" --jq '.default_branch' 2>/dev/null || echo main)"
   base_sha="$(gh api "repos/${repo}/git/ref/heads/${default_branch}" --jq '.object.sha' 2>/dev/null || true)"
   [[ -n "$base_sha" ]] || { echo "  [warn] ${repo}: cannot read ${default_branch} head" >&2; return 1; }
@@ -404,10 +505,53 @@ step_codeql_stub() {
   fi
   gh pr create --repo "$repo" --head "$branch" --base "$default_branch" \
     --title "chore: remove inherited CodeQL stub (default setup)" \
-    --body "This repo runs GitHub-managed CodeQL default setup. GitHub rejects an advanced-setup upload while default setup is on, so the \`codeql.yml\` stub inherited from repo-template would fail every run. Removes it (bootstrap, #1696)." \
+    --body "This repo opted out of CodeQL advanced setup and runs GitHub-managed default setup. GitHub rejects an advanced-setup upload while default setup is on, so the \`codeql.yml\` stub inherited from repo-template would fail every run. Removes it (bootstrap, #1696, #1701)." \
     >/dev/null 2>&1 \
     || { echo "  [warn] ${repo}: cannot open the stub-removal PR" >&2; return 1; }
   echo "  [codeql] opened PR removing the inherited stub from ${repo}"
+}
+
+# step_codeql_stub <repo> — a repo created from repo-template inherits the org
+# CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
+# on default setup, and GitHub rejects an advanced upload while default setup is
+# on, so its CodeQL check would fail. Make the stub, the list and the
+# configuration agree before the first PR (#1701):
+#   - repo already listed       → keep the stub, attach the advanced configuration;
+#   - no stub                   → default setup, nothing to do;
+#   - CODEQL_SETUP=advanced     → PR listing the repo in STANDARDS_REPO, then
+#                                 attach the advanced configuration (default setup off);
+#   - CODEQL_SETUP=default      → opt out: PR removing the stub.
+step_codeql_stub() {
+  local repo="${1:-}" path=".github/workflows/codeql.yml" sha
+  echo "  [codeql] setup=${CODEQL_SETUP}: checking ${repo} for an inherited ${path}"
+  case "$CODEQL_SETUP" in
+    advanced|default) ;;
+    *) echo "::error::CODEQL_SETUP must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2; return 1 ;;
+  esac
+  if codeql_advanced_exception "${repo#*/}"; then
+    if [[ "$CODEQL_SETUP" = "default" ]]; then
+      echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
+      return 1
+    fi
+    echo "  [codeql] ${repo} is on the advanced list — keeping its stub"
+    _codeql_attach_advanced_config "$repo"
+    return
+  fi
+  sha="$(_contents_sha "$repo" "$path")" || return 1
+  if [[ -z "$sha" ]]; then
+    echo "  [codeql] no ${path} on ${repo} — it stays on default setup"
+    return 0
+  fi
+  if [[ "$CODEQL_SETUP" = "advanced" ]]; then
+    _codeql_register_advanced "$repo" || return 1
+    _codeql_attach_advanced_config "$repo"
+    return
+  fi
+  if _is_dry; then
+    echo "  [dry-run] would open a PR removing the inherited ${path} from ${repo} (opted out: default setup)"
+    return 0
+  fi
+  _codeql_remove_stub "$repo"
 }
 
 # step_rulesets <repo> — apply the sanctioned fleet rulesets (pr-quality +
@@ -598,6 +742,8 @@ main() {
       --ring=*)  RING="${1#--ring=}"; shift ;;
       --agent)   [[ $# -ge 2 ]] || { echo "::error::--agent requires a value" >&2; return 2; }; RING_AGENT="$2"; shift 2 ;;
       --agent=*) RING_AGENT="${1#--agent=}"; shift ;;
+      --codeql)  [[ $# -ge 2 ]] || { echo "::error::--codeql requires a value" >&2; return 2; }; CODEQL_SETUP="$2"; shift 2 ;;
+      --codeql=*) CODEQL_SETUP="${1#--codeql=}"; shift ;;
       --)        shift; break ;;
       -*)        echo "::error::unknown flag: $1" >&2; return 2 ;;
       *)         if [[ -z "$repo" ]]; then repo="$1"; else echo "::error::unexpected argument: $1" >&2; return 2; fi; shift ;;
@@ -605,7 +751,11 @@ main() {
   done
   if [[ -z "$repo" ]] && [[ $# -gt 0 ]]; then repo="$1"; fi
   if [[ -z "$repo" ]] || [[ "$repo" != ?*/?* || "$repo" == */*/* ]]; then
-    echo "::error::usage: $0 [--ring <ring>] [--agent <agent>] owner/new-repo   (DRY_RUN=true for a no-write preview)" >&2
+    echo "::error::usage: $0 [--ring <ring>] [--agent <agent>] [--codeql advanced|default] owner/new-repo   (DRY_RUN=true for a no-write preview)" >&2
+    return 2
+  fi
+  if [[ "$CODEQL_SETUP" != "advanced" && "$CODEQL_SETUP" != "default" ]]; then
+    echo "::error::--codeql must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2
     return 2
   fi
 
@@ -627,7 +777,7 @@ main() {
     return 1
   fi
 
-  echo "[bootstrap] repo=${repo} dry_run=${DRY_RUN} ring=${RING_AGENT}/${RING}"
+  echo "[bootstrap] repo=${repo} dry_run=${DRY_RUN} ring=${RING_AGENT}/${RING} codeql=${CODEQL_SETUP}"
 
   if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi

@@ -782,7 +782,8 @@ pack instead, which drops the result inside CodeQL rather than after it.)
 | | Repo not listed (the standard) | Repo listed (exception) |
 |---|---|---|
 | `apply-repo-settings.sh` | enables default setup | never enables it; warns if it is on, and does not turn it off |
-| Compliance audit | flags default setup not configured, and any `codeql.yml` | flags a **missing** `codeql.yml` (`codeql-advanced-workflow-missing`) and default setup left **on** (`codeql-default-setup-conflicts-advanced`); for a stub consumer, also a `codeql.yml` that is not the stub at the repo's ring channel (`non-stub-codeql.yml`) and stub surface drift |
+| Compliance audit | flags default setup not configured, any `codeql.yml`, and the advanced code-security configuration (`codeql-advanced-config-unlisted`) | flags a **missing** `codeql.yml` (`codeql-advanced-workflow-missing`), default setup left **on** (`codeql-default-setup-conflicts-advanced`) and a code-security configuration other than the advanced one (`codeql-advanced-config-missing`); for a stub consumer, also a `codeql.yml` that is not the stub at the repo's ring channel (`non-stub-codeql.yml`) and stub surface drift |
+| `bootstrap-new-repo.sh` | `--codeql default` (opt-out): PR removing the `codeql.yml` inherited from `repo-template` | the default for a repo with the inherited stub: PR adding it to this list and table, and attaches the advanced code-security configuration (#1701) |
 | Standards sweep | never deploys `codeql.yml` | deploys the stub to stub consumers; never touches an inline repo (`CODEQL_INLINE_WORKFLOW_REPOS`) |
 
 | Repo | Reason | Runs |
@@ -2398,10 +2399,13 @@ PR-based standards sync (`deploy-standard-workflows.sh`), not by re-templating.
 
 Still unique to this document:
 
-1. **CodeQL is GitHub default setup — never a `codeql.yml`.** `bootstrap-new-repo.sh` (via
-   `apply-repo-settings.sh`) enables it, and opens a PR removing the `codeql.yml` stub the
-   repo inherits from `repo-template` (`step_codeql_stub`); do not add a workflow file. A repo that needs a
-   merge queue is the exception: see [§2](#2-codeql-analysis-github-managed-default-setup).
+1. **CodeQL: a new repo from `repo-template` joins the advanced list.** The template carries
+   the org CodeQL stub, so `bootstrap-new-repo.sh` (`step_codeql_stub`, #1701) opens a PR here
+   adding the repo to the advanced list and the exception table in
+   [§2](#2-codeql-analysis-github-managed-default-setup), and attaches the advanced
+   code-security configuration (default setup off). With `--codeql default` the repo opts out:
+   bootstrap opens a PR removing the stub and the repo stays on default setup. Both paths are in
+   [new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701).
 2. **Verify check names before requiring them.** The `code-quality` ruleset requires checks
    by name; after the first `ci.yml` run, confirm the job names match what the ruleset
    requires (see [GitHub Settings](github-settings.md#applying-to-a-new-repository)).

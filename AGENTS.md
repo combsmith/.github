@@ -97,7 +97,12 @@ bootstrap PR in step 3 is opened.
    macOS with GNU bash 5, coreutils and gawk first on `PATH` (`brew install bash coreutils gawk`). It
    applies repo settings, GHAS + secret-scanning push protection, the `pr-quality` and
    `code-quality` rulesets (bypass actors + required checks), the standard label set,
-   CODEOWNERS verification, and the release-ring record. Then, by hand:
+   CODEOWNERS verification, and the release-ring record. It also puts the repo on CodeQL
+   advanced setup: it opens a PR here listing the repo, which you merge, and attaches the
+   advanced code-security configuration. Pass `--codeql default` to opt out and remove the
+   inherited `codeql.yml` instead
+   ([new-repo-validation.md](docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
+   Then, by hand:
    - Grant the new repo access to the **selected-visibility** org secrets
      `INITIATIVES_APP_ID` and `INITIATIVES_APP_PRIVATE_KEY`, and confirm the
      `combsmith-planner` GitHub App installation includes the repo. Until both are done,

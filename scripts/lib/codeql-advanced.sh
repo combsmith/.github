@@ -16,6 +16,10 @@
 #   scripts/deploy-standard-workflows.sh — deploys the org-standard stub
 #                                          (standards/workflows/codeql.yml) to the
 #                                          stub consumers only (#1696).
+#   scripts/bootstrap-new-repo.sh        — opens a PR adding a new repo that
+#                                          inherits the stub from repo-template to
+#                                          this list, and attaches it to
+#                                          CODEQL_ADVANCED_CONFIG_NAME (#1701).
 #
 # One list, so the applier, the sweep and the audit cannot disagree about a repo.
 #
@@ -60,6 +64,13 @@ CODEQL_INLINE_WORKFLOW_REPOS=(".github" ".github-private")
 
 # The org-standard stub, as named in standards/workflows/.
 CODEQL_STUB_WORKFLOW="codeql.yml"
+
+# The code-security configuration every listed repo is attached to: a copy of
+# the enforced "GitHub recommended" configuration with CodeQL default setup off
+# (standards/advanced-security.md § CodeQL advanced-setup repos). Resolved by
+# name, never by id. bootstrap-new-repo.sh attaches it to a new advanced repo;
+# compliance-audit.sh flags a listed repo not on it, and an unlisted repo on it.
+CODEQL_ADVANCED_CONFIG_NAME="${CODEQL_ADVANCED_CONFIG_NAME:-GitHub recommended — CodeQL advanced setup}"
 
 # codeql_advanced_exception <repo>
 #   Returns 0 when <repo> is approved for advanced CodeQL setup, 1 otherwise.

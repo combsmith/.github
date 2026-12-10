@@ -42,9 +42,16 @@ _run_check() {
 # gh mock bodies. $args is the full argument string.
 ADVANCED_STATE='case "$args" in
   *code-scanning/default-setup*) echo "{\"state\":\"not-configured\"}"; exit 0 ;;
+  *code-security-configuration*) echo "{\"status\":\"enforced\",\"configuration\":{\"id\":42,\"name\":\"GitHub recommended — CodeQL advanced setup\"}}"; exit 0 ;;
   *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;
 esac
 exit 0'
+
+# _with_config <code-security-configuration mock line>: ADVANCED_STATE with the
+# repo's attached configuration replaced.
+_with_config() {
+  printf 'case "$args" in\n  *code-scanning/default-setup*) echo "{\\"state\\":\\"not-configured\\"}"; exit 0 ;;\n  *code-security-configuration*) %s ;;\n  *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;\nesac\nexit 0' "$1"
+}
 
 NOTHING_CONFIGURED='case "$args" in
   *code-scanning/default-setup*) echo "{\"state\":\"not-configured\"}"; exit 0 ;;
@@ -167,4 +174,63 @@ exit 0'
   [ "$status" -eq 0 ]
   [[ "$output" == *"codeql-advanced-workflow-missing"* ]]
   [[ "$output" == *"standards/workflows/codeql.yml"* ]]
+}
+
+# ── code-security configuration agrees with list membership (#1701) ──────────
+# A listed repo must be on the advanced configuration (default setup off); the
+# enforced GitHub recommended configuration turns default setup back on. An
+# unlisted repo on the advanced configuration has no CodeQL analysis at all.
+
+@test "listed repo on the advanced configuration → no configuration finding" {
+  run _run_check "worldchest" "$ADVANCED_STATE"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "listed repo on GitHub recommended → codeql-advanced-config-missing error" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\"}}"; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-missing"* ]]
+  [[ "$output" == *"GitHub recommended — CodeQL advanced setup"* ]]
+}
+
+@test "listed repo with no configuration attached (empty body) → codeql-advanced-config-missing" {
+  run _run_check "worldchest" "$(_with_config 'exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-missing"* ]]
+}
+
+@test "listed repo with no configuration attached (404) → codeql-advanced-config-missing" {
+  run _run_check "worldchest" "$(_with_config 'echo "gh: Not Found (HTTP 404)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-missing"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "unlisted repo on the advanced configuration → codeql-advanced-config-unlisted error" {
+  run _run_check "demo-repo" "$ADVANCED_STATE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-unlisted"* ]]
+  [[ "$output" != *"codeql-advanced-config-missing"* ]]
+}
+
+@test "unlisted repo on GitHub recommended → no configuration finding" {
+  run _run_check "demo-repo" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\"}}"; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+}
+
+@test "configuration forbidden to the audit token (403) → no finding, not inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"message\":\"Must have admin rights\",\"status\":\"403\"}"; echo "gh: Must have admin rights (HTTP 403)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "configuration unreadable (not 403/404) → no finding, repo inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "error connecting to api.github.com" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=yes"* ]]
 }

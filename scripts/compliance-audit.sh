@@ -2141,9 +2141,20 @@ CODEQL_STANDARD_REF="standards/ci-standards.md#2-codeql-analysis-github-managed-
 #   4. codeql-default-setup-conflicts-advanced (error): an approved repo has
 #      default setup enabled. GitHub then rejects the workflow's upload, so
 #      the required `CodeQL` check fails on every pull request.
+#
+# Every repo's attached code-security configuration must also agree with its
+# list membership (see check_codeql_security_configuration, #1701):
+#
+#   5. codeql-advanced-config-missing (error): an approved repo is not on the
+#      advanced configuration.
+#
+#   6. codeql-advanced-config-unlisted (error): a repo not on the list is on
+#      the advanced configuration.
 # ---------------------------------------------------------------------------
 check_codeql_default_setup() {
   local repo="$1"
+
+  check_codeql_security_configuration "$repo"
 
   if codeql_advanced_exception "$repo"; then
     check_codeql_advanced_workflow "$repo"
@@ -2193,6 +2204,53 @@ check_codeql_default_setup() {
   if gh_api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' > /dev/null 2>&1; then
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "stray-codeql-workflow" "error" \
       "Repo still ships \`.github/workflows/codeql.yml\`. The org standard now uses GitHub-managed CodeQL default setup; per-repo workflow files are drift and run a duplicate analysis alongside default setup. Delete the file. If a documented exception applies (custom query pack, build mode, path filters), open a standards PR against \`standards/ci-standards.md\` to record the exception before re-adding the workflow." \
+      "$CODEQL_STANDARD_REF"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Check: the repo's code-security configuration agrees with the advanced list
+#
+# A listed repo must be attached to CODEQL_ADVANCED_CONFIG_NAME, the copy of
+# GitHub recommended with default setup off. On the enforced GitHub recommended
+# configuration (or none) default setup comes back on and rejects the repo's
+# codeql.yml upload. An unlisted repo must NOT be on it: nothing turns default
+# setup on, and the standards treat its codeql.yml (if any) as drift, so the
+# repo can end up with no CodeQL analysis. Together with the workflow and
+# default-setup checks this reports any repo whose stub, list membership and
+# configuration disagree (#1701).
+#
+# Same rules as the other CodeQL reads: a 403 (the audit token lacks the scope)
+# is skipped and does not hold issue closure; any other failed read files
+# nothing and marks the repo inconclusive. A 404 or an empty body (204) means
+# no configuration is attached.
+# ---------------------------------------------------------------------------
+check_codeql_security_configuration() {
+  local repo="$1" raw_response="" api_ok=0 name=""
+
+  raw_response=$(gh api "repos/$ORG/$repo/code-security-configuration" 2>&1) || api_ok=$?
+  if [[ "$api_ok" -ne 0 ]]; then
+    if [[ "$raw_response" == *"HTTP 403"* || "$raw_response" == *'"status":"403"'* ]]; then
+      info "  Code security configuration not readable for $repo — audit token lacks required permissions (403)"
+      return 0
+    elif ! response_is_http_404 "$raw_response"; then
+      info "  Code security configuration not readable for $repo — marking the repo inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+  elif [[ -n "$raw_response" ]]; then
+    name=$(echo "$raw_response" | jq -r '.configuration.name // ""' 2>/dev/null || echo "")
+  fi
+
+  if codeql_advanced_exception "$repo"; then
+    if [[ "$name" != "$CODEQL_ADVANCED_CONFIG_NAME" ]]; then
+      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-config-missing" "error" \
+        "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but its code-security configuration is \`${name:-none}\`, not \`$CODEQL_ADVANCED_CONFIG_NAME\`. That configuration turns default setup back on, and GitHub rejects the \`codeql.yml\` upload while it is on. Attach \`$CODEQL_ADVANCED_CONFIG_NAME\` (standards/advanced-security.md § CodeQL advanced-setup repos)." \
+        "$CODEQL_STANDARD_REF"
+    fi
+  elif [[ "$name" == "$CODEQL_ADVANCED_CONFIG_NAME" ]]; then
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-config-unlisted" "error" \
+      "Repo is on the \`$CODEQL_ADVANCED_CONFIG_NAME\` code-security configuration (default setup off) but is not in \`CODEQL_ADVANCED_EXCEPTIONS\` (\`scripts/lib/codeql-advanced.sh\`). Either merge the PR that lists it (bootstrap-new-repo.sh opens one) or move it back to the GitHub recommended configuration and remove its \`codeql.yml\`." \
       "$CODEQL_STANDARD_REF"
   fi
 }

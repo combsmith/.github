@@ -122,10 +122,10 @@ checkout are picked up automatically by both default and advanced setup.
   closes rather than being duplicated; and the five #1670 PRs go green on re-run.
 - `repo-template` is a stub consumer, and new repos are created from it, so a new
   repo inherits `codeql.yml` but is not on the list. `bootstrap-new-repo.sh`
-  (`step_codeql_stub`) now opens a PR removing the inherited stub from any repo
-  not on the advanced list, since the default setup it enables would otherwise
-  reject the stub's upload and fail the CodeQL check. To adopt advanced setup,
-  list the repo in `scripts/lib/codeql-advanced.sh` before bootstrapping it.
+  (`step_codeql_stub`) now puts such a repo on the advanced path (#1701): it
+  opens a PR adding the repo to `scripts/lib/codeql-advanced.sh` and attaches
+  the advanced code-security configuration (default setup off). A repo that
+  opts out (`--codeql default`) gets a PR removing the inherited stub instead.
 - Optional: an audit check that no repo-side model pack extends
   `trustedActionsOwnerDataModel`.
 - Optional: move the rest of the fleet from default setup to the stub, if the

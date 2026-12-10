@@ -143,6 +143,16 @@ gh api --method POST "orgs/combsmith/code-security/configurations/${ADV_ID}/atta
 gh api repos/combsmith/<repo>/code-scanning/default-setup -q '.state'   # not-configured
 ```
 
+A new repo created from `repo-template` gets this done by
+`scripts/bootstrap-new-repo.sh`, which attaches the configuration by name and
+opens the PR that lists the repo (#1701,
+[new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
+The compliance audit flags a listed repo on any other configuration
+(`codeql-advanced-config-missing`) and an unlisted repo on this one
+(`codeql-advanced-config-unlisted`). Both look the configuration up by the name
+in `CODEQL_ADVANCED_CONFIG_NAME` (`scripts/lib/codeql-advanced.sh`), so create it
+with exactly the name above.
+
 The cutover order (list the repo, cut the channel tag, disable default setup,
 merge the stub) is in
 [ci-standards.md § Recording an exception](ci-standards.md#2-codeql-analysis-github-managed-default-setup).
