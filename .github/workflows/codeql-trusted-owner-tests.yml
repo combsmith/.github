@@ -50,6 +50,12 @@ jobs:
       fail-fast: false
       matrix:
         pack: [with, without]
+    env:
+      # On a pull request the CodeQL Action restricts results to the lines the PR
+      # changed (diff-informed analysis). The scanned fixture is a copy made in
+      # this job and is never in the PR diff, so every result could be dropped and
+      # the assertions below would test the diff, not the model pack. Turn it off.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
     steps:
       # The tooling goes where the reusable puts it; the workspace root is the
       # scratch repository CodeQL scans.

@@ -35,8 +35,9 @@ The options for scoping the exception:
 | **Model pack extending `trustedActionsOwnerDataModel`** | per owner | Yes | The query's own extension point, below |
 
 `UnpinnedActionsTag.ql` skips any `uses:` whose owner is in the extensible
-predicate `trustedActionsOwnerDataModel` (`codeql/actions-all` 0.4.3 and later;
-the pinned bundle `codeql-bundle-v2.27.0` has it). The default data trusts
+predicate `trustedActionsOwnerDataModel` (`codeql/actions-all` 0.4.3 and later,
+first shipped in CodeQL CLI 2.20.5). The CodeQL Action commit the org pins (tag
+`codeql-bundle-v2.27.0`) defaults to CLI 2.26.4, well past that. The default data trusts
 `actions`, `github` and `advanced-security`. GitHub documents adding an owner
 through a model pack. Model packs under `.github/codeql/extensions/` of the
 checkout are picked up automatically by both default and advanced setup.
@@ -64,7 +65,12 @@ checkout are picked up automatically by both default and advanced setup.
 3. **Repos opt in by being listed.** A repo runs the thin caller stub
    [`standards/workflows/codeql.yml`](../../standards/workflows/codeql.yml) only
    when [`scripts/lib/codeql-advanced.sh`](../../scripts/lib/codeql-advanced.sh)
-   lists it as a stub consumer. The standards sweep deploys the stub only there,
+   lists it as a stub consumer. Its canary rings (`standards/canary-rings.json`)
+   name only stub consumers: `incubator` (next), `worldchest` (ring0),
+   `empower-personal-dashboard` (ring1), the rest stable. The usual canaries
+   (`.github-private`, `.github`) run an inline workflow that is also named
+   `CodeQL`, which would give the gate a baseline the candidate never samples.
+   The standards sweep deploys the stub only to the listed stub consumers,
    because GitHub rejects the stub's upload while default setup is still on. The
    compliance audit pin-checks the stub and checks that default setup is off.
    The first consumers are the five `extended` repos from #1696.
@@ -111,13 +117,14 @@ checkout are picked up automatically by both default and advanced setup.
 - Owner: create and attach the advanced-setup code-security configuration to the
   five repos, cut the `codeql/v1-*` channel tags, then run
   `deploy-standard-workflows.sh --workflow codeql.yml` for each repo after
-  disabling its default setup. On the ring1 canary (`worldchest`), confirm that:
-  the `CodeQL` context reports; the alert on the stub closes rather than being
-  duplicated; and the five #1670 PRs go green on re-run.
+  disabling its default setup. On the first canary (`incubator`, the `next`
+  ring), confirm that: the `CodeQL` context reports; the alert on the stub
+  closes rather than being duplicated; and the five #1670 PRs go green on re-run.
 - `repo-template` is a stub consumer, and new repos are created from it. A new
   repo inherits `codeql.yml` but is not on the list, so the audit flags it
-  `stray-codeql-workflow`. `bootstrap-new-repo.sh` should either list the new
-  repo or drop the stub.
+  `stray-codeql-workflow`. Worse, the enforced configuration turns default setup
+  on for the new repo, so the stub's upload is rejected and its CodeQL check
+  fails. `bootstrap-new-repo.sh` should either list the new repo or drop the stub.
 - Optional: an audit check that no repo-side model pack extends
   `trustedActionsOwnerDataModel`.
 - Optional: move the rest of the fleet from default setup to the stub, if the

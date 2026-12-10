@@ -56,6 +56,12 @@ build_mode_of() { jq -r --arg l "$2" '.[] | select(.language == $l) | .["build-m
   [ "$(build_mode_of "$output" javascript-typescript)" = "none" ]
 }
 
+@test "TSX alone (Linguist reports it apart from TypeScript) maps to javascript-typescript" {
+  map '{"TSX": 900, "CSS": 10}'
+  [ "$status" -eq 0 ]
+  [ "$(languages_of "$output")" = "actions,javascript-typescript" ]
+}
+
 @test "Go is built with autobuild" {
   map '{"Go": 1}'
   [ "$status" -eq 0 ]

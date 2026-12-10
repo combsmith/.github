@@ -1214,28 +1214,27 @@
           "standards/codeql/"
         ]
       },
+      "_note": "#1696: every named ring member must be a CodeQL stub consumer (scripts/lib/codeql-advanced.sh, codeql_uses_org_stub). The usual next/ring0 members (.github-private, .github) run an inline workflow also named `CodeQL`: as members they would feed the gate a non-zero baseline of runs that never execute the candidate, and next->ring0 could never meet its sample.",
       "rings": [
         {
           "channel": "next",
           "order": 0,
           "members": [
-            "combsmith/.github-private"
+            "combsmith/incubator"
           ]
         },
         {
           "channel": "ring0",
           "order": 1,
           "members": [
-            "combsmith/.github"
+            "combsmith/worldchest"
           ]
         },
         {
           "channel": "ring1",
           "order": 2,
           "members": [
-            "combsmith/TalkTerm",
-            "combsmith/bmad-bgreat-suite",
-            "combsmith/worldchest"
+            "combsmith/empower-personal-dashboard"
           ]
         },
         {

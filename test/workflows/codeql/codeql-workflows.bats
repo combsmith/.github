@@ -191,6 +191,20 @@ GH
   done
 }
 
+@test "rings: every named codeql ring member is a stub consumer (no inline-workflow repos)" {
+  # A member that does not run the stub (an inline meta-repo, or a repo still on
+  # default setup) never executes the candidate. The inline repos' workflow is
+  # also named `CodeQL`, so it would give the gate a baseline the candidate can
+  # never sample, and promotion would stall.
+  local members m
+  members="$(jq -r '.agents.codeql.rings[].members[] | select(. != "*")' "$RINGS")"
+  [ -n "$members" ]
+  while IFS= read -r m; do
+    bash -c 'source "$1"; codeql_uses_org_stub "$2"' _ "$REPO_ROOT/scripts/lib/codeql-advanced.sh" "$m" \
+      || { echo "ring member $m is not a CodeQL stub consumer"; return 1; }
+  done <<< "$members"
+}
+
 @test "rings: canary-rollout.yml offers codeql in its agent enum" {
   yq -r '.on.workflow_dispatch.inputs.agent.options[]' "$REPO_ROOT/.github/workflows/canary-rollout.yml" | grep -qx codeql
 }
@@ -214,6 +228,12 @@ GH
     | jq -e '.[] | select((.run // "") | test("codeql-install-model-pack\\.sh")) | .if == "matrix.pack == '"'"'with'"'"'"' > /dev/null
   yq -o=json -I=0 '.jobs.prove.steps' "$FIXTURE_WF" \
     | jq -e '.[] | select((.uses // "") | startswith("github/codeql-action/init@")) | .with["config-file"] == "./.codeql-tooling/standards/codeql/codeql-config.yml"' > /dev/null
+}
+
+@test "fixture workflow: diff-informed analysis is off, so the PR diff cannot drop fixture results" {
+  # The fixture is copied into the workspace and is never in a PR's diff. With
+  # diff-informed analysis on, the CodeQL Action could filter out every result.
+  [ "$(yq -r '.jobs.prove.env.CODEQL_ACTION_DIFF_INFORMED_QUERIES' "$FIXTURE_WF")" = "false" ]
 }
 
 @test "fixture workflow: the assertion step accepts the expected SARIF and rejects the rest" {

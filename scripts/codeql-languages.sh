@@ -57,7 +57,7 @@ main() {
         (if has_any(["Java", "Kotlin"]) then
            { language: "java-kotlin", "build-mode": (if has_any(["Kotlin"]) then "autobuild" else "none" end) }
          else empty end),
-        (if has_any(["JavaScript", "TypeScript", "Vue"]) then { language: "javascript-typescript", "build-mode": "none" } else empty end),
+        (if has_any(["JavaScript", "TypeScript", "TSX", "Vue"]) then { language: "javascript-typescript", "build-mode": "none" } else empty end),
         (if has_any(["Python"]) then { language: "python", "build-mode": "none" } else empty end),
         (if has_any(["Ruby"]) then { language: "ruby", "build-mode": "none" } else empty end),
         (if has_any(["Rust"]) then { language: "rust", "build-mode": "none" } else empty end)

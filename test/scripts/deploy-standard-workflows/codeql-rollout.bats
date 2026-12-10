@@ -126,12 +126,17 @@ deployed() {  # <ref>
   echo "$output" | grep -qE "Would open PR for broodminder-data .* $WF"
 }
 
-@test "deploy: the ring1 canary repo gets @codeql/v1-ring1" {
+@test "deploy: each canary-ring repo gets its own ring channel" {
   GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
   install_gh_stub
-  run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo worldchest --workflow "$WF"
-  [ "$status" -eq 0 ]
-  echo "$output" | grep -qF 'worldchest/codeql.yml would pin @codeql/v1-ring1'
+  local pair repo tier
+  for pair in incubator:next worldchest:ring0 empower-personal-dashboard:ring1; do
+    repo="${pair%%:*}" tier="${pair#*:}"
+    run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
+    [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
+    echo "$output" | grep -qF "$repo/codeql.yml would pin @codeql/v1-$tier" \
+      || { echo "$repo: expected @codeql/v1-$tier: $output"; return 1; }
+  done
 }
 
 @test "deploy: an unlisted repo (still on default setup) never gets the stub" {

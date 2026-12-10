@@ -112,7 +112,16 @@ GitHub recommended with `code_scanning_default_setup` set to `disabled` (or
 only; every other repo stays on GitHub recommended. This is an **owner action**
 (it needs `admin:org`):
 
+The flags below are a starting point. Before running step 1, read the live
+**GitHub recommended** configuration and copy every product setting it enables
+(for example AI secret detection), so the copy differs only in
+`code_scanning_default_setup`.
+
 ```bash
+# 0. Read the live GitHub recommended configuration to copy from.
+gh api orgs/combsmith/code-security/configurations \
+  -q '.[] | select(.name=="GitHub recommended")'
+
 # 1. Create the configuration once (all other fields as in GitHub recommended).
 gh api --method POST orgs/combsmith/code-security/configurations \
   -f name="GitHub recommended — CodeQL advanced setup" \
