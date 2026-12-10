@@ -51,6 +51,10 @@ source "$SCRIPT_DIR/lib/stub-verbatim.sh"
 # sweep re-syncs rather than skipping as "already compliant" (#1236).
 # shellcheck source=scripts/lib/stub-surface.sh
 source "$SCRIPT_DIR/lib/stub-surface.sh"
+# Repos on CodeQL advanced setup — codeql_stub_applies() keeps the org CodeQL stub
+# on the repos cut over to it, shared with compliance-audit.sh (#1696).
+# shellcheck source=scripts/lib/codeql-advanced.sh
+source "$SCRIPT_DIR/lib/codeql-advanced.sh"
 
 # Global temp-file registry — cleaned up by EXIT trap even on premature exit.
 declare -a _TMPFILES=()
@@ -152,6 +156,7 @@ DEPLOYABLE_WORKFLOWS=(
   dependabot-rebase.yml
   dependency-audit.yml
   nosonar-marker-gate.yml
+  codeql.yml
   add-to-project.yml
   initiative-driver.yml
   pr-auto-review.yml
@@ -159,6 +164,11 @@ DEPLOYABLE_WORKFLOWS=(
   pr-review.yml
   dismiss-stale-bot-reviews.yml
 )
+
+# codeql.yml (#1696) is deployable but NOT universal: it goes only to the repos
+# scripts/lib/codeql-advanced.sh lists as stub consumers (codeql_stub_applies).
+# A repo still on default setup must never get it — GitHub rejects the stub's
+# upload while default setup is on, so its required CodeQL check would fail.
 
 # Deployable workflows whose stub BODY carries a documented per-repo edit the
 # sweep must never clobber. feature-ideation's `project_context` (its only
@@ -825,6 +835,13 @@ deploy_repo() {
     # caller. Checked before any read, and --force does not lift it.
     if is_engine_host_target "$workflow" "$repo"; then
       skip "$repo/$workflow (engine host — this file is the reusable itself, never a caller)"
+      continue
+    fi
+    # Audience guard (#1696): the CodeQL stub goes only to repos cut over to
+    # advanced setup, never to a default-setup repo or an inline meta-repo.
+    # Checked before any read, and --force does not lift it.
+    if ! codeql_stub_applies "$workflow" "$repo"; then
+      skip "$repo/$workflow (not a CodeQL stub consumer — scripts/lib/codeql-advanced.sh)"
       continue
     fi
     # feature-ideation.yml is outside the collapse (schedule-driven, per-repo project_context).

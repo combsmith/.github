@@ -1,0 +1,79 @@
+# Tests for the org-standard CodeQL advanced setup (#1696): the language map
+# (scripts/codeql-languages.sh), the first-party trusted-owner model pack and
+# its installer (standards/codeql/, scripts/codeql-install-model-pack.sh), the
+# central config, the reusable (.github/workflows/codeql-reusable.yml), its
+# caller stub template and its canary-ring registration. The deploy and audit
+# wiring is tested by standards-deploy-tests.yml; the live CodeQL proof of the
+# exception is codeql-trusted-owner-tests.yml.
+name: CodeQL Advanced Setup Tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/codeql-languages.sh'
+      - 'scripts/codeql-install-model-pack.sh'
+      - 'standards/codeql/**'
+      - 'standards/workflows/codeql.yml'
+      - 'standards/canary-rings.json'
+      - '.github/workflows/codeql-reusable.yml'
+      - '.github/workflows/codeql-trusted-owner-tests.yml'
+      - '.github/workflows/canary-rollout.yml'
+      - 'test/scripts/codeql-languages/**'
+      - 'test/scripts/codeql-model-pack/**'
+      - 'test/workflows/codeql/**'
+      - '.github/workflows/codeql-advanced-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/codeql-languages.sh'
+      - 'scripts/codeql-install-model-pack.sh'
+      - 'standards/codeql/**'
+      - 'standards/workflows/codeql.yml'
+      - 'standards/canary-rings.json'
+      - '.github/workflows/codeql-reusable.yml'
+      - '.github/workflows/codeql-trusted-owner-tests.yml'
+      - '.github/workflows/canary-rollout.yml'
+      - 'test/scripts/codeql-languages/**'
+      - 'test/scripts/codeql-model-pack/**'
+      - 'test/workflows/codeql/**'
+      - '.github/workflows/codeql-advanced-tests.yml'
+
+permissions: {}
+
+concurrency:
+  group: codeql-advanced-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint and bats
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install bats and shellcheck (yq and jq are preinstalled on the runner)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if timeout 120 sudo apt-get update -qq \
+              && timeout 120 sudo apt-get install -y --no-install-recommends bats shellcheck; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Apt install failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 2))
+          done
+
+      - name: shellcheck
+        run: shellcheck --severity=warning -x scripts/codeql-languages.sh scripts/codeql-install-model-pack.sh
+
+      - name: bats
+        run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/workflows/codeql/

@@ -2129,9 +2129,11 @@ CODEQL_STANDARD_REF="standards/ci-standards.md#2-codeql-analysis-github-managed-
 #      .github/workflows/codeql.yml.
 #
 # Repos in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh) are
-# approved to run an inline codeql.yml instead — today, repos with a merge
-# queue, because default setup cannot report on `merge_group`. For those the
-# two findings above are inverted (see check_codeql_advanced_workflow):
+# approved to run a codeql.yml instead: the merge-queue meta-repos (default
+# setup cannot report on `merge_group`) keep an inline one, and the
+# security-extended repos run the org-standard stub (#1696), whose pin is
+# checked by check_centralized_workflow_stubs. For those the two findings above
+# are inverted (see check_codeql_advanced_workflow):
 #
 #   3. codeql-advanced-workflow-missing (error): an approved repo has no
 #      codeql.yml, so nothing produces its required `CodeQL` check.
@@ -2243,8 +2245,12 @@ check_codeql_advanced_workflow() {
   fi
 
   if response_is_http_404 "$raw_response"; then
+    local restore="Restore the workflow (it must trigger on \`push\`, \`pull_request\` and \`merge_group\`)"
+    if codeql_uses_org_stub "$repo"; then
+      restore="Add the org-standard stub \`standards/workflows/codeql.yml\` (the standards sweep deploys it at the repo's \`codeql\` ring channel)"
+    fi
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-workflow-missing" "error" \
-      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. Restore the workflow (it must trigger on \`push\`, \`pull_request\` and \`merge_group\`), or remove the repo from \`CODEQL_ADVANCED_EXCEPTIONS\` and re-enable default setup." \
+      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. $restore, or remove the repo from \`CODEQL_ADVANCED_EXCEPTIONS\` and re-enable default setup." \
       "$CODEQL_STANDARD_REF"
   else
     info "  CodeQL advanced workflow not readable for $repo (not a 404) — marking the repo inconclusive"
@@ -2434,6 +2440,7 @@ check_centralized_workflow_stubs() {
     "auto-rebase.yml:auto-rebase-reusable:RING"
     "dependency-audit.yml:dependency-audit-reusable:RING"
     "nosonar-marker-gate.yml:nosonar-marker-gate-reusable:RING"
+    "codeql.yml:codeql-reusable:RING"
     "dependabot-automerge.yml:dependabot-automerge-reusable:RING"
     "dependabot-rebase.yml:dependabot-rebase-reusable:RING"
     "agent-shield.yml:agent-shield-reusable:RING"
@@ -2476,6 +2483,11 @@ check_centralized_workflow_stubs() {
     if ! grep -qxF "$wf" <<< "$workflow_list"; then
       continue
     fi
+
+    # codeql.yml is pin-checked only on a CodeQL stub consumer (#1696). An
+    # inline meta-repo keeps its own workflow; an unlisted repo's codeql.yml is
+    # already `stray-codeql-workflow` (check_codeql_default_setup).
+    codeql_stub_applies "$wf" "$repo" || continue
 
     local content
     content=$(gh_api "repos/$ORG/$repo/contents/.github/workflows/$wf" --jq '.content' 2>/dev/null || echo "")
@@ -2704,6 +2716,8 @@ check_stub_surface_drift() {
     if [[ "$check_all_workflows" = false ]] && ! workflow_is_skip_override "$wf" "$repo"; then
       continue
     fi
+    # The CodeQL stub's surfaces matter only where it is the stub (#1696).
+    codeql_stub_applies "$wf" "$repo" || continue
 
     template="$STANDARDS_WF_DIR/$wf"
     if [[ ! -f "$template" ]]; then

@@ -1,0 +1,56 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SOURCE OF TRUTH: combsmith/.github/standards/workflows/codeql.yml
+# Standard:        combsmith/.github/standards/ci-standards.md#2-codeql-analysis-github-managed-default-setup
+# Reusable:        combsmith/.github/.github/workflows/codeql-reusable.yml
+#
+# AGENTS — READ BEFORE EDITING:
+#   • This file is a THIN CALLER STUB for org-standard CodeQL advanced setup
+#     (#1696). The analysis, its config (security-extended) and the first-party
+#     `actions/unpinned-tag` exception live in the reusable above, which fetches
+#     them from combsmith/.github at the pinned channel. Do not copy them here.
+#   • Only repos listed in combsmith/.github scripts/lib/codeql-advanced.sh run
+#     this stub, and only with code-scanning DEFAULT SETUP DISABLED. While default
+#     setup is on, GitHub rejects this workflow's upload and the check fails:
+#       gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup \
+#         -f state=not-configured
+#   • You MUST NOT change: trigger events, the `uses:` line, the job id, or the
+#     job permissions. NOTE: `merge_group` is part of the standard trigger set,
+#     so CodeQL reports on a merge queue's `gh-readonly-queue/*` ref (see
+#     standards/ci-standards.md). Do not drop it on sync and do not flag it as drift.
+#   • You MAY change: the cron minute only.
+#   • There is deliberately NO paths filter: CodeQL feeds a required check.
+#   • Do not add a `.github/codeql/extensions/combsmith-actions-trusted-owner`
+#     directory: the reusable installs the org's model pack there and refuses
+#     to run if the caller already has one.
+#   • If you need different behaviour, open a PR against the reusable in the
+#     central repo.
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# CodeQL — thin caller for the org-level reusable (#1696).
+# To adopt: be listed in scripts/lib/codeql-advanced.sh, disable default setup,
+# then copy this file to .github/workflows/codeql.yml in your repo.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  # Weekly, as default setup ran, so newly published queries reach code nobody
+  # has touched. The minute MAY be changed.
+  schedule:
+    - cron: '22 4 * * 0'   # Sundays 04:22 UTC
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: combsmith/.github/.github/workflows/codeql-reusable.yml@codeql/v1-stable  # NOSONAR(githubactions:S7637) first-party channel ref

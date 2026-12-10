@@ -1198,6 +1198,82 @@
         }
       }
     },
+    "codeql": {
+      "host": "combsmith/.github",
+      "reusable": ".github/workflows/codeql-reusable.yml",
+      "run_workflow": "CodeQL",
+      "agent_ref_paths": [
+        "scripts/codeql-languages.sh",
+        "scripts/codeql-install-model-pack.sh",
+        "standards/codeql/"
+      ],
+      "autocut": {
+        "watched_paths": [
+          "scripts/codeql-languages.sh",
+          "scripts/codeql-install-model-pack.sh",
+          "standards/codeql/"
+        ]
+      },
+      "rings": [
+        {
+          "channel": "next",
+          "order": 0,
+          "members": [
+            "combsmith/.github-private"
+          ]
+        },
+        {
+          "channel": "ring0",
+          "order": 1,
+          "members": [
+            "combsmith/.github"
+          ]
+        },
+        {
+          "channel": "ring1",
+          "order": 2,
+          "members": [
+            "combsmith/TalkTerm",
+            "combsmith/bmad-bgreat-suite",
+            "combsmith/worldchest"
+          ]
+        },
+        {
+          "channel": "stable",
+          "order": 3,
+          "members": [
+            "*"
+          ]
+        }
+      ],
+      "gate": {
+        "_standard": "combsmith/.github#548 — graduated dwell/sample gate over a per-candidate cumulative window. These are registry-configurable per-transition knobs; the values below are the #548 defaults.",
+        "baseline_window_days": 14,
+        "baseline_spike_cap_multiple": 3,
+        "benign_failure_classes": [],
+        "control": {
+          "allow_pre_existing": false
+        },
+        "_benign_note": "benign_failure_classes (#1025 P2): per-reusable allowlist matched against a failed run's workflow name (`workflow` ERE) + failed-step signature (`step` ERE, matched via `gh run view`). Matches are excluded from cum_fail — but ONLY when the candidate's reusable is byte-identical to the prior channel (differs=0), so the allowlist can never mask a candidate-introduced regression. Exception (#668): a class marked `version_independent: true` fails before/independent of the candidate's own code (e.g. a Dependabot-context secrets failure at startup) and can NEVER be candidate-caused, so it is excluded even when differs=1 — reserve the flag for classes where that is provable from the failure mechanism, not merely likely. `control.allow_pre_existing`, or `promote --allow-pre-existing`, advances a BLOCKED+PRE_EXISTING frontier (never REGRESSION).",
+        "transitions": {
+          "next->ring0": {
+            "dwell_hours": 4,
+            "sample_fraction_permille": 250,
+            "sample_clamp_min": 3,
+            "sample_clamp_max": 15,
+            "waive_sample_if_no_caller": true
+          },
+          "ring0->ring1": {
+            "dwell_hours": 8,
+            "waive_sample": true
+          },
+          "ring1->stable": {
+            "dwell_hours": 12,
+            "sample_min": 1
+          }
+        }
+      }
+    },
     "nosonar-marker-gate": {
       "host": "combsmith/.github",
       "reusable": ".github/workflows/nosonar-marker-gate-reusable.yml",
