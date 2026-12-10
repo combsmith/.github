@@ -89,7 +89,7 @@ per-repo configuration. This ADR makes that the rule for every finding.
 
 - ~~Migrate this repo's legacy `sonar.issue.ignore.multicriteria` S7637
   entries in `sonar-project.properties` to inline markers and delete them.~~
-  Done ([#1652](https://github.com/combsmith/.github/issues/1652)).
+  Done ([#1650](https://github.com/combsmith/.github/issues/1650), [#1654](https://github.com/combsmith/.github/pull/1654); audit umbrella [#1652](https://github.com/combsmith/.github/issues/1652)).
 - Stop the compliance audit (`check_sonar_s7637_exemption`) from counting the
   legacy properties exemption (S7637 or S7635) as compliant.
 - Enforce the marker rule (named rule in the analyzer's syntax, plus a reason)
