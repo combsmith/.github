@@ -153,11 +153,19 @@ finding_count() {
 # warning-severity, disabled actual → feature exists but off → finding emitted
 # ---------------------------------------------------------------------------
 
-@test "pp_check_security_and_analysis: secret_scanning_ai_detection disabled emits a warning finding" {
-  GH_API_RESPONSE="$(make_repo_json '{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"enabled"},"dependabot_security_updates":{"status":"enabled"}}')"
+@test "pp_check_security_and_analysis: secret_scanning_ai_detection disabled emits a warning finding (GHAS available)" {
+  # advanced_security enabled → AI detection is licensable, so a disabled
+  # setting is actionable and must be flagged.
+  GH_API_RESPONSE="$(make_repo_json '{"advanced_security":{"status":"enabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"enabled"},"dependabot_security_updates":{"status":"enabled"}}')"
   pp_check_security_and_analysis "my-repo"
   grep -q "secret_scanning_ai_detection" "$FINDINGS_LOG"
   grep -q "|warning|" "$FINDINGS_LOG"
+}
+
+@test "pp_check_security_and_analysis: ai_detection disabled with standalone secret_protection enabled emits a warning finding" {
+  GH_API_RESPONSE="$(make_repo_json '{"secret_protection":{"status":"enabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"enabled"},"dependabot_security_updates":{"status":"enabled"}}')"
+  pp_check_security_and_analysis "my-repo"
+  grep -q "secret_scanning_ai_detection" "$FINDINGS_LOG"
 }
 
 @test "pp_check_security_and_analysis: secret_scanning_non_provider_patterns disabled emits a warning finding (GHAS available)" {
@@ -189,6 +197,27 @@ finding_count() {
   pp_check_security_and_analysis "my-repo"
   if grep -q "secret_scanning_non_provider_patterns" "$FINDINGS_LOG" 2>/dev/null; then
     echo "unexpected finding for secret_scanning_non_provider_patterns when GHAS is disabled" >&2
+    false
+  fi
+}
+
+# secret_scanning_ai_detection (Copilot secret scanning) is likewise GHAS /
+# Secret Protection gated: on a plan without it GitHub reports "disabled" and
+# rejects the enable PATCH (HTTP 422), so the finding is non-actionable (#1651).
+@test "pp_check_security_and_analysis: ai_detection disabled but advanced_security absent emits no finding (GHAS unavailable)" {
+  GH_API_RESPONSE="$(make_repo_json '{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"disabled"},"dependabot_security_updates":{"status":"enabled"}}')"
+  pp_check_security_and_analysis "my-repo"
+  if grep -q "secret_scanning_ai_detection" "$FINDINGS_LOG" 2>/dev/null; then
+    echo "unexpected finding for secret_scanning_ai_detection when GHAS is unavailable" >&2
+    false
+  fi
+}
+
+@test "pp_check_security_and_analysis: ai_detection disabled with advanced_security disabled emits no finding (GHAS unavailable)" {
+  GH_API_RESPONSE="$(make_repo_json '{"advanced_security":{"status":"disabled"},"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"},"secret_scanning_ai_detection":{"status":"disabled"},"secret_scanning_non_provider_patterns":{"status":"enabled"},"dependabot_security_updates":{"status":"enabled"}}')"
+  pp_check_security_and_analysis "my-repo"
+  if grep -q "secret_scanning_ai_detection" "$FINDINGS_LOG" 2>/dev/null; then
+    echo "unexpected finding for secret_scanning_ai_detection when GHAS is disabled" >&2
     false
   fi
 }
