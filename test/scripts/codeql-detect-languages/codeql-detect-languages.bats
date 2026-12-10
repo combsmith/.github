@@ -95,6 +95,15 @@ _field() {
   [ "$(_field java-kotlin build_mode)" = "autobuild" ]
 }
 
+@test "build mode: an explicit java-kotlin override selects autobuild, so Kotlin is never skipped" {
+  _detect '{}' false 'java-kotlin'
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+  _detect '{}' false '["java-kotlin"]'
+  [ "$(_field java-kotlin build_mode)" = "autobuild" ]
+  _detect '{}' false 'java'
+  [ "$(_field java-kotlin build_mode)" = "none" ]
+}
+
 @test "swift (macOS-only analysis) is not detected, and is named on stderr" {
   _detect '{"Swift": 5, "Python": 1}' true
   [ "$status" -eq 0 ]

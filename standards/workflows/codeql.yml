@@ -18,7 +18,18 @@
 # job name). The `code-quality` ruleset (standards/rulesets/code-quality.json)
 # requires exactly `CodeQL`, so until the pilot repo's ruleset is changed to
 # require `CodeQL / CodeQL`, the required check stays pending and blocks merges.
-# Change the required context in the same step as disabling default setup.
+# `code-quality` is an ORGANIZATION ruleset, not a repository setting, and repo
+# rulesets can only add to it (standards/github-settings.md, "Org rulesets"), so
+# changing the repo's own rules does not clear the `CodeQL` requirement. An org
+# owner must migrate the ruleset, scoped to the pilot repo: exclude it from the
+# `CodeQL` context and require `CodeQL / CodeQL` for it, keeping every other
+# `code-quality` protection and the `CodeQL` context for non-pilot repos. Do this
+# in the same step as disabling default setup.
+#
+# ⚠️ REQUIRED EXCEPTION REGISTRATION: add the repo to CODEQL_ADVANCED_EXCEPTIONS
+# in scripts/lib/codeql-advanced.sh BEFORE disabling default setup. Otherwise the
+# next apply-repo-settings.sh run (apply_codeql_default_setup) re-enables default
+# setup for the unlisted repo and the reusable's SARIF uploads fail again.
 #
 # AGENTS — READ BEFORE EDITING:
 #   • This file is a THIN CALLER STUB. The analysis, language detection and the

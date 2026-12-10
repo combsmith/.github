@@ -17,8 +17,10 @@ set -euo pipefail
 #
 # Build modes follow GitHub's default setup: `none` for every language except
 # Go, which needs `autobuild`, and java-kotlin when Kotlin is present (detected,
-# or `kotlin` in an override): CodeQL analyzes Kotlin only with a build, so
-# `none` would silently skip it. A Java-only repository stays on `none`. Swift is not offered: CodeQL analyzes it only on
+# or `kotlin` or `java-kotlin` in an override): CodeQL analyzes Kotlin only with
+# a build, so `none` would silently skip it. The `java-kotlin` id covers Kotlin,
+# so naming it explicitly selects `autobuild`; a Java-only repository stays on
+# `none` (detected, or `java` in an override). Swift is not offered: CodeQL analyzes it only on
 # macOS, and the reusable (and the SARIF filter, which needs bash 4) runs on
 # Ubuntu. A Swift repository stays on default setup.
 #
@@ -109,7 +111,7 @@ from_override() {
     fi
     id="$(codeql_id_for_override "${word,,}")"
     [[ -n "$id" ]] || die "override language '$word' is not a CodeQL language id (want: actions, c-cpp, csharp, go, java-kotlin, javascript-typescript, python, ruby, rust)"
-    [[ "${word,,}" == kotlin ]] && HAS_KOTLIN=true
+    [[ "${word,,}" == kotlin || "${word,,}" == java-kotlin ]] && HAS_KOTLIN=true
     ids+=("$id")
   done
   [[ "${#ids[@]}" -gt 0 ]] || die "override '$list' names no language"
