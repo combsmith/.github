@@ -304,6 +304,10 @@ targeting would first need a property defined and populated on every repo.
 | `duplicate-decl-gate` (meta-repos) | `include: [".github", ".github-private"]` | `~DEFAULT_BRANCH` |
 | `nosonar-marker-gate` | `include: [".github"]` | `~DEFAULT_BRANCH` |
 
+> **Update (2026-12-10, #1671):** `nosonar-marker-gate / nosonar-marker-gate` is now
+> required fleet-wide by `code-quality`. The targeted `nosonar-marker-gate` ruleset is
+> retired, and its JSON is removed from `standards/rulesets/`.
+
 The `exclude` list is `FLEET_EXCLUDE` plus a GHSA-shaped pattern. The bare `*-ghsa-*`
 glob is deliberately **not** used: it would also drop legitimate repos such as
 `project-ghsa-migration`, which the applier still treats as fleet repos. The applier

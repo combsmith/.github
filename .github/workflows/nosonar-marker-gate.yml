@@ -13,9 +13,8 @@ name: nosonar-marker-gate
 # path-skipped never reports and blocks the merge forever; the check itself costs
 # seconds.
 #
-# Required check: `nosonar-marker-gate / nosonar-marker-gate`, codified in
-# standards/rulesets/nosonar-marker-gate.json and applied to this repo on
-# 2026-12-08 (ruleset 28909734).
+# Required check: `nosonar-marker-gate / nosonar-marker-gate`, required org-wide
+# by the code-quality ruleset (standards/rulesets/code-quality.json, #1671).
 
 on:
   pull_request:

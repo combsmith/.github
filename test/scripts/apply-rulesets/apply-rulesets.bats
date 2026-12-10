@@ -68,10 +68,10 @@ EOF
 }
 
 # ── codified source of truth: shape + the anti-divergence guard (#580) ────────
-@test "code-quality.json: requires exactly the 4 codified contexts" {
+@test "code-quality.json: requires exactly the 5 codified contexts" {
   run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | sort | join(",")' "$RULESETS_DIR/code-quality.json"
   [ "$status" -eq 0 ]
-  [ "$output" = "CodeQL,SonarCloud,agent-shield / AgentShield,dependency-audit / Audit gate" ]
+  [ "$output" = "CodeQL,SonarCloud,agent-shield / AgentShield,dependency-audit / Audit gate,nosonar-marker-gate / nosonar-marker-gate" ]
 }
 
 # The dependency gate is the aggregate `Audit gate` job, not `Detect ecosystems`,
@@ -610,10 +610,14 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
   done
 }
 
-@test "nosonar-marker-gate.json: targets only .github (where nosonar-marker-gate.yml runs)" {
-  run jq -cS '.conditions.repository_name' "$RULESETS_DIR/nosonar-marker-gate.json"
+# The NOSONAR gate is required fleet-wide through code-quality (#1671). The
+# targeted ruleset that required it on .github alone is retired, so it must not
+# come back as a second source of the same context.
+@test "nosonar-marker-gate: required by code-quality, no separate targeted ruleset (#1671)" {
+  [ ! -e "$RULESETS_DIR/nosonar-marker-gate.json" ]
+  run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(. == "nosonar-marker-gate / nosonar-marker-gate")) | length' "$RULESETS_DIR/code-quality.json"
   [ "$status" -eq 0 ]
-  [ "$output" = '{"exclude":[],"include":[".github"]}' ]
+  [ "$output" = "1" ]
 }
 
 @test "every ruleset JSON carries repository targeting (org mode applies them all)" {
@@ -658,10 +662,10 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
   export RULESETS_LIST='[]'
   run bash "$APPLY" --org
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 5 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 4 ]
   ! grep -q 'method PUT' "$CALLS"
   ! grep -q 'repos/' "$GH_LOG"
-  [[ "$output" == *"done (5 org ruleset(s))"* ]]
+  [[ "$output" == *"done (4 org ruleset(s))"* ]]
 }
 
 @test "apply --org: POST payload carries the JSON's targeting" {
@@ -706,7 +710,7 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
   [ ! -f "$CALLS" ]
   [[ "$output" == *"[dry-run] PUT orgs/combsmith/rulesets/11"* ]]
   [[ "$output" == *"[dry-run] POST orgs/combsmith/rulesets"* ]]
-  [[ "$output" == *'targets repository_name {"include":[".github"],"exclude":[]}'* ]]
+  [[ "$output" == *'targets repository_name {"include":[".github",".github-private"],"exclude":[]}'* ]]
 }
 
 @test "apply --org: a name filter applies only that ruleset" {

@@ -11,7 +11,9 @@
 # a context added to any of them without a `merge_group` provider registered here
 # fails this suite before it can reach a live queue. That includes
 # duplicate-decl-gate.json, which is codified for this repo but may not be
-# applied yet: the workflow has to be ready before the ruleset is.
+# applied yet: the workflow has to be ready before the ruleset is. The same holds
+# for `nosonar-marker-gate / nosonar-marker-gate`, required org-wide through
+# code-quality.json since #1671.
 #
 # The same JSONs are applied once as org rulesets (apply-rulesets.sh --org,
 # combsmith/.github#1668), so reading them still covers every org-level context.
