@@ -1,0 +1,134 @@
+# Live proof of the first-party exception to CodeQL's `actions/unpinned-tag`
+# (#1696, acceptance criterion 2).
+#
+# Runs real CodeQL (the bundle the reusable pins) with the org config
+# (security-extended) on a scratch repository that holds one workflow, the
+# fixture test/workflows/codeql/fixtures/pins.yml.fixture. The fixture has
+# first-party (combsmith) and third-party tag pins, as action steps and as
+# reusable-workflow jobs. Two variants:
+#   with     the trusted-owner model pack installed by the reusable's installer
+#            → no first-party result, both third-party results
+#   without  no pack (the control) → both kinds fire, which proves the fixture
+#            triggers the query and the `with` run is not passing vacuously
+# Nothing is uploaded. The model pack and installer are tested statically by
+# codeql-advanced-tests.yml.
+name: CodeQL Trusted-Owner Fixture
+
+on:
+  pull_request:
+    paths:
+      - 'standards/codeql/**'
+      - 'scripts/codeql-install-model-pack.sh'
+      - '.github/workflows/codeql-reusable.yml'
+      - 'test/workflows/codeql/fixtures/**'
+      - '.github/workflows/codeql-trusted-owner-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'standards/codeql/**'
+      - 'scripts/codeql-install-model-pack.sh'
+      - '.github/workflows/codeql-reusable.yml'
+      - 'test/workflows/codeql/fixtures/**'
+      - '.github/workflows/codeql-trusted-owner-tests.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codeql-trusted-owner-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    name: unpinned-tag exception (${{ matrix.pack }} pack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: read
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: [with, without]
+    env:
+      # On a pull request the CodeQL Action restricts results to the lines the PR
+      # changed (diff-informed analysis). The scanned fixture is a copy made in
+      # this job and is never in the PR diff, so every result could be dropped and
+      # the assertions below would test the diff, not the model pack. Turn it off.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
+    steps:
+      # The tooling goes where the reusable puts it; the workspace root is the
+      # scratch repository CodeQL scans.
+      - name: Check out the config, model pack and fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .codeql-tooling
+          sparse-checkout: |
+            standards/codeql
+            scripts/codeql-install-model-pack.sh
+            test/workflows/codeql/fixtures
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Lay out the fixture as the scanned repository
+        run: |
+          mkdir -p .github/workflows
+          cp .codeql-tooling/test/workflows/codeql/fixtures/pins.yml.fixture .github/workflows/fixture.yml
+
+      - name: Install the first-party trusted-owner model pack
+        if: matrix.pack == 'with'
+        run: bash .codeql-tooling/scripts/codeql-install-model-pack.sh .codeql-tooling "${GITHUB_WORKSPACE}"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        with:
+          languages: actions
+          build-mode: none
+          config-file: ./.codeql-tooling/standards/codeql/codeql-config.yml
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        with:
+          category: /fixture:${{ matrix.pack }}
+          upload: never
+          output: ${{ runner.temp }}/codeql-sarif
+
+      # Counts `actions/unpinned-tag` results by the owner the message names
+      # ("... uses '<owner>/...' with ref ..."). Third-party: both the step and the
+      # reusable job must fire in either variant. First-party: none with the pack,
+      # both without it.
+      - name: Assert which unpinned-tag results fired
+        env:
+          PACK: ${{ matrix.pack }}
+          SARIF: ${{ runner.temp }}/codeql-sarif/actions.sarif
+        run: |
+          set -euo pipefail
+          count() {
+            # The owner as the message quotes it: a quote, the owner, a slash.
+            jq --arg pat "'$1/" '[.runs[].results[]?
+              | select((.ruleId // .rule.id // "") == "actions/unpinned-tag")
+              | select((.message.text // "") | ascii_downcase | contains($pat))] | length' "$SARIF"
+          }
+          first="$(count combsmith)"
+          third="$(count octo-third-party)"
+          echo "pack=${PACK}: first-party unpinned-tag results ${first}, third-party ${third}"
+          if [[ "$third" -lt 2 ]]; then
+            echo "::error::expected both third-party tag pins to be flagged, got ${third}"
+            exit 1
+          fi
+          case "$PACK" in
+            with)
+              if [[ "$first" -ne 0 ]]; then
+                echo "::error::the trusted-owner pack is installed but ${first} first-party tag pin(s) were flagged"
+                exit 1
+              fi ;;
+            without)
+              if [[ "$first" -lt 2 ]]; then
+                echo "::error::control run: expected both first-party tag pins to be flagged without the pack, got ${first}"
+                exit 1
+              fi ;;
+            *)
+              echo "::error::unknown variant '${PACK}'"
+              exit 1 ;;
+          esac

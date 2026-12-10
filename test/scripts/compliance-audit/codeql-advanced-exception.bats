@@ -153,9 +153,18 @@ exit 0'
 }
 
 @test "every listed repo is recorded in the standard's exception table" {
+  # The reason column depends on the repo: "Merge queue" for the inline
+  # meta-repos, "security-extended" for the stub consumers (#1696).
   local repo
   while IFS= read -r repo; do
-    grep -Fq "| \`${repo}\` | Merge queue" "$REPO_ROOT/standards/ci-standards.md" \
+    grep -Eq "^\| \`${repo//./\\.}\` \| (Merge queue|security-extended)" "$REPO_ROOT/standards/ci-standards.md" \
       || { echo "${repo} is listed but not recorded in ci-standards.md §2"; return 1; }
   done < <(bash -c 'source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"; printf "%s\n" "${CODEQL_ADVANCED_EXCEPTIONS[@]}"')
+}
+
+@test "a listed stub consumer with no codeql.yml is told to add the org-standard stub" {
+  run _run_check "worldchest" "$NOTHING_CONFIGURED"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-workflow-missing"* ]]
+  [[ "$output" == *"standards/workflows/codeql.yml"* ]]
 }
