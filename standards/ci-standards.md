@@ -817,7 +817,7 @@ under the same `/language:<id>` categories and not duplicated.
 
 **Adopting the reusable: the `code-quality-codeql-reusable` ruleset (#1706).** The
 stub runs the `CodeQL` gate inside the reusable workflow, so GitHub reports it as
-`CodeQL / CodeQL` (caller job / reusable job), not the `CodeQL` that `code-quality`
+`codeql / CodeQL` (caller job / reusable job), not the `CodeQL` that `code-quality`
 requires. A repo that adopts the stub therefore gets
 [`standards/rulesets/code-quality-codeql-reusable.json`](rulesets/code-quality-codeql-reusable.json)
 instead of `code-quality`. The variant is identical to `code-quality.json` except for
@@ -854,9 +854,9 @@ Adopt a repo in this order:
 3. **Switch default setup to `not-configured`**
    (`gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured`),
    then **merge the stub PR** (the sweep above). The stub PR is the first run that
-   reports `CodeQL / CodeQL`, so it can pass the variant's required check.
+   reports `codeql / CodeQL`, so it can pass the variant's required check.
 
-Between steps 2 and 3 the repo requires `CodeQL / CodeQL` and nothing reports it,
+Between steps 2 and 3 the repo requires `codeql / CodeQL` and nothing reports it,
 so do them together. To back a repo out, reverse the order: remove the stub and
 turn default setup back on, remove the repo from the list, then re-run step 2.
 

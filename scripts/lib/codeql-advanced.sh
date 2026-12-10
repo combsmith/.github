@@ -75,7 +75,7 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 # repos). compliance-audit.sh flags a listed repo whose attached configuration
 # does not allow advanced setup.
 
-# Stub consumers whose required CodeQL check is `CodeQL / CodeQL` (#1706).
+# Stub consumers whose required CodeQL check is `codeql / CodeQL` (#1706).
 # The stub runs the gate inside a reusable workflow, so GitHub reports it as
 # `<caller job> / <reusable job>`, not as the `CodeQL` that code-quality
 # requires. A listed repo gets the ruleset CODEQL_REUSABLE_RULESET_NAME
@@ -87,7 +87,7 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 # this order (standards/ci-standards.md §2, "Adopting the reusable"): list it
 # here, apply the rulesets, then set its default setup to `not-configured` and
 # merge the stub PR. Listing a repo that does not run the stub would block
-# every merge there: nothing reports `CodeQL / CodeQL`.
+# every merge there: nothing reports `codeql / CodeQL`.
 CODEQL_REUSABLE_RULESET_REPOS=()
 
 # The ruleset name those repos get, in place of code-quality. Read by the
@@ -133,7 +133,7 @@ codeql_stub_applies() {
 codeql_reusable_ruleset() {
   local repo="${1##*/}" listed
   [[ -n "$repo" ]] || return 1
-  for listed in ${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"}; do
+  for listed in "${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"}"; do
     [[ "$repo" == "$listed" ]] && return 0
   done
   return 1

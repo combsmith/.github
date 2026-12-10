@@ -1004,7 +1004,7 @@ EOS
 }
 
 # ── code-quality-codeql-reusable: repos on the org CodeQL reusable (#1706) ─────
-# A repo running the org CodeQL stub reports its gate as `CodeQL / CodeQL`
+# A repo running the org CodeQL stub reports its gate as `codeql / CodeQL`
 # (caller job / reusable job), not `CodeQL`. The repos listed in
 # CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get the variant
 # ruleset instead of code-quality; every other repo keeps code-quality.
@@ -1023,7 +1023,7 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(jq -r .name "$RULESETS_DIR/$_VARIANT.json")" = "$_VARIANT" ]
   local want got
   want="$(jq -cS '.rules |= map(if .type == "required_status_checks"
-      then .parameters.required_status_checks |= map(if .context == "CodeQL" then .context = "CodeQL / CodeQL" else . end)
+      then .parameters.required_status_checks |= map(if .context == "CodeQL" then .context = "codeql / CodeQL" else . end)
       else . end) | del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/code-quality.json")"
   got="$(jq -cS 'del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/$_VARIANT.json")"
   [ "$want" = "$got" ]
@@ -1031,9 +1031,9 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(jq -c .conditions.repository_name.include "$RULESETS_DIR/$_VARIANT.json")" = '[]' ]
 }
 
-@test "variant JSON: requires CodeQL / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
+@test "variant JSON: requires codeql / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
   run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(startswith("CodeQL"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
-  [ "$output" = "CodeQL / CodeQL" ]
+  [ "$output" = "codeql / CodeQL" ]
   run jq -c '[.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[]]' "$RULESETS_DIR/$_VARIANT.json"
   [ "$output" = '[{"tool":"CodeQL","security_alerts_threshold":"medium_or_higher","alerts_threshold":"errors"}]' ]
 }
@@ -1064,7 +1064,7 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(_bodies | jq -r .name | sort | paste -sd,)" = "$_VARIANT,pr-quality" ]
   _bodies | jq -e --arg v "$_VARIANT" 'select(.name == $v)
     | [.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context]
-    | index("CodeQL / CodeQL") != null and index("CodeQL") == null'
+    | index("codeql / CodeQL") != null and index("CodeQL") == null'
 }
 
 @test "apply --repo: naming code-quality on a listed repo applies the variant" {

@@ -52,7 +52,7 @@ set -euo pipefail
 # deleted once the repo declares nothing beyond the codified contexts.
 #
 # CodeQL reusable variant (#1706): a repo on the org CodeQL reusable workflow
-# reports its CodeQL gate as `CodeQL / CodeQL`, not `CodeQL`. The repos listed in
+# reports its CodeQL gate as `codeql / CodeQL`, not `CodeQL`. The repos listed in
 # CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get
 # code-quality-codeql-reusable.json (CQ_VARIANT) in place of code-quality, and
 # every other repo gets code-quality. No repo gets both:
@@ -132,7 +132,7 @@ readonly ADDON_RULESET="repo-required-checks"
 . "${SCRIPT_DIR}/lib/codeql-advanced.sh"
 
 # code-quality for the repos in CODEQL_REUSABLE_RULESET_REPOS: the same ruleset,
-# except that it requires `CodeQL / CodeQL` instead of `CodeQL`.
+# except that it requires `codeql / CodeQL` instead of `CodeQL`.
 readonly CQ_VARIANT="$CODEQL_REUSABLE_RULESET_NAME"
 
 # is_code_quality <name> — succeed for code-quality and its variant, the two
@@ -523,7 +523,11 @@ org_payload() {
 # variant's repository_name.include. Any other ruleset is echoed unchanged.
 org_cq_targeting() {
   local name="$1" payload="$2" listed
-  listed="$(jq -cn '$ARGS.positional' --args ${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"})" || return 1
+  if [[ ${#CODEQL_REUSABLE_RULESET_REPOS[@]} -eq 0 ]]; then
+    listed="[]"
+  else
+    listed="$(jq -cn '$ARGS.positional' --args "${CODEQL_REUSABLE_RULESET_REPOS[@]}")" || return 1
+  fi
   case "$name" in
     code-quality)
       jq -c --argjson l "$listed" \
