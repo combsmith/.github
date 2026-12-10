@@ -83,6 +83,14 @@ EOF
   [ "$output" = '[{"context":"dependency-audit / Audit gate","integration_id":15368}]' ]
 }
 
+# The NOSONAR gate is produced by the nosonar-marker-gate.yml stub, a GitHub
+# Actions job, so it is bound to that app the same way (#1671).
+@test "code-quality.json: requires 'nosonar-marker-gate / nosonar-marker-gate' from GitHub Actions (#1671)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context | startswith("nosonar-marker-gate"))]' "$RULESETS_DIR/code-quality.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"nosonar-marker-gate / nosonar-marker-gate","integration_id":15368}]' ]
+}
+
 @test "code-quality.json: does NOT require 'Dev-Lead Agent' (the retired divergence)" {
   run jq -e '[.rules[]?.parameters?.required_status_checks?[]?.context] | any(. // "" | test("Dev-Lead"))' "$RULESETS_DIR/code-quality.json"
   # jq `any` over no match exits 1 (false) — that is the pass condition.
