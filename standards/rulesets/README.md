@@ -112,6 +112,11 @@ before deleting anything.
   expect. `software-factory-control-room` is excluded there, like the other
   hand-managed repos ([ADR §5.2](../../docs/initiatives/org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)),
   so it keeps its repo-level rulesets and is not part of this cutover.
+- Confirm `nosonar-marker-gate.yml` is reporting on the default branch of **every** repo
+  the fleet pattern targets, before step 2. Applying `code-quality` makes
+  `nosonar-marker-gate / nosonar-marker-gate` a required check, and a repo that does
+  not produce it is blocked from merging. Stop the cutover if any target lacks it
+  (see [Changing the required-check set](#changing-the-required-check-set)).
 - The non-meta `release-channel-tags` copies on `incubator` and `broodminder-data`
   are outside the org ruleset's targets. Leave them in place
   ([ADR §5.1](../../docs/initiatives/org-rulesets-adr.md#51-rulesets-created-by-apply-rulesetssh-to-be-replaced-by-org-rulesets)).
@@ -169,9 +174,10 @@ done
 Every fleet repo must list `code-quality,pr-quality`, and `.github` / `.github-private`
 must also list their targeted rulesets. No repo may print an error, with two approved
 exceptions. On `.github` and `.github-private` the `duplicate-decl-gate` required check
-may be added. On any fleet repo that did not already require it, the
-`nosonar-marker-gate / nosonar-marker-gate` required check may be added, but only
-after `nosonar-marker-gate.yml` is confirmed reporting on that repo's default branch
+may be added. On any fleet repo, the `nosonar-marker-gate / nosonar-marker-gate`
+required check may be added. On a repo that already requires that context without an
+`integration_id` (for example `.github`, via the retired targeted ruleset), the context
+may be re-bound to `integration_id` `15368`. Both are allowed only after `nosonar-marker-gate.yml` is confirmed reporting on that repo's default branch
 (see [Changing the required-check set](#changing-the-required-check-set)). Inspect the
 diff and confirm those additions are all. Any other difference stops the cutover. Do
 not go on until both hold.
