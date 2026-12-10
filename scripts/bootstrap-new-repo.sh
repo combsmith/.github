@@ -388,7 +388,7 @@ _codeql_list_add() {
   awk -v repo="$1" '
     /^CODEQL_ADVANCED_EXCEPTIONS=\($/ { inblk = 1; print; next }
     inblk && $1 == ("\"" repo "\"") { have = 1 }
-    inblk && /^\)/ { if (!have) print "  \"" repo "\""; inblk = 0; done = 1 }
+    inblk && /^[[:space:]]*\)/ { if (!have) print "  \"" repo "\""; inblk = 0; done = 1 }
     { print }
     END { if (!done) exit 3 }'
 }
@@ -399,9 +399,11 @@ _codeql_list_add() {
 _codeql_table_add() {
   awk -v repo="$1" '
     { line[NR] = $0 }
-    /^\| `[^`]+` \| (Merge queue|security-extended)/ {
+    /^[[:space:]]*\| `[^`]+` \| (Merge queue|security-extended)/ {
       last = NR
-      if (index($0, "| `" repo "` |") == 1) have = 1
+      clean = $0
+      sub(/^[[:space:]]*/, "", clean)
+      if (index(clean, "| `" repo "` |") == 1) have = 1
     }
     END {
       if (!last) exit 3
