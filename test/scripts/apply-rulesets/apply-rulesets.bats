@@ -583,7 +583,7 @@ _contexts() { jq -c '[.rules[] | select(.type=="required_status_checks") | .para
 # Targeting lives in each JSON's conditions.repository_name, following the
 # name patterns in docs/initiatives/org-rulesets-adr.md §6. The repo-level mode
 # strips those org-only conditions, so its payloads are unchanged.
-_FLEET_TARGET='{"include":["~ALL"],"exclude":["software-factory","software-factory-canary","software-factory-control-room","*-ghsa-????-????-????"]}'
+_FLEET_TARGET='{"include":["~ALL"],"exclude":["software-factory","software-factory-canary","software-factory-control-room","software-factory-canary-moved","*-ghsa-????-????-????"]}'
 _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
 
 @test "pr-quality.json + code-quality.json: target the fleet (all repos minus FLEET_EXCLUDE and GHSA forks)" {
