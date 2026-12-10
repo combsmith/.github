@@ -32,9 +32,18 @@ case "$*" in
       prev="$a"
     done; exit 0 ;;
   *"git/refs --method POST"*) exit 0 ;;
+  # Raw reads of the list PR branch (rerun idempotence): 404 unless a test
+  # supplies what the branch already holds.
+  *"vnd.github.raw repos/combsmith/.github/contents/scripts/lib/codeql-advanced.sh?ref="*)
+    if [ -n "${BRANCH_LIST_FIXTURE:-}" ]; then cat "$BRANCH_LIST_FIXTURE"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  *"vnd.github.raw repos/combsmith/.github/contents/standards/ci-standards.md?ref="*)
+    if [ -n "${BRANCH_TABLE_FIXTURE:-}" ]; then cat "$BRANCH_TABLE_FIXTURE"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
+  # Raw reads of the upstream default branch.
+  *"vnd.github.raw repos/combsmith/.github/contents/scripts/lib/codeql-advanced.sh")
+    if [ "${LIST_UNREADABLE:-0}" = 1 ]; then echo "gh: HTTP 502 Bad Gateway" >&2; exit 1; fi
+    cat "$LIST_FIXTURE" ;;
+  *"vnd.github.raw repos/combsmith/.github/contents/standards/ci-standards.md") cat "$TABLE_FIXTURE" ;;
   *"contents/scripts/lib/codeql-advanced.sh?ref="*|*"contents/standards/ci-standards.md?ref="*) echo blob000 ;;
-  *"contents/scripts/lib/codeql-advanced.sh --jq .content"*) base64 < "$LIST_FIXTURE" ;;
-  *"contents/standards/ci-standards.md --jq .content"*) base64 < "$TABLE_FIXTURE" ;;
   *"/contents/.github/workflows/codeql.yml"*"--method DELETE"*) exit 0 ;;
   *"/contents/.github/workflows/codeql.yml"*)
     if [ "${HAS_STUB:-1}" = 1 ]; then echo "abc123"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;
@@ -171,6 +180,106 @@ _put_content() {
   ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
 }
 
+@test "advanced: upstream registry files are read with the raw media type (no 1 MB .content limit)" {
+  run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  grep -q "Accept: application/vnd.github.raw repos/combsmith/.github/contents/scripts/lib/codeql-advanced.sh$" "$GH_LOG"
+  grep -q "Accept: application/vnd.github.raw repos/combsmith/.github/contents/standards/ci-standards.md$" "$GH_LOG"
+  ! grep -q -- "--jq .content" "$GH_LOG"
+}
+
+@test "advanced: a registry file over 1 MB is still read and edited" {
+  { cat "$REPO_ROOT/standards/ci-standards.md"
+    head -c 1200000 /dev/zero | tr '\0' 'x' | fold -w 100 | sed 's/^/<!-- /; s/$/ -->/'
+    echo
+  } > "$BATS_TEST_TMPDIR/big-table.md"
+  [ "$(wc -c < "$BATS_TEST_TMPDIR/big-table.md")" -gt 1048576 ]
+  TABLE_FIXTURE="$BATS_TEST_TMPDIR/big-table.md" run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  _put_content standards/ci-standards.md > "$BATS_TEST_TMPDIR/table.md"
+  [ "$(diff "$BATS_TEST_TMPDIR/big-table.md" "$BATS_TEST_TMPDIR/table.md" | grep -c '^[<>]')" -eq 1 ]
+}
+
+@test "advanced: an unreadable upstream list warns loudly and falls through to registration, which fails without writes" {
+  LIST_UNREADABLE=1 run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::warning::cannot read combsmith/.github:scripts/lib/codeql-advanced.sh"* ]]
+  [[ "$output" == *"cannot fetch"* ]]
+  ! grep -q -- "--method PUT\|--method PATCH\|pr create" "$GH_LOG"
+}
+
+@test "advanced: a quoted name outside the CODEQL_ADVANCED_EXCEPTIONS block does not count as listed" {
+  { cat "$REPO_ROOT/scripts/lib/codeql-advanced.sh"; printf 'SOMETHING_ELSE=(\n  "new-thing"\n)\n'; } > "$BATS_TEST_TMPDIR/upstream-list.sh"
+  LIST_FIXTURE="$BATS_TEST_TMPDIR/upstream-list.sh" run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  grep -q "contents/scripts/lib/codeql-advanced.sh --method PUT" "$GH_LOG"
+  grep -q "pr create --repo combsmith/.github" "$GH_LOG"
+}
+
+@test "advanced: after switching default setup off before the list PR merges, prints the merge-and-promote notice" {
+  run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::ACTION REQUIRED: CodeQL default setup is off on combsmith/new-thing"* ]]
+  [[ "$output" == *"Merge the list PR (branch codeql-advanced/new-thing)"* ]]
+  [[ "$output" == *"apply-repo-settings/v1-stable"* ]]
+  [[ "$output" == *"self-heal"* ]]
+}
+
+@test "advanced: a repo already on the list gets no merge-and-promote notice" {
+  run_step combsmith/worldchest
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"ACTION REQUIRED"* ]]
+}
+
+@test "advanced: a rerun whose list PR branch already holds the same content writes nothing" {
+  bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'
+    _codeql_list_add new-thing < '$LIST_FIXTURE' > '$BATS_TEST_TMPDIR/branch-list.sh'
+    _codeql_table_add new-thing < '$TABLE_FIXTURE' > '$BATS_TEST_TMPDIR/branch-table.md'"
+  BRANCH_LIST_FIXTURE="$BATS_TEST_TMPDIR/branch-list.sh" BRANCH_TABLE_FIXTURE="$BATS_TEST_TMPDIR/branch-table.md" run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  ! grep -q -- "--method PUT" "$GH_LOG"
+  [[ "$output" == *"skipping the write"* ]]
+  # The PR is still opened (or found) and default setup still switched off.
+  grep -q "pr list --repo combsmith/.github --head codeql-advanced/new-thing" "$GH_LOG"
+  grep -q -- "--method PATCH repos/combsmith/new-thing/code-scanning/default-setup" "$GH_LOG"
+}
+
+@test "advanced: a rerun whose branch holds only the list writes only the table" {
+  bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'
+    _codeql_list_add new-thing < '$LIST_FIXTURE' > '$BATS_TEST_TMPDIR/branch-list.sh'"
+  BRANCH_LIST_FIXTURE="$BATS_TEST_TMPDIR/branch-list.sh" run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  ! grep -q "contents/scripts/lib/codeql-advanced.sh --method PUT" "$GH_LOG"
+  grep -q "contents/standards/ci-standards.md --method PUT" "$GH_LOG"
+}
+
+# ── _codeql_table_add against the real ci-standards.md ───────────────────────
+
+@test "_codeql_table_add inserts exactly one row, right after the last exception-table row of the real ci-standards.md" {
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; _codeql_table_add new-thing < '$REPO_ROOT/standards/ci-standards.md'"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" > "$BATS_TEST_TMPDIR/out.md"
+  [ "$(diff "$REPO_ROOT/standards/ci-standards.md" "$BATS_TEST_TMPDIR/out.md" | grep -c '^>')" -eq 1 ]
+  [ "$(diff "$REPO_ROOT/standards/ci-standards.md" "$BATS_TEST_TMPDIR/out.md" | grep -c '^<')" -eq 0 ]
+  [ "$(grep -c '^| `new-thing` |' "$BATS_TEST_TMPDIR/out.md")" -eq 1 ]
+  # The new row directly follows the last row of the table.
+  last="$(grep -E '^\| `[^`]+` \| (Merge queue|security-extended)' "$REPO_ROOT/standards/ci-standards.md" | tail -1)"
+  grep -A1 -xF -- "$last" "$BATS_TEST_TMPDIR/out.md" | tail -1 | grep -q '^| `new-thing` | security-extended'
+}
+
+@test "_codeql_table_add leaves the file unchanged for a repo already in the table" {
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; _codeql_table_add worldchest < '$REPO_ROOT/standards/ci-standards.md'"
+  [ "$status" -eq 0 ]
+  diff <(printf '%s\n' "$output") "$REPO_ROOT/standards/ci-standards.md"
+}
+
+@test "_codeql_table_add treats a row with any reason whose first cell is the repo as a duplicate" {
+  printf '| `new-thing` | some other reason | org stub |\n' | cat "$REPO_ROOT/standards/ci-standards.md" - > "$BATS_TEST_TMPDIR/in.md"
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; _codeql_table_add new-thing < '$BATS_TEST_TMPDIR/in.md'"
+  [ "$status" -eq 0 ]
+  diff <(printf '%s\n' "$output") "$BATS_TEST_TMPDIR/in.md"
+}
+
 # ── default path (opt-out) ────────────────────────────────────────────────────
 
 @test "opt-out: a repo with an inherited stub gets a removal PR and default setup is left on" {
@@ -194,6 +303,21 @@ _put_content() {
   ! grep -q -- "DELETE\|--method PUT\|--method PATCH\|pr create" "$GH_LOG"
 }
 
+@test "opt-out: an unreadable upstream list fails closed (no stub-removal PR)" {
+  LIST_UNREADABLE=1 CODEQL_SETUP=default run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing --codeql default"* ]]
+  ! grep -q -- "DELETE\|pr create\|git/refs" "$GH_LOG"
+}
+
+@test "opt-out: a repo listed only upstream (stale checkout) cannot opt out" {
+  sed 's/^  "worldchest"$/  "worldchest"\n  "new-thing"/' "$REPO_ROOT/scripts/lib/codeql-advanced.sh" > "$BATS_TEST_TMPDIR/upstream-list.sh"
+  LIST_FIXTURE="$BATS_TEST_TMPDIR/upstream-list.sh" CODEQL_SETUP=default run_step combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"advanced list"* ]]
+  ! grep -q -- "DELETE\|pr create" "$GH_LOG"
+}
+
 @test "opt-out: dry run makes no write" {
   CODEQL_SETUP=default DRY_RUN=true run_step combsmith/new-thing
   [ "$status" -eq 0 ]
@@ -205,6 +329,7 @@ _put_content() {
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
+  *"vnd.github.raw"*"codeql-advanced.sh") cat "$REPO_ROOT/scripts/lib/codeql-advanced.sh" ;;
   *"contents/.github/workflows/codeql.yml?ref="*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   *"--method DELETE"*) exit 1 ;;
   *"/contents/.github/workflows/codeql.yml"*) echo abc123 ;;
@@ -224,6 +349,7 @@ GH
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
+  *"vnd.github.raw"*"codeql-advanced.sh") cat "$REPO_ROOT/scripts/lib/codeql-advanced.sh" ;;
   *"/contents/.github/workflows/codeql.yml"*) echo "gh: HTTP 502 Bad Gateway" >&2; exit 1 ;;
   *"default_branch"*) echo main ;;
 esac
@@ -252,4 +378,50 @@ GH
     DRY_RUN=true main --codeql default combsmith/new-thing"
   [ "$status" -eq 0 ]
   [[ "$output" == *"would open a PR removing"* ]]
+}
+
+# _main_with <ring-marker-file> <args…> — run main() with every step but the
+# CodeQL one stubbed; step_ring records that it ran by touching the marker.
+_main_with() {
+  local marker="$1"; shift
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'
+    step_ring() { touch '$marker'; }; step_repo_settings() { :; }; step_rulesets() { :; }
+    step_labels() { \${LABELS_FAIL:-false} && return 1; :; }; step_codeowners() { :; }; step_gitignore() { :; }
+    DRY_RUN=${DRY_RUN:-true} main $*"
+}
+
+@test "--codeql default for a listed repo is refused before the ring step runs" {
+  _main_with "$BATS_TEST_TMPDIR/ring-ran" --codeql default combsmith/worldchest
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"codeql-preflight"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/ring-ran" ]
+}
+
+@test "--codeql default with an unreadable upstream list is refused before the ring step runs" {
+  LIST_UNREADABLE=1 _main_with "$BATS_TEST_TMPDIR/ring-ran" --codeql default combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing --codeql default"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/ring-ran" ]
+}
+
+@test "the merge-and-promote notice is repeated in the final PASS summary" {
+  _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -eq 0 ]
+  summary="$(printf '%s\n' "$output" | sed -n '/PASS/,$p')"
+  [[ "$summary" == *"[bootstrap] [dry-run] ACTION REQUIRED"* ]]
+  [[ "$summary" == *"apply-repo-settings/v1-stable"* ]]
+}
+
+@test "the merge-and-promote notice is repeated in the FAIL summary of a later step" {
+  DRY_RUN=false LABELS_FAIL=true _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -ne 0 ]
+  summary="$(printf '%s\n' "$output" | sed -n '/FAIL/,$p')"
+  [[ "$summary" == *"'labels' step failed"* ]]
+  [[ "$summary" == *"[bootstrap] ACTION REQUIRED: CodeQL default setup is off on combsmith/new-thing"* ]]
+}
+
+@test "no merge-and-promote notice in the summary for a repo already listed" {
+  _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/worldchest
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"ACTION REQUIRED"* ]]
 }

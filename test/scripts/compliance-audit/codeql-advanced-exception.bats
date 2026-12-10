@@ -245,3 +245,24 @@ exit 0'
   [[ "$output" != *"codeql-advanced-config"* ]]
   [[ "$output" == *"INCONCLUSIVE=yes"* ]]
 }
+
+@test "configuration read succeeds with noise on stderr → parsed from stdout only, no finding" {
+  run _run_check "worldchest" "$(_with_config 'echo "warning: gh is out of date" >&2; echo "{\"status\":\"enforced\",\"configuration\":{\"id\":280881,\"name\":\"Org Custom Config\",\"code_scanning_options\":{\"allow_advanced\":true}}}"; echo "A new release of gh is available" >&2; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "configuration forbidden with HTTP 403 on stderr only → no finding, the config check held inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "gh: Must have admin rights (HTTP 403)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
+}
+
+@test "configuration forbidden with the 403 body on stdout only → no finding, the config check held inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"message\":\"Must have admin rights\",\"status\":\"403\"}"; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
+}

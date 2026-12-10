@@ -93,6 +93,9 @@ CODEQL_SETUP="${CODEQL_SETUP:-advanced}"
 # Registry files in STANDARDS_REPO that record an advanced-setup repo (#1701).
 CODEQL_LIST_PATH="${CODEQL_LIST_PATH:-scripts/lib/codeql-advanced.sh}"
 CODEQL_TABLE_PATH="${CODEQL_TABLE_PATH:-standards/ci-standards.md}"
+# Set by _codeql_register_advanced when the repo is not yet on the upstream list
+# (a list PR is, or in a dry run would be, open).
+CODEQL_LIST_PR_PENDING=0
 
 # Standard org label set every repo carries — the labels the shared automation
 # keys on. Format: "name|hex-color|description". Applied idempotently (--force).
@@ -354,6 +357,7 @@ pass_summary() {
   echo ""
   echo "[bootstrap] ====================================================="
   echo "[bootstrap] PASS — ${repo} bootstrapped to org compliance${mode:+ (${mode})}"
+  _codeql_print_pending_notice
   echo "[bootstrap] ====================================================="
 }
 
@@ -364,6 +368,7 @@ fail_summary() {
   echo ""
   echo "[bootstrap] ====================================================="
   echo "[bootstrap] FAIL — ${repo}: '${stage}' step failed; remaining steps skipped"
+  _codeql_print_pending_notice
   echo "[bootstrap] ====================================================="
 }
 
@@ -400,26 +405,70 @@ _contents_sha() {
   printf '%s' "$out"
 }
 
-# _repo_file <repo> <path> — print <path> from <repo>'s default branch (empty on
-# any failure; callers treat empty as an error).
+# _repo_file <repo> <path> [ref] — print <path> from <repo> (its default branch,
+# or <ref>). Reads the raw media type, so files over the Contents API's 1 MB
+# `.content` limit work too. Non-zero (and no output) on any failure.
 _repo_file() {
-  gh api "repos/$1/contents/$2" --jq '.content' 2>/dev/null | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } || true
+  local q=""
+  [[ -n "${3:-}" ]] && q="?ref=$3"
+  gh api -H "Accept: application/vnd.github.raw" "repos/$1/contents/$2${q}" 2>/dev/null
 }
 
-# _codeql_listed <repo-name> — 0 when the repo is on the advanced list, in this
+# _codeql_listed <repo-name> — whether the repo is on the advanced list, in this
 # checkout or in STANDARDS_REPO's default branch. A stale checkout must not miss an
 # upstream entry and then remove the stub of a repo still approved for advanced
-# setup. An unreadable upstream falls back to the checkout alone.
+# setup. Returns 0 listed, 1 not listed, 2 not listed in this checkout and the
+# upstream list could not be read (callers decide: the opt-out fails closed).
 _codeql_listed() {
-  local name="$1" list
+  local name="$1" list=""
   codeql_advanced_exception "$name" && return 0
-  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")"
-  [[ -n "$list" ]] || return 1
-  # Literal comparison (awk -v, not a regex): names may contain `.`.
+  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")" || list=""
+  [[ -n "$list" ]] || return 2
+  # Only entries inside the CODEQL_ADVANCED_EXCEPTIONS=( … ) block count (the
+  # same scoping as _codeql_list_add). Literal comparison (awk -v, not a
+  # regex): names may contain `.`.
   printf '%s\n' "$list" | awk -v repo="$name" '
+    /^CODEQL_ADVANCED_EXCEPTIONS=\($/ { inblk = 1; next }
+    !inblk { next }
+    /^[[:space:]]*\)/ { inblk = 0; next }
     { sub(/[[:space:]]*#.*$/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
     $0 == "\"" repo "\"" { found = 1 }
     END { exit !found }'
+}
+
+# _codeql_optout_preflight <repo> — refuse --codeql default for a repo on the
+# advanced list, and fail closed when the upstream list cannot be read: a stale
+# checkout must not open a PR removing the stub of a repo listed upstream.
+_codeql_optout_preflight() {
+  local repo="$1" rc=0
+  _codeql_listed "${repo#*/}" || rc=$?
+  case "$rc" in
+    0) echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
+       return 1 ;;
+    2) echo "::error::cannot read ${STANDARDS_REPO}:${CODEQL_LIST_PATH} to confirm ${repo#*/} is not on the advanced list; refusing --codeql default (no stub-removal PR). Check token scope / retry" >&2
+       return 1 ;;
+  esac
+  return 0
+}
+
+# CODEQL_PENDING_NOTICE — set when default setup was (or, in a dry run, would be)
+# switched off before the list PR merged; printed again in the final summary.
+CODEQL_PENDING_NOTICE=""
+
+# _codeql_pending_notice <repo> — tell the operator what must happen before
+# apply-repo-settings.sh / the settings self-heal next runs.
+_codeql_pending_notice() {
+  local repo="$1" name="${1#*/}"
+  local state="is off" pre=""
+  _is_dry && { state="would be off"; pre="[dry-run] "; }
+  CODEQL_PENDING_NOTICE="${pre}ACTION REQUIRED: CodeQL default setup ${state} on ${repo}, but ${name} is not yet on the advanced list in ${STANDARDS_REPO}'s default branch. Merge the list PR (branch codeql-advanced/${name}) and promote the apply-repo-settings/v1-stable channel to include it (cut-release.sh) before apply-repo-settings.sh or the settings self-heal workflow next runs on ${repo}; otherwise default setup is switched back on and the CodeQL check fails."
+  echo "::warning::${CODEQL_PENDING_NOTICE}" >&2
+}
+
+# _codeql_print_pending_notice — repeat the notice (if any) in the final summary.
+_codeql_print_pending_notice() {
+  [[ -n "$CODEQL_PENDING_NOTICE" ]] || return 0
+  echo "[bootstrap] ${CODEQL_PENDING_NOTICE}"
 }
 
 # _codeql_list_add <repo-name> — read codeql-advanced.sh on stdin and print it with
@@ -437,16 +486,18 @@ _codeql_list_add() {
 
 # _codeql_table_add <repo-name> — read ci-standards.md on stdin and print it with a
 # row for <repo-name> after the last row of the §2 exception table (unchanged if
-# the repo already has a row). Exits 3 when the table is absent.
+# any table row's first cell already names the repo, whatever its reason). Exits
+# 3 when the table is absent.
 _codeql_table_add() {
   awk -v repo="$1" '
     { line[NR] = $0 }
-    /^[[:space:]]*\| `[^`]+` \| (Merge queue|security-extended)/ {
-      last = NR
-      clean = $0
-      sub(/^[[:space:]]*/, "", clean)
-      if (index(clean, "| `" repo "` |") == 1) have = 1
+    /^[[:space:]]*\|/ {
+      n = split($0, cell, "|")
+      first = (n >= 2) ? cell[2] : ""
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", first)
+      if (first == "`" repo "`" || first == repo) have = 1
     }
+    /^[[:space:]]*\| `[^`]+` \| (Merge queue|security-extended)/ { last = NR }
     END {
       if (!last) exit 3
       for (i = 1; i <= NR; i++) {
@@ -466,10 +517,11 @@ _codeql_register_advanced() {
   local repo="$1" name="${1#*/}" list table new_list new_table branch changed=0
   if _is_dry; then
     echo "  [dry-run] would open a PR on ${STANDARDS_REPO} adding ${name} to CODEQL_ADVANCED_EXCEPTIONS (${CODEQL_LIST_PATH}) and the exception table (${CODEQL_TABLE_PATH})"
+    CODEQL_LIST_PR_PENDING=1
     return 0
   fi
-  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")"
-  table="$(_repo_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH")"
+  list="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH")" || list=""
+  table="$(_repo_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH")" || table=""
   [[ -n "$list" && -n "$table" ]] \
     || { echo "::error::cannot fetch ${STANDARDS_REPO}:${CODEQL_LIST_PATH} / ${CODEQL_TABLE_PATH} to register ${name}" >&2; return 1; }
   new_list="$(printf '%s\n' "$list" | _codeql_list_add "$name")" \
@@ -482,22 +534,35 @@ _codeql_register_advanced() {
   local body="Adds \`${name}\` to \`CODEQL_ADVANCED_EXCEPTIONS\` and the ci-standards.md §2 exception table. It was created from repo-template, which carries the org CodeQL stub. Bootstrap then switches the repo's CodeQL default setup off (its attached code-security configuration must allow advanced setup) and waits for it to report not-configured; if bootstrap reported an error there, finish that step by hand (standards/advanced-security.md § CodeQL advanced-setup repos). Merge before the next apply-repo-settings.sh run (bootstrap, #1701)."
   # Write both files to the branch first and open the PR only after both
   # landed, so a failed write never leaves a list-only PR that a rerun (which
-  # then sees the repo listed) could not complete.
+  # then sees the repo listed) could not complete. A rerun whose branch already
+  # holds the same content skips the write (no no-op commits).
+  local on_branch=""
   if [[ "$new_list" != "$list" || "$new_table" != "$table" ]]; then
     _cross_repo_ensure_branch "$STANDARDS_REPO" "$branch" || return 1
     changed=1
   fi
   if [[ "$new_list" != "$list" ]]; then
-    _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" || return 1
+    on_branch="$(_repo_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "$branch")" || on_branch=""
+    if [[ "$on_branch" == "$new_list" ]]; then
+      echo "  [codeql] ${branch} already lists ${name} in ${CODEQL_LIST_PATH} — skipping the write"
+    else
+      _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_LIST_PATH" "${new_list}"$'\n' "$branch" "$title" || return 1
+    fi
   fi
   if [[ "$new_table" != "$table" ]]; then
-    _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "${new_table}"$'\n' "$branch" \
-      "docs: record ${name} in the CodeQL exception table" || return 1
+    on_branch="$(_repo_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "$branch")" || on_branch=""
+    if [[ "$on_branch" == "$new_table" ]]; then
+      echo "  [codeql] ${branch} already records ${name} in ${CODEQL_TABLE_PATH} — skipping the write"
+    else
+      _cross_repo_write_file "$STANDARDS_REPO" "$CODEQL_TABLE_PATH" "${new_table}"$'\n' "$branch" \
+        "docs: record ${name} in the CodeQL exception table" || return 1
+    fi
   fi
   if [[ "$changed" -eq 1 ]]; then
     _cross_repo_open_pr "$STANDARDS_REPO" "$branch" "$(_cross_repo_default_branch "$STANDARDS_REPO")" \
       "$title" "$body" "$CODEQL_LIST_PATH" || return 1
     echo "  [codeql] opened PR on ${STANDARDS_REPO} listing ${name} for advanced setup"
+    CODEQL_LIST_PR_PENDING=1
   else
     echo "  [codeql] ${name} is already listed in ${STANDARDS_REPO} — no list PR needed"
   fi
@@ -591,17 +656,21 @@ _codeql_remove_stub() {
 #                                 switch default setup off;
 #   - CODEQL_SETUP=default      → opt out: PR removing the stub.
 step_codeql_stub() {
-  local repo="${1:-}" path=".github/workflows/codeql.yml" sha
+  local repo="${1:-}" path=".github/workflows/codeql.yml" sha listed=0
   echo "  [codeql] setup=${CODEQL_SETUP}: checking ${repo} for an inherited ${path}"
   case "$CODEQL_SETUP" in
     advanced|default) ;;
     *) echo "::error::CODEQL_SETUP must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2; return 1 ;;
   esac
-  if _codeql_listed "${repo#*/}"; then
-    if [[ "$CODEQL_SETUP" = "default" ]]; then
-      echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
-      return 1
+  if [[ "$CODEQL_SETUP" = "default" ]]; then
+    _codeql_optout_preflight "$repo" || return 1
+  else
+    _codeql_listed "${repo#*/}" || listed=$?
+    if [[ "$listed" -eq 2 ]]; then
+      echo "::warning::cannot read ${STANDARDS_REPO}:${CODEQL_LIST_PATH}; ${repo#*/} is not on the advanced list in this checkout, which may be stale. Treating it as unlisted — registering it needs that file, so check token scope / retry if the next step fails" >&2
     fi
+  fi
+  if [[ "$listed" -eq 0 && "$CODEQL_SETUP" = "advanced" ]]; then
     # With default setup off and no stub there would be no CodeQL analysis at
     # all. Verify the workflow first and leave default setup alone.
     sha="$(_contents_sha "$repo" "$path")" || return 1
@@ -619,9 +688,13 @@ step_codeql_stub() {
     return 0
   fi
   if [[ "$CODEQL_SETUP" = "advanced" ]]; then
+    CODEQL_LIST_PR_PENDING=0
     _codeql_register_advanced "$repo" || return 1
-    _codeql_disable_default_setup "$repo"
-    return
+    _codeql_disable_default_setup "$repo" || return 1
+    # Default setup is now off, but apply-repo-settings.sh only learns of the
+    # repo once the list PR merges and the settings channel includes it.
+    [[ "$CODEQL_LIST_PR_PENDING" -eq 1 ]] && _codeql_pending_notice "$repo"
+    return 0
   fi
   if _is_dry; then
     echo "  [dry-run] would open a PR removing the inherited ${path} from ${repo} (opted out: default setup)"
@@ -855,13 +928,14 @@ main() {
 
   echo "[bootstrap] repo=${repo} dry_run=${DRY_RUN} ring=${RING_AGENT}/${RING} codeql=${CODEQL_SETUP}"
 
-  if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
-  # Refuse an impossible --codeql default before step_repo_settings turns default
-  # setup on, using the same current (upstream-aware) list check as step_codeql_stub.
-  if [[ "$CODEQL_SETUP" = "default" ]] && _codeql_listed "${repo#*/}"; then
-    echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
+  # Refuse an impossible --codeql default before any step writes anything (the
+  # ring step may open a cross-repo PR; repo settings turn default setup on),
+  # using the same upstream-aware list check as step_codeql_stub. Fails closed
+  # when the upstream list cannot be read.
+  if [[ "$CODEQL_SETUP" = "default" ]] && ! _codeql_optout_preflight "$repo"; then
     fail_summary "$repo" "codeql-preflight"; return 1
   fi
+  if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi
   if ! step_rulesets "$repo"; then fail_summary "$repo" "rulesets"; return 1; fi
   if ! step_codeql_stub "$repo"; then fail_summary "$repo" "codeql-stub"; return 1; fi

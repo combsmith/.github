@@ -2225,16 +2225,24 @@ check_codeql_default_setup() {
 # means no configuration is attached.
 # ---------------------------------------------------------------------------
 check_codeql_security_configuration() {
-  local repo="$1" raw_response="" api_ok=0 name="" allow=""
+  local repo="$1" raw_response="" api_ok=0 name="" allow="" err_file="" err="" failure=""
 
-  raw_response=$(gh api "repos/$ORG/$repo/code-security-configuration" 2>&1) || api_ok=$?
+  # stdout and stderr are kept apart: on success only stdout is parsed, so a
+  # warning on stderr cannot blank allow_advanced and file a false finding. On
+  # failure the classification reads both (gh prints the error body on stdout
+  # and "HTTP <code>" on stderr).
+  err_file="$(mktemp)"
+  raw_response=$(gh api "repos/$ORG/$repo/code-security-configuration" 2>"$err_file") || api_ok=$?
+  err="$(cat "$err_file" 2>/dev/null || true)"
+  rm -f "$err_file"
   if [[ "$api_ok" -ne 0 ]]; then
-    if [[ "$raw_response" == *"HTTP 403"* || "$raw_response" == *'"status":"403"'* ]]; then
+    failure="${err}"$'\n'"${raw_response}"
+    if [[ "$failure" == *"HTTP 403"* || "$failure" == *'"status":"403"'* ]]; then
       info "  Code security configuration not readable for $repo — audit token lacks required permissions (403)"
       # Keep any open finding open: the check did not run.
       mark_checks_inconclusive "$repo" "codeql-advanced-config-*"
       return 0
-    elif ! response_is_http_404 "$raw_response"; then
+    elif ! response_is_http_404 "$failure"; then
       info "  Code security configuration not readable for $repo — marking the repo inconclusive"
       mark_repo_inconclusive "$repo"
       return 0
