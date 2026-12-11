@@ -372,6 +372,12 @@ RULESETS_SRC_DIR="${RULESETS_SRC_DIR:-$SCRIPT_DIR/../standards/rulesets}"
 # shellcheck source=lib/code-scanning.sh
 . "$SCRIPT_DIR/lib/code-scanning.sh"
 
+# Repos left out of the fleet rulesets — FLEET_EXCLUDE, is_fleet_excluded(). The
+# applier's own list, so check_rulesets skips exactly the repos apply-rulesets.sh
+# --all and the org rulesets' `exclude` lists leave alone (#1703).
+# shellcheck source=lib/fleet-exclude.sh
+. "$SCRIPT_DIR/lib/fleet-exclude.sh"
+
 # Repo-declared additional required checks (.github/required-checks.json, #1410):
 # rc_declared_checks validates a declaration, rc_missing_from_live finds declared
 # checks the live code-quality ruleset does not enforce. Shared with the applier.
@@ -905,6 +911,15 @@ _check_or_create_label() {
 check_rulesets() {
   local repo="$1"
   local repo_json="${2:-}"
+
+  # A FLEET_EXCLUDE repo is hand-managed and outside the fleet rulesets by design
+  # (docs/initiatives/org-rulesets-adr.md §5.2), so none of the checks below —
+  # existence, bypass, legacy, contents, declared checks, code-scanning rule —
+  # apply to it. Skip it entirely rather than report findings no one can act on.
+  if is_fleet_excluded "$repo"; then
+    info "Rulesets: skipped — $repo is in FLEET_EXCLUDE (hand-managed, outside the fleet rulesets)"
+    return 0
+  fi
 
   # Default branch drives which rulesets are "targeting main" below.
   local default_branch
