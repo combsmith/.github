@@ -645,9 +645,27 @@ delete_org_ruleset() {
 # apply_org <file...> — apply each ruleset file once at the org level.
 apply_org() {
   echo "[apply-rulesets] org=${ORG} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
-  local file rc=0
+  local file rc=0 variant_failed=false ordered=() name
+  # The variant goes first: it must cover the listed repos before code-quality
+  # stops covering them. If the variant write fails, code-quality keeps its old
+  # targeting (no coverage gap, so the all-repo code-scanning rule stays enforced).
   for file in "$@"; do
-    apply_org_one "$file" || rc=$?
+    [[ "$(basename "$file" .json)" = "$CQ_VARIANT" ]] && ordered+=("$file")
+  done
+  for file in "$@"; do
+    [[ "$(basename "$file" .json)" = "$CQ_VARIANT" ]] || ordered+=("$file")
+  done
+  for file in "${ordered[@]}"; do
+    name="$(basename "$file" .json)"
+    if [[ "$name" = "code-quality" && "$variant_failed" = true ]]; then
+      echo "::error::not updating org ruleset 'code-quality': the '${CQ_VARIANT}' write failed, so excluding the CODEQL_REUSABLE_RULESET_REPOS repos would leave them uncovered" >&2
+      rc=1
+      continue
+    fi
+    if ! apply_org_one "$file"; then
+      rc=1
+      [[ "$name" = "$CQ_VARIANT" ]] && variant_failed=true
+    fi
   done
   return "$rc"
 }

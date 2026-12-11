@@ -37,6 +37,13 @@ args="\$*"
 echo "\$args" >> "$GH_LOG"
 case "\$args" in
   *"--method POST"*|*"--method PUT"*|*"--method DELETE"*)
+    prev=""
+    for arg in "\$@"; do
+      if [ "\$prev" = "--input" ] && [ -n "\${WRITE_FAIL_NAME:-}" ] && jq -e --arg n "\$WRITE_FAIL_NAME" '.name == \$n' "\$arg" >/dev/null 2>&1; then
+        echo "gh: Server Error (HTTP 500)" >&2; exit 1
+      fi
+      prev="\$arg"
+    done
     echo "\$args" >> "$CALLS"
     prev=""
     for arg in "\$@"; do
@@ -1194,6 +1201,15 @@ _bodies() { grep '^{' "$CALLS"; }
   # Everything but the targeting is the file as is.
   [ "$(jq -cS 'del(.conditions.repository_name)' <<< "$base")" = "$(jq -cS 'del(.conditions.repository_name)' "$RULESETS_DIR/code-quality.json")" ]
   [ "$(jq -cS 'del(.conditions.repository_name.include)' <<< "$variant")" = "$(jq -cS 'del(.conditions.repository_name.include)' "$RULESETS_DIR/$_VARIANT.json")" ]
+}
+
+@test "apply --org: a failed variant write leaves code-quality untouched (no coverage gap)" {
+  _stub_gh
+  export RULESETS_LIST='[]' WRITE_FAIL_NAME="$_VARIANT"
+  run _apply_listed "acme beta" --org code-quality "$_VARIANT"
+  [ "$status" -ne 0 ]
+  ! _bodies | jq -e 'select(.name == "code-quality")' >/dev/null
+  [[ "$output" == *"not updating org ruleset 'code-quality'"* ]]
 }
 
 @test "apply --org: an empty list skips the variant and leaves code-quality as the file" {
