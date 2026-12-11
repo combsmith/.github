@@ -313,6 +313,20 @@ delete_repo_ruleset() {
   }
 }
 
+# repo_floor_from_sibling <repo> <name> <payload_json> — echo <payload_json> with its
+# code_scanning thresholds raised to this repo's own copy of the code-quality
+# sibling, where that is stricter, so replacing the sibling never lowers one
+# (#1706). Echoes <payload_json> unchanged when there is no sibling copy or <name>
+# is not in the pair. Fails when the sibling copy cannot be read.
+repo_floor_from_sibling() {
+  local repo="$1" name="$2" payload="$3" sib sid sl
+  sib="$(cq_sibling "$name")" || { printf '%s\n' "$payload"; return 0; }
+  sid="$(ruleset_id_by_name "$repo" "$sib")" || return 1
+  [[ -n "$sid" ]] || { printf '%s\n' "$payload"; return 0; }
+  sl="$(gh api "repos/${repo}/rulesets/${sid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$sl" || return 1
+  cs_floor_payload <(printf '%s' "$payload") "$sl"
+}
+
 # write_repo_ruleset <repo> <json_file> <name> <id|""> <declared_checks_json> —
 # PUT the repo ruleset <id>, or POST a new one when <id> is empty.
 write_repo_ruleset() {
@@ -329,7 +343,7 @@ write_repo_ruleset() {
       return 1
     }
     payload="$(mktemp)"
-    { cs_floor_payload "$file" "$live" | { read -r p; rc_merge_payload "$p" "$declared"; }; } > "$payload" || {
+    { cs_floor_payload "$file" "$live" | { read -r p; repo_floor_from_sibling "$repo" "$name" "$p" | { read -r q; rc_merge_payload "$q" "$declared"; }; }; } > "$payload" || {
       rm -f "$payload"
       echo "::error::failed to build the payload for ruleset '${name}' on ${repo}" >&2
       return 1
@@ -361,7 +375,7 @@ write_repo_ruleset() {
     fi
     local create_payload
     create_payload="$(mktemp)"
-    rc_merge_payload "$(jq -c . "$file")" "$declared" > "$create_payload" || {
+    { repo_floor_from_sibling "$repo" "$name" "$(jq -c . "$file")" | { read -r p; rc_merge_payload "$p" "$declared"; }; } > "$create_payload" || {
       rm -f "$create_payload"
       echo "::error::failed to build the payload for ruleset '${name}' on ${repo}" >&2
       return 1
@@ -563,6 +577,24 @@ org_ruleset_id_by_name() {
   printf '%s' "$ids"
 }
 
+# org_floor_from_sibling <name> <payload> — echo <payload> with its code_scanning
+# thresholds raised to the live org ruleset of the code-quality sibling, where that
+# is stricter: repos move between the pair, and a move must not lower a stricter
+# threshold (#1706). Only the variant takes from code-quality; any other name, or
+# no live sibling, echoes <payload> unchanged.
+# Fails when the sibling cannot be read.
+org_floor_from_sibling() {
+  local name="$1" payload="$2" sib sid sl
+  # Only the variant takes from code-quality: the base covers the whole fleet, so
+  # raising it to a variant's value would tighten every repo.
+  [[ "$name" = "$CQ_VARIANT" ]] || { printf '%s\n' "$payload"; return 0; }
+  sib="$(cq_sibling "$name")" || { printf '%s\n' "$payload"; return 0; }
+  sid="$(org_ruleset_id_by_name "$sib")" || return 1
+  [[ -n "$sid" ]] || { printf '%s\n' "$payload"; return 0; }
+  sl="$(gh api "orgs/${ORG}/rulesets/${sid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$sl" || return 1
+  cs_floor_payload <(printf '%s' "$payload") "$sl"
+}
+
 # apply_org_one <json_file> — create or update the org ruleset described by json_file.
 apply_org_one() {
   local file="$1" name id payload targeting id_rc=0
@@ -592,7 +624,14 @@ apply_org_one() {
       echo "::error::failed to read org ruleset '${name}' (id ${id}) in ${ORG}; not updating it, so no stricter setting is lowered" >&2
       return 1
     }
-    cs_floor_payload <(printf '%s' "$payload") "$live" > "$body" || {
+    local floored
+    floored="$(cs_floor_payload <(printf '%s' "$payload") "$live")" \
+      && floored="$(org_floor_from_sibling "$name" "$floored")" || {
+      rm -f "$body"
+      echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
+      return 1
+    }
+    printf '%s\n' "$floored" > "$body" || {
       rm -f "$body"
       echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
       return 1
@@ -620,7 +659,13 @@ apply_org_one() {
       rm -f "$body"
       return 0
     fi
-    printf '%s\n' "$payload" > "$body"
+    local created
+    created="$(org_floor_from_sibling "$name" "$payload")" || {
+      rm -f "$body"
+      echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
+      return 1
+    }
+    printf '%s\n' "$created" > "$body"
     gh api --method POST "orgs/${ORG}/rulesets" --input "$body" >/dev/null || {
       rm -f "$body"
       echo "::error::failed to create org ruleset '${name}' in ${ORG}" >&2
@@ -663,9 +708,21 @@ apply_org() {
   if [[ -n "$vfile" ]]; then
     if [[ ${#CODEQL_REUSABLE_RULESET_REPOS[@]} -eq 0 ]]; then listed="[]"
     else listed="$(jq -cn '$ARGS.positional' --args "${CODEQL_REUSABLE_RULESET_REPOS[@]}")" || return 1; fi
-    vid="$(org_ruleset_id_by_name "$CQ_VARIANT" 2>/dev/null)" || vid=""
-    if [[ -n "$vid" ]] && live="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)"; then
-      leaving="$(jq -c --argjson l "$listed" '((.conditions.repository_name.include // []) - $l)' <<< "$live" 2>/dev/null)" || leaving="[]"
+    # Fail closed: if the live variant's membership cannot be read, nothing is
+    # written, since a guess of "no outgoing repos" could uncover one.
+    vid="$(org_ruleset_id_by_name "$CQ_VARIANT")" || {
+      echo "::error::cannot look up the live '${CQ_VARIANT}' org ruleset; not applying, so no outgoing repo is left uncovered" >&2
+      return 1
+    }
+    if [[ -n "$vid" ]]; then
+      live="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)" || {
+        echo "::error::cannot read the live '${CQ_VARIANT}' org ruleset (id ${vid}); not applying, so no outgoing repo is left uncovered" >&2
+        return 1
+      }
+      leaving="$(jq -c --argjson l "$listed" '((.conditions.repository_name.include // []) - $l)' <<< "$live" 2>/dev/null)" || {
+        echo "::error::cannot parse the live '${CQ_VARIANT}' org ruleset targeting; not applying, so no outgoing repo is left uncovered" >&2
+        return 1
+      }
     fi
   fi
   for file in "${ordered[@]}"; do
@@ -789,8 +846,23 @@ main() {
       esac
       kept+=("$f")
     done
+    # One of the pair alone would move the CODEQL_REUSABLE_RULESET_REPOS repos out
+    # of (or into) a ruleset with no counterpart, leaving them with neither (or
+    # both). Select both, so the move is complete (and ordered) in one run.
     if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -gt 0 ]] && [[ "$has_cq" != "$has_variant" ]]; then
-      echo "::warning::apply 'code-quality' and '${CQ_VARIANT}' together: one moves the CODEQL_REUSABLE_RULESET_REPOS repos out and the other moves them in, so applying one alone leaves those repos with both or neither"
+      local other="code-quality"
+      [[ "$has_cq" = true ]] && other="$CQ_VARIANT"
+      [[ -f "${RULESETS_DIR}/${other}.json" ]] || { echo "::error::no ruleset file ${other}.json in ${RULESETS_DIR}, needed alongside the selected ruleset" >&2; return 1; }
+      echo "  also applying '${other}': it moves the CODEQL_REUSABLE_RULESET_REPOS repos together with the selected ruleset"
+      kept+=("${RULESETS_DIR}/${other}.json")
+    fi
+    # Deleting the variant (empty list) is only safe once code-quality covers its
+    # former members again, so code-quality is applied first and a failed write
+    # aborts before the delete.
+    if [[ "$drop_variant" = true ]] && [[ "$has_cq" != true ]]; then
+      [[ -f "${RULESETS_DIR}/code-quality.json" ]] || { echo "::error::no ruleset file code-quality.json in ${RULESETS_DIR}, needed before removing '${CQ_VARIANT}'" >&2; return 1; }
+      echo "  also applying 'code-quality': it must cover the former '${CQ_VARIANT}' repos before that ruleset is removed"
+      kept+=("${RULESETS_DIR}/code-quality.json")
     fi
     if [[ "${#kept[@]}" -gt 0 ]]; then
       files=("${kept[@]}")

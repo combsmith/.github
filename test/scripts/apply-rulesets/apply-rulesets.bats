@@ -1275,10 +1275,50 @@ _bodies() { grep '^{' "$CALLS"; }
   [[ "$output" == *'"*-ghsa-????-????-????","acme"]}'* ]]
 }
 
-@test "apply --org: applying only one of the pair with a non-empty list warns" {
+@test "apply --org: applying only one of the pair with a non-empty list also applies the other" {
   _stub_gh
   export RULESETS_LIST='[]'
   run _apply_listed "acme" --org --dry-run code-quality
   [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::"*"$_VARIANT"* ]]
+  [[ "$output" == *"also applying '$_VARIANT'"* ]]
+  [[ "$output" == *"create org ruleset '$_VARIANT'"* ]]
+  [[ "$output" == *"create org ruleset 'code-quality'"* ]]
+}
+
+@test "apply --org: an unreadable live variant aborts before any write" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL='FAIL'
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -ne 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"cannot read the live '$_VARIANT' org ruleset"* ]]
+}
+
+@test "apply --org: deleting the empty-list variant applies code-quality first" {
+  _stub_gh
+  export RULESETS_LIST="[{\"id\":77,\"name\":\"$_VARIANT\",\"source_type\":\"Organization\"},{\"id\":11,\"name\":\"code-quality\",\"source_type\":\"Organization\"}]"
+  export RULESET_DETAIL='{"conditions":{"repository_name":{"include":["alpha"]}},"rules":[]}'
+  run _apply_listed "" --org "$_VARIANT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -n 'method PUT orgs/combsmith/rulesets/11' "$CALLS" | cut -d: -f1)" -lt "$(grep -n 'method DELETE orgs/combsmith/rulesets/77' "$CALLS" | cut -d: -f1)" ]
+}
+
+@test "apply --org: a failed code-quality write keeps the empty-list variant" {
+  _stub_gh
+  export RULESETS_LIST="[{\"id\":77,\"name\":\"$_VARIANT\",\"source_type\":\"Organization\"},{\"id\":11,\"name\":\"code-quality\",\"source_type\":\"Organization\"}]"
+  export RULESET_DETAIL='{"conditions":{"repository_name":{"include":["alpha"]}},"rules":[]}'
+  export WRITE_FAIL_NAME="code-quality"
+  run _apply_listed "" --org "$_VARIANT"
+  [ "$status" -ne 0 ]
+  ! grep -q 'method DELETE' "$CALLS"
+}
+
+@test "apply --repo: the variant takes a stricter threshold from the code-quality copy it replaces" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"}]'
+  RULESET_DETAIL="$(_live_cq all errors_and_warnings)"; export RULESET_DETAIL
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r --arg v "$_VARIANT" 'select(.name == $v) | .rules[] | select(.type == "code_scanning") | .parameters.code_scanning_tools[0] | "\(.security_alerts_threshold) \(.alerts_threshold)"')" = "all errors_and_warnings" ]
 }
