@@ -29,7 +29,11 @@ setup() {
     '      - uses: "Combsmith/.github/.github/workflows/x-reusable.yml@x/v1-stable"' \
     '      - uses: combsmith-evil/thing@v1' \
     '      - uses: notcombsmith/thing@v1' \
-    "      - uses: 'combsmith/some-action@v3'" \
+    "      - uses: 'combsmith/some-action@some-action/v3-stable'" \
+    '      - uses: combsmith/some-action@v3' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@main' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@x/stable' \
+    '      - uses: combsmith/.github/.github/workflows/x-reusable.yml@feature/x-v1-stable' \
     > "$SRC/.github/workflows/ci.yml"
   IN="$SANDBOX/in.sarif"
   OUT="$SANDBOX/out/actions.sarif"
@@ -121,11 +125,38 @@ _out_messages() {
   [ "$(jq '.runs[0].results | length' "$OUT")" -eq 0 ]
 }
 
-@test "an org action step (not only a reusable workflow) is dropped" {
-  _sarif "$(_result actions/unpinned-tag .github/workflows/ci.yml 11 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/some-action' with ref 'v3', not a pinned commit hash")"
+@test "an org action step (not only a reusable workflow) on a channel tag is dropped" {
+  _sarif "$(_result actions/unpinned-tag .github/workflows/ci.yml 11 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/some-action' with ref 'some-action/v3-stable', not a pinned commit hash")"
   _filter
   [ "$status" -eq 0 ]
   [ "$(jq '.runs[0].results | length' "$OUT")" -eq 0 ]
+}
+
+# #1689 / solution-architect advisory on #1690: ADR-0002 exempts only the
+# channel-tag form <name>/v<MAJOR>-<tier>. Any other ref on an org repo is a
+# real unpinned-tag finding and must stay reported.
+@test "an org ref that is not an ADR-0002 channel tag is kept: bare major, @main, bare tier, branch" {
+  _sarif \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 12 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/some-action' with ref 'v3', not a pinned commit hash")" \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 13 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/.github/.github/workflows/x-reusable.yml' with ref 'main', not a pinned commit hash")" \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 14 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/.github/.github/workflows/x-reusable.yml' with ref 'x/stable', not a pinned commit hash")" \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 15 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/.github/.github/workflows/x-reusable.yml' with ref 'feature/x-v1-stable', not a pinned commit hash")"
+  _filter
+  [ "$status" -eq 0 ]
+  [ "$(jq '.runs[0].results | length' "$OUT")" -eq 4 ]
+  [ "$(grep -c '^kept: ' <<< "$output")" -eq 4 ]
+}
+
+@test "a third-party unpinned-tag result is kept while an org channel pin in the same run is dropped" {
+  _sarif \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 3 "$ORG_MSG")" \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 7 "$THIRD_MSG")" \
+    "$(_result actions/unpinned-tag .github/workflows/ci.yml 13 "Unpinned 3rd party Action 'CI' step [Uses Step](1) uses 'combsmith/.github/.github/workflows/x-reusable.yml' with ref 'main', not a pinned commit hash")"
+  _filter
+  [ "$status" -eq 0 ]
+  [ "$(jq '.runs[0].results | length' "$OUT")" -eq 2 ]
+  [ "$(jq -r '.runs[0].results[0].message.text' "$OUT")" = "$THIRD_MSG" ]
+  [[ "$(jq -r '.runs[0].results[1].message.text' "$OUT")" == *"with ref 'main'"* ]]
 }
 
 @test "an owner that only starts or ends with the org name is kept" {
@@ -211,13 +242,20 @@ _out_messages() {
   [ "$(jq '.runs | length' "$OUT")" -eq 2 ]
 }
 
-@test "is_org_ref: only ORG/<repo>[/<path>]@<ref> counts" {
+@test "is_org_ref: only ORG/<repo>[/<path>]@<name>/v<MAJOR>-<tier> counts (ADR-0002 channel tag)" {
   run bash -c '
     source "$1"; ORG=combsmith
-    for ref in combsmith/a@v1 combsmith/a/.github/workflows/b.yml@b/v1-next COMBSMITH/a@x; do
+    for ref in combsmith/a@a/v1-stable combsmith/a/.github/workflows/b.yml@b/v1-next COMBSMITH/a@x/v12-ring0 \
+               combsmith/.github-private/.github/workflows/dev-lead-reusable.yml@dev-lead/v139-ring10; do
       is_org_ref "$ref" || { echo "rejected $ref"; exit 1; }
     done
-    for ref in combsmith/@v1 combsmith//a@v1 combsmith/a combsmith/a@ combsmith@v1 /combsmith/a@v1 combsmithx/a@v1 x/combsmith/a@v1 combsmith/../x@v1 combsmith/.@v1 "combsmith/a b@v1"; do
+    for ref in combsmith/@a/v1-stable combsmith//a@a/v1-stable combsmith/a combsmith/a@ combsmith@a/v1-stable \
+               /combsmith/a@a/v1-stable combsmithx/a@a/v1-stable x/combsmith/a@a/v1-stable combsmith/../x@a/v1-stable \
+               combsmith/.@a/v1-stable "combsmith/a b@a/v1-stable" \
+               combsmith/a@v1 combsmith/a@x combsmith/a@main combsmith/a@stable combsmith/a@a/stable combsmith/a@a/next \
+               combsmith/a@a/ring0 combsmith/a@a/v1 combsmith/a@a/v1-beta combsmith/a@a/v1-stable-x combsmith/a@a/v-stable \
+               combsmith/a@a/b/v1-stable combsmith/a@A/v1-stable combsmith/a@/v1-stable combsmith/a@feature/x \
+               combsmith/a@0123456789abcdef0123456789abcdef01234567 combsmith/a@refs/tags/a/v1-stable; do
       if is_org_ref "$ref"; then echo "accepted $ref"; exit 1; fi
     done' _ "$FILTER"
   [ "$status" -eq 0 ]
