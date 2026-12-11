@@ -787,13 +787,23 @@ emit_ref_for() {
   return 0
 }
 
-# Generate the PR body text for a batched workflow stub deployment.
-# Formats workflow names as a bullet list and includes standard boilerplate.
+# batch_pr_body <target_path>...
+# Generate the PR body text for a batched workflow stub deployment from the
+# repo-relative paths the PR changes (`.github/workflows/<name>.yml`). Formats the
+# workflow names as a bullet list, includes standard boilerplate, and appends the
+# declared-paths manifest (#1704): an HTML-comment block, one changed path per
+# line, that the sync-scope guard (combsmith/.github-private
+# scripts/lib/sync-scope-check.sh, #1700) parses to bound the PR's diff. Without
+# it the guard fails closed on every sync PR. The closing `-->` sits on its own
+# line because the guard drops the line that ends the block.
 batch_pr_body() {
-  local w lines=""
-  for w in "$@"; do lines+="- \`${w}\`"$'\n'; done
-  printf 'Syncs the following org-standard workflow stub(s) from `%s/.github` (`standards/workflows/`), deployed verbatim:\n\n%s\nOpened by `scripts/deploy-standard-workflows.sh`. Stubs are thin callers; all behaviour lives in the reusables. See `standards/ci-standards.md`. Labeled `%s` and left for the normal review/auto-merge pipeline — the deploy script never merges directly.\n' \
-    "$ORG" "$lines" "$SYNC_LABEL"
+  local p lines="" manifest=""
+  for p in "$@"; do
+    lines+="- \`${p##*/}\`"$'\n'
+    manifest+="${p}"$'\n'
+  done
+  printf 'Syncs the following org-standard workflow stub(s) from `%s/.github` (`standards/workflows/`), deployed verbatim:\n\n%s\nOpened by `scripts/deploy-standard-workflows.sh`. Stubs are thin callers; all behaviour lives in the reusables. See `standards/ci-standards.md`. Labeled `%s` and left for the normal review/auto-merge pipeline — the deploy script never merges directly.\n\n<!-- standards-sync:declared-paths\n%s-->\n' \
+    "$ORG" "$lines" "$SYNC_LABEL" "$manifest"
 }
 
 # ---------------------------------------------------------------------------
@@ -1036,7 +1046,9 @@ deploy_repo() {
   for (( k = 0; k < n; k++ )); do filepairs+=("${paths[k]}" "${templates[k]}"); done
 
   local body outcome
-  body=$(batch_pr_body "${names[@]}")
+  # Built from the same paths[] as filepairs, so the declared-paths manifest is
+  # exactly the set of files this PR changes (#1704).
+  body=$(batch_pr_body "${paths[@]}")
   outcome=$(sd_deploy_files_via_pr "$ORG/$repo" "$branch" "$SYNC_LABEL" "$title" "$body" "${filepairs[@]}") || true
 
   [[ "${#_TMPFILES[@]}" -gt 0 ]] && rm -f "${_TMPFILES[@]}"; _TMPFILES=()
