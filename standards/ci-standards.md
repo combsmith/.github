@@ -782,7 +782,8 @@ pack instead, which drops the result inside CodeQL rather than after it.)
 | | Repo not listed (the standard) | Repo listed (exception) |
 |---|---|---|
 | `apply-repo-settings.sh` | enables default setup | never enables it; warns if it is on, and does not turn it off |
-| Compliance audit | flags default setup not configured, and any `codeql.yml` | flags a **missing** `codeql.yml` (`codeql-advanced-workflow-missing`) and default setup left **on** (`codeql-default-setup-conflicts-advanced`); for a stub consumer, also a `codeql.yml` that is not the stub at the repo's ring channel (`non-stub-codeql.yml`) and stub surface drift |
+| Compliance audit | flags default setup not configured and any `codeql.yml` | flags a **missing** `codeql.yml` (`codeql-advanced-workflow-missing`), default setup left **on** (`codeql-default-setup-conflicts-advanced`) and an attached code-security configuration that does not allow advanced setup (`codeql-advanced-config-disallows-advanced`); for a stub consumer, also a `codeql.yml` that is not the stub at the repo's ring channel (`non-stub-codeql.yml`) and stub surface drift |
+| `bootstrap-new-repo.sh` | `--codeql default` (opt-out): PR removing the `codeql.yml` inherited from `repo-template` | the default for a repo with the inherited stub: PR adding it to this list and table, then switches default setup off after checking the attached configuration allows advanced setup (#1701) |
 | Standards sweep | never deploys `codeql.yml` | deploys the stub to stub consumers; never touches an inline repo (`CODEQL_INLINE_WORKFLOW_REPOS`) |
 
 | Repo | Reason | Runs |
@@ -807,9 +808,10 @@ For a stub consumer the order is: (1) list the repo; (2) make sure a
 deploy a pin that does not resolve); (3) disable default setup; (4) run the sweep
 (`deploy-standard-workflows.sh --workflow codeql.yml --repo <repo>`) and merge
 the stub PR. Between (3) and (4) the repo has no CodeQL analysis, so do them
-together. The org's enforced **GitHub recommended** code-security configuration
-turns default setup on, so step (3) needs the repo on a configuration that leaves
-it off ([advanced-security.md § CodeQL advanced setup](advanced-security.md#codeql-advanced-setup-repos)).
+together. Step (3) holds only because the repo's attached code-security
+configuration (the org default) has `code_scanning_options.allow_advanced: true`;
+check that first. There is no separate configuration to attach
+([advanced-security.md § CodeQL advanced setup](advanced-security.md#codeql-advanced-setup-repos)).
 After the first analysis, confirm that the repo's open alerts were carried over
 under the same `/language:<id>` categories and not duplicated.
 
@@ -2398,10 +2400,13 @@ PR-based standards sync (`deploy-standard-workflows.sh`), not by re-templating.
 
 Still unique to this document:
 
-1. **CodeQL is GitHub default setup — never a `codeql.yml`.** `bootstrap-new-repo.sh` (via
-   `apply-repo-settings.sh`) enables it, and opens a PR removing the `codeql.yml` stub the
-   repo inherits from `repo-template` (`step_codeql_stub`); do not add a workflow file. A repo that needs a
-   merge queue is the exception: see [§2](#2-codeql-analysis-github-managed-default-setup).
+1. **CodeQL: a new repo from `repo-template` joins the advanced list.** The template carries
+   the org CodeQL stub, so `bootstrap-new-repo.sh` (`step_codeql_stub`, #1701) opens a PR here
+   adding the repo to the advanced list and the exception table in
+   [§2](#2-codeql-analysis-github-managed-default-setup), checks that the repo's attached
+   code-security configuration allows advanced setup, and switches its default setup off. With `--codeql default` the repo opts out:
+   bootstrap opens a PR removing the stub and the repo stays on default setup. Both paths are in
+   [new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701).
 2. **Verify check names before requiring them.** The `code-quality` ruleset requires checks
    by name; after the first `ci.yml` run, confirm the job names match what the ruleset
    requires (see [GitHub Settings](github-settings.md#applying-to-a-new-repository)).
