@@ -2145,11 +2145,21 @@ CODEQL_STANDARD_REF="standards/ci-standards.md#2-codeql-analysis-github-managed-
 #   4. codeql-default-setup-conflicts-advanced (error): an approved repo has
 #      default setup enabled. GitHub then rejects the workflow's upload, so
 #      the required `CodeQL` check fails on every pull request.
+#
+# An approved repo's attached code-security configuration must also allow
+# advanced setup (see check_codeql_security_configuration, #1701):
+#
+#   5. codeql-advanced-config-disallows-advanced (error): an approved repo's
+#      configuration does not have code_scanning_options.allow_advanced.
+#
+# An unlisted repo with default setup off needs no check of its own: finding 1
+# (codeql-default-setup-not-configured) already reports it.
 # ---------------------------------------------------------------------------
 check_codeql_default_setup() {
   local repo="$1"
 
   if codeql_advanced_exception "$repo"; then
+    check_codeql_security_configuration "$repo"
     check_codeql_advanced_workflow "$repo"
     return 0
   fi
@@ -2197,6 +2207,58 @@ check_codeql_default_setup() {
   if gh_api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' > /dev/null 2>&1; then
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "stray-codeql-workflow" "error" \
       "Repo still ships \`.github/workflows/codeql.yml\`. The org standard now uses GitHub-managed CodeQL default setup; per-repo workflow files are drift and run a duplicate analysis alongside default setup. Delete the file. If a documented exception applies (custom query pack, build mode, path filters), open a standards PR against \`standards/ci-standards.md\` to record the exception before re-adding the workflow." \
+      "$CODEQL_STANDARD_REF"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Check: a listed repo's code-security configuration allows advanced setup
+#
+# Called by check_codeql_default_setup for repos in CODEQL_ADVANCED_EXCEPTIONS.
+# There is no separate "advanced" configuration: listed repos stay on the org
+# default configuration, which allows advanced setup
+# (code_scanning_options.allow_advanced), and have default setup switched off
+# per repo. On a configuration without allow_advanced (or with none attached)
+# that per-repo switch does not hold, default setup comes back on and GitHub
+# rejects the repo's codeql.yml upload. "Listed but default setup on" is
+# check_codeql_advanced_workflow's codeql-default-setup-conflicts-advanced (#1701).
+#
+# Same rules as the other CodeQL reads: a 403 (the audit token lacks the scope)
+# files nothing and holds this check's open finding open; any other failed read
+# files nothing and marks the repo inconclusive. A 404 or an empty body (204)
+# means no configuration is attached.
+# ---------------------------------------------------------------------------
+check_codeql_security_configuration() {
+  local repo="$1" raw_response="" api_ok=0 name="" allow="" err_file="" err="" failure=""
+
+  # stdout and stderr are kept apart: on success only stdout is parsed, so a
+  # warning on stderr cannot blank allow_advanced and file a false finding. On
+  # failure the classification reads both (gh prints the error body on stdout
+  # and "HTTP <code>" on stderr).
+  err_file="$(mktemp)"
+  raw_response=$(gh api "repos/$ORG/$repo/code-security-configuration" 2>"$err_file") || api_ok=$?
+  err="$(cat "$err_file" 2>/dev/null || true)"
+  rm -f "$err_file"
+  if [[ "$api_ok" -ne 0 ]]; then
+    failure="${err}"$'\n'"${raw_response}"
+    if [[ "$failure" == *"HTTP 403"* || "$failure" == *'"status":"403"'* ]]; then
+      info "  Code security configuration not readable for $repo — audit token lacks required permissions (403)"
+      # Keep any open finding open: the check did not run.
+      mark_checks_inconclusive "$repo" "codeql-advanced-config-*"
+      return 0
+    elif ! response_is_http_404 "$failure"; then
+      info "  Code security configuration not readable for $repo — marking the repo inconclusive"
+      mark_repo_inconclusive "$repo"
+      return 0
+    fi
+  elif [[ -n "$raw_response" ]]; then
+    name=$(echo "$raw_response" | jq -r '.configuration.name // ""' 2>/dev/null || echo "")
+    allow=$(echo "$raw_response" | jq -r '.configuration.code_scanning_options.allow_advanced // false' 2>/dev/null || echo "")
+  fi
+
+  if [[ "$allow" != "true" ]]; then
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-config-disallows-advanced" "error" \
+      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but its code-security configuration (\`${name:-none}\`) does not allow advanced setup (\`code_scanning_options.allow_advanced\` is not true). Default setup cannot stay off on it, and GitHub rejects the \`codeql.yml\` upload while default setup is on. Attach a configuration that allows advanced setup (the org default does), then \`gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured\` (standards/advanced-security.md § CodeQL advanced-setup repos)." \
       "$CODEQL_STANDARD_REF"
   fi
 }
