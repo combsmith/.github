@@ -858,7 +858,9 @@ Adopt a repo in this order:
 
 Between steps 2 and 3 the repo requires `codeql / CodeQL` and nothing reports it,
 so do them together. To back a repo out, reverse the order: remove the stub and
-turn default setup back on, remove the repo from the list, then re-run step 2.
+turn default setup back on, remove the repo from the list, then re-run step 2. Re-running step 2 re-targets
+`code-quality` to cover the repo again; once the list is empty it also deletes the
+org-level variant, so nothing keeps requiring `codeql / CodeQL`.
 
 Every instruction elsewhere in this document to enable default setup or to
 delete `codeql.yml` applies to repos **not** on this list.

@@ -373,6 +373,14 @@ _audit_listed() {
   grep -qx 'missing-code-quality' <<< "$(_checks "$output")"
 }
 
+@test "listed repo with only code-quality → missing-code-quality" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json"
+  run _audit_listed "demo-repo"
+  [ "$status" -eq 0 ]
+  grep -qx 'missing-code-quality' <<< "$(_checks "$output")"
+}
+
 @test "listed repo with neither ruleset → missing-code-quality" {
   _rs 900 Organization "$SRC/pr-quality.json"
   run _audit_listed "demo-repo"

@@ -273,13 +273,6 @@ apply_one() {
     write_repo_ruleset "$repo" "$file" "$name" "$id" "$declared" || return 1
   fi
   if is_code_quality "$name"; then
-    # The right one of the pair is now in place (written above, or applied by
-    # the org), so a repo-level copy of the other one goes (#1706).
-    local sibling listed="is not"
-    sibling="$(cq_sibling "$name")"
-    codeql_reusable_ruleset "$repo" && listed="is"
-    delete_repo_ruleset "$repo" "$sibling" \
-      "${repo} ${listed} in CODEQL_REUSABLE_RULESET_REPOS, so '${name}' replaces it" || return 1
     if [[ "$owned" = true ]]; then
       apply_addon "$repo" "$file" "$declared" || return 1
     else
@@ -287,6 +280,14 @@ apply_one() {
       # add-on would keep stale required checks blocking PRs, so remove it.
       delete_repo_ruleset "$repo" "$ADDON_RULESET" "the org no longer owns ${name}" || return 1
     fi
+    # The right one of the pair is now in place and the declared checks are
+    # migrated, so a repo-level copy of the other one goes (#1706). Last, so a
+    # failed migration never drops the only ruleset enforcing those checks.
+    local sibling listed="is not"
+    sibling="$(cq_sibling "$name")"
+    codeql_reusable_ruleset "$repo" && listed="is"
+    delete_repo_ruleset "$repo" "$sibling" \
+      "${repo} ${listed} in CODEQL_REUSABLE_RULESET_REPOS, so '${name}' replaces it" || return 1
   fi
   return 0
 }
@@ -627,6 +628,20 @@ apply_org_one() {
   return 0
 }
 
+# delete_org_ruleset <name> — delete the org's own ruleset of that name, if any.
+delete_org_ruleset() {
+  local name="$1" id id_rc=0
+  id="$(org_ruleset_id_by_name "$name")" && id_rc=0 || id_rc=$?
+  [[ "$id_rc" -eq 0 ]] || return "$id_rc"
+  [[ -n "$id" ]] || return 0
+  echo "  delete org ruleset '${name}' (id ${id}) in ${ORG}: no repo is on it"
+  if [[ "$DRY_RUN" = "true" ]]; then
+    echo "    [dry-run] DELETE orgs/${ORG}/rulesets/${id}"
+    return 0
+  fi
+  gh api --method DELETE "orgs/${ORG}/rulesets/${id}" >/dev/null
+}
+
 # apply_org <file...> — apply each ruleset file once at the org level.
 apply_org() {
   echo "[apply-rulesets] org=${ORG} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
@@ -720,12 +735,13 @@ main() {
   if [[ "$org" = true ]]; then
     # The variant targets exactly the listed repos (org_cq_targeting): with none
     # listed it would target nothing, so it is not applied (#1706).
-    local kept=() f has_cq=false has_variant=false
+    local kept=() f has_cq=false has_variant=false drop_variant=false
     for f in "${files[@]}"; do
       case "$(basename "$f" .json)" in
         "$CQ_VARIANT")
           if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -eq 0 ]]; then
             echo "  skip org ruleset '${CQ_VARIANT}': CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) is empty, so no repo is on it"
+            drop_variant=true
             continue
           fi
           has_variant=true ;;
@@ -736,9 +752,18 @@ main() {
     if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -gt 0 ]] && [[ "$has_cq" != "$has_variant" ]]; then
       echo "::warning::apply 'code-quality' and '${CQ_VARIANT}' together: one moves the CODEQL_REUSABLE_RULESET_REPOS repos out and the other moves them in, so applying one alone leaves those repos with both or neither"
     fi
-    [[ "${#kept[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
-    files=("${kept[@]}")
-    apply_org "${files[@]}" || { echo "::error::failed to apply one or more org rulesets in ${ORG}" >&2; return 1; }
+    if [[ "${#kept[@]}" -gt 0 ]]; then
+      files=("${kept[@]}")
+      apply_org "${files[@]}" || { echo "::error::failed to apply one or more org rulesets in ${ORG}" >&2; return 1; }
+    else
+      files=()
+    fi
+    # With no repo listed, a live variant would keep requiring `codeql / CodeQL`
+    # of its former members, so it goes once code-quality covers them again.
+    if [[ "$drop_variant" = true ]]; then
+      delete_org_ruleset "$CQ_VARIANT" || { echo "::error::failed to remove the stale org ruleset '${CQ_VARIANT}' in ${ORG}" >&2; return 1; }
+    fi
+    [[ "${#files[@]}" -gt 0 || "$drop_variant" = true ]] || { echo "  no ruleset files to apply"; return 0; }
     echo "[apply-rulesets] done (${#files[@]} org ruleset(s))"
     return 0
   fi

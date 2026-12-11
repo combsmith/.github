@@ -941,8 +941,9 @@ check_rulesets() {
 
   # A repo in CODEQL_REUSABLE_RULESET_REPOS carries the variant instead
   # (scripts/lib/codeql-advanced.sh, #1706): it requires `codeql / CodeQL`.
-  if ! grep -qx "code-quality" <<< "$names" \
-    && ! { codeql_reusable_ruleset "$repo" && grep -qxF "$CODEQL_REUSABLE_RULESET_NAME" <<< "$names"; }; then
+  local cq_wanted="code-quality"
+  codeql_reusable_ruleset "$repo" && cq_wanted="$CODEQL_REUSABLE_RULESET_NAME"
+  if ! grep -qxF "$cq_wanted" <<< "$names"; then
     add_finding "$repo" "rulesets" "missing-code-quality" "error" \
       "Missing \`code-quality\` ruleset (required status checks): neither the org ruleset nor a repository ruleset of that name applies to this repo" \
       "standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories"

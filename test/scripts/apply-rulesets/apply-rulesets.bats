@@ -1207,6 +1207,24 @@ _bodies() { grep '^{' "$CALLS"; }
   [[ "$output" == *"skip org ruleset '$_VARIANT'"* ]]
 }
 
+@test "apply --org: an empty list deletes a live variant so former members stop requiring it" {
+  _stub_gh
+  export RULESETS_LIST="[{\"id\":77,\"name\":\"$_VARIANT\",\"source_type\":\"Organization\"}]"
+  run _apply_listed "" --org
+  [ "$status" -eq 0 ]
+  grep -q 'method DELETE orgs/combsmith/rulesets/77' "$CALLS"
+  [[ "$output" == *"delete org ruleset '$_VARIANT' (id 77)"* ]]
+}
+
+@test "apply --org: an empty list with --dry-run only reports the variant delete" {
+  _stub_gh
+  export RULESETS_LIST="[{\"id\":77,\"name\":\"$_VARIANT\",\"source_type\":\"Organization\"}]"
+  run _apply_listed "" --org --dry-run
+  [ "$status" -eq 0 ]
+  [ ! -f "$CALLS" ]
+  [[ "$output" == *"[dry-run] DELETE orgs/combsmith/rulesets/77"* ]]
+}
+
 @test "apply --org: --dry-run prints the targeting the list produces, and writes nothing" {
   _stub_gh
   export RULESETS_LIST='[]'
