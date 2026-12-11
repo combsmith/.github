@@ -18,6 +18,11 @@
 #     so CodeQL reports on a merge queue's `gh-readonly-queue/*` ref (see
 #     standards/ci-standards.md). Do not drop it on sync and do not flag it as drift.
 #   • You MAY change: the cron minute only.
+#   • The caller job is NAMED `CodeQL` and the reusable's final gate job is named
+#     `CodeQL`, so the gate reports the check context `CodeQL / CodeQL`. This is
+#     deliberate (maintainer decision 2026-12-10, combsmith/.github#1689): an
+#     adopting repo's ruleset requires `CodeQL / CodeQL` (tracked separately).
+#     Do not rename the job; a rename changes the context and strands the rule.
 #   • There is deliberately NO paths filter: CodeQL feeds a required check.
 #   • Do not add a `.github/codeql/extensions/combsmith-actions-trusted-owner`
 #     directory: the reusable installs the org's model pack there and refuses
@@ -49,6 +54,8 @@ concurrency:
 
 jobs:
   codeql:
+    # Reports as `CodeQL / CodeQL` with the reusable's final job (see header).
+    name: CodeQL
     permissions:
       actions: read
       contents: read
