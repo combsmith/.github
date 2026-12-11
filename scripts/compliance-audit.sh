@@ -955,7 +955,7 @@ check_rulesets() {
   fi
 
   # A repo in CODEQL_REUSABLE_RULESET_REPOS carries the variant instead
-  # (scripts/lib/codeql-advanced.sh, #1706): it requires `codeql / CodeQL`.
+  # (scripts/lib/codeql-advanced.sh, #1706): it requires `CodeQL / CodeQL`.
   local cq_wanted="code-quality"
   codeql_reusable_ruleset "$repo" && cq_wanted="$CODEQL_REUSABLE_RULESET_NAME"
   if ! grep -qxF "$cq_wanted" <<< "$names"; then

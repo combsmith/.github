@@ -64,6 +64,8 @@ case "\$args" in
   *"rulesets?includes_parents=true"*)
     [ -n "\${PARENTS_FAIL:-}" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     printf '%s' "\${RULESETS_LIST:-[]}" ;;
+  *"/rulesets/12"*)
+    if [ -n "\${RULESET_DETAIL_12:-}" ]; then printf '%s' "\$RULESET_DETAIL_12"; exit 0; fi ;;&
   *"/rulesets/"*)
     [ "\${RULESET_DETAIL:-}" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     empty='{}'; printf '%s' "\${RULESET_DETAIL:-\$empty}" ;;
@@ -1011,7 +1013,7 @@ EOS
 }
 
 # ── code-quality-codeql-reusable: repos on the org CodeQL reusable (#1706) ─────
-# A repo running the org CodeQL stub reports its gate as `codeql / CodeQL`
+# A repo running the org CodeQL stub reports its gate as `CodeQL / CodeQL`
 # (caller job / reusable job), not `CodeQL`. The repos listed in
 # CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get the variant
 # ruleset instead of code-quality; every other repo keeps code-quality.
@@ -1030,7 +1032,7 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(jq -r .name "$RULESETS_DIR/$_VARIANT.json")" = "$_VARIANT" ]
   local want got
   want="$(jq -cS '.rules |= map(if .type == "required_status_checks"
-      then .parameters.required_status_checks |= map(if .context == "CodeQL" then .context = "codeql / CodeQL" else . end)
+      then .parameters.required_status_checks |= map(if .context == "CodeQL" then .context = "CodeQL / CodeQL" else . end)
       else . end) | del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/code-quality.json")"
   got="$(jq -cS 'del(.name, .conditions.repository_name.include)' "$RULESETS_DIR/$_VARIANT.json")"
   [ "$want" = "$got" ]
@@ -1038,9 +1040,9 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(jq -c .conditions.repository_name.include "$RULESETS_DIR/$_VARIANT.json")" = '[]' ]
 }
 
-@test "variant JSON: requires codeql / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
+@test "variant JSON: requires CodeQL / CodeQL and not CodeQL; code_scanning still uses the CodeQL tool" {
   run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(test("^[Cc]ode[Qq][Ll]"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
-  [ "$output" = "codeql / CodeQL" ]
+  [ "$output" = "CodeQL / CodeQL" ]
   run jq -c '[.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[]]' "$RULESETS_DIR/$_VARIANT.json"
   [ "$output" = '[{"tool":"CodeQL","security_alerts_threshold":"medium_or_higher","alerts_threshold":"errors"}]' ]
 }
@@ -1071,7 +1073,7 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$(_bodies | jq -r .name | sort | paste -sd,)" = "$_VARIANT,pr-quality" ]
   _bodies | jq -e --arg v "$_VARIANT" 'select(.name == $v)
     | [.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context]
-    | index("codeql / CodeQL") != null and index("CodeQL") == null'
+    | index("CodeQL / CodeQL") != null and index("CodeQL") == null'
 }
 
 @test "apply --repo: naming code-quality on a listed repo applies the variant" {
@@ -1142,10 +1144,11 @@ _bodies() { grep '^{' "$CALLS"; }
 @test "apply --repo: a failed variant write keeps the old code-quality copy" {
   _stub_gh
   export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"}]'
-  export DECLARED=FAIL
+  export WRITE_FAIL_NAME="$_VARIANT"
   run _apply_listed "acme" --repo combsmith/acme code-quality
   [ "$status" -ne 0 ]
-  [ ! -f "$CALLS" ]
+  grep -q 'method POST repos/combsmith/acme/rulesets' "$GH_LOG"
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }
 
 @test "apply --repo: a listed repo's declared checks go into the variant" {
@@ -1208,7 +1211,7 @@ _bodies() { grep '^{' "$CALLS"; }
   export RULESETS_LIST='[]' WRITE_FAIL_NAME="$_VARIANT"
   run _apply_listed "acme beta" --org code-quality "$_VARIANT"
   [ "$status" -ne 0 ]
-  ! _bodies | jq -e 'select(.name == "code-quality")' >/dev/null
+  if _bodies | jq -e 'select(.name == "code-quality")' >/dev/null; then false; fi
   [[ "$output" == *"not updating org ruleset 'code-quality'"* ]]
 }
 
@@ -1321,4 +1324,89 @@ _bodies() { grep '^{' "$CALLS"; }
   run _apply_listed "acme" --repo combsmith/acme code-quality
   [ "$status" -eq 0 ]
   [ "$(_bodies | jq -r --arg v "$_VARIANT" 'select(.name == $v) | .rules[] | select(.type == "code_scanning") | .parameters.code_scanning_tools[0] | "\(.security_alerts_threshold) \(.alerts_threshold)"')" = "all errors_and_warnings" ]
+}
+
+# ── review follow-ups (#1708) ─────────────────────────────────────────────────
+_cs_rule() { printf '{"type":"code_scanning","parameters":{"code_scanning_tools":[{"tool":"CodeQL","security_alerts_threshold":"%s","alerts_threshold":"errors"}]}}' "$1"; }
+
+@test "context drift: the variant requires <caller job> / <reusable gate job>" {
+  local caller gate want
+  caller="$(yq -r '.jobs.codeql.name' "$SCRIPT_DIR/standards/workflows/codeql.yml")"
+  gate="$(yq -r '.jobs.CodeQL.name' "$SCRIPT_DIR/.github/workflows/codeql-reusable.yml")"
+  want="$caller / $gate"
+  [ "$want" = "CodeQL / CodeQL" ]
+  run jq -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | map(select(test(" / CodeQL$"))) | join(",")' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$output" = "$want" ]
+}
+
+@test "codeql_reusable_ruleset: another owner and case differences" {
+  run bash -c 'source "$1"; CODEQL_REUSABLE_RULESET_REPOS=(worldchest)
+    codeql_reusable_ruleset other-owner/worldchest && { echo owner; exit 1; }
+    codeql_reusable_ruleset combsmith/WorldChest   || { echo case; exit 1; }
+    codeql_reusable_ruleset CombSmith/worldchest   || { echo ownercase; exit 1; }
+    codeql_reusable_ruleset WORLDCHEST             || { echo barecase; exit 1; }
+    exit 0' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
+  [ "$status" -eq 0 ] || { echo "failed: $output"; return 1; }
+}
+
+_sibling_setup() {
+  _stub_gh
+  export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Repository"},{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"}]'
+  export RULESET_DETAIL="{\"rules\":[$(_cs_rule all)]}"
+  export ORG_RULES="[{\"type\":\"required_status_checks\",\"ruleset_source_type\":\"Organization\",\"ruleset_id\":12,\"parameters\":{\"required_status_checks\":[]}},$(_cs_rule "$1" | jq -c '. + {ruleset_source_type:"Organization",ruleset_id:12}')]"
+}
+
+@test "apply --repo: org-owned variant weaker than the repo's code-quality → the sibling is not deleted" {
+  _sibling_setup medium_or_higher
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"weaker"* ]]
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
+}
+
+@test "apply --repo: org-owned variant as strict as the repo's code-quality → the sibling is deleted" {
+  _sibling_setup all
+  run _apply_listed "acme" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method DELETE repos/combsmith/acme/rulesets/7' "$GH_LOG"
+}
+
+@test "apply --org: repos leaving a stricter variant block the weaker code-quality write" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL='{"rules":[]}'
+  export RULESET_DETAIL_12="{\"conditions\":{\"repository_name\":{\"include\":[\"alpha\",\"beta\"]}},\"rules\":[$(_cs_rule all)]}"
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"alpha"* ]]
+  if _bodies | jq -e 'select(.name == "code-quality")' >/dev/null; then false; fi
+}
+
+@test "apply --org: a repo left on neither ruleset by an interleaved run is put back on the variant" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL='{"conditions":{"repository_name":{"exclude":["beta"]}},"rules":[]}'
+  export RULESET_DETAIL_12='{"name":"code-quality-codeql-reusable","target":"branch","enforcement":"active","bypass_actors":[],"conditions":{"repository_name":{"include":[]}},"rules":[]}'
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"neither"* ]]
+  [ "$(_bodies | tail -1 | jq -c '[.name, .conditions.repository_name.include]')" = '["code-quality-codeql-reusable",["beta"]]' ]
+}
+
+@test "apply --org code-quality: an empty list deletes a live variant after the base write" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  run _apply_listed "" --org code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_bodies | jq -r .name)" = "code-quality" ]
+  grep -q 'method DELETE orgs/combsmith/rulesets/12' "$GH_LOG"
+  [ "$(grep -n 'method PUT orgs/combsmith/rulesets/11' "$GH_LOG" | cut -d: -f1)" -lt "$(grep -n 'method DELETE orgs/combsmith/rulesets/12' "$GH_LOG" | cut -d: -f1)" ]
+}
+
+@test "apply --org code-quality: an empty list with no live variant deletes nothing" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  run _apply_listed "" --org code-quality
+  [ "$status" -eq 0 ]
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }

@@ -342,7 +342,7 @@ _addon() {
 
 # ── code-quality-codeql-reusable (#1706) ──────────────────────────────────────
 # A repo listed in CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh)
-# carries the variant instead of code-quality: it requires `codeql / CodeQL`.
+# carries the variant instead of code-quality: it requires `CodeQL / CodeQL`.
 
 # _audit_listed "<list>" — _audit with CODEQL_REUSABLE_RULESET_REPOS set.
 _audit_listed() {

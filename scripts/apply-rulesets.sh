@@ -52,7 +52,7 @@ set -euo pipefail
 # deleted once the repo declares nothing beyond the codified contexts.
 #
 # CodeQL reusable variant (#1706): a repo on the org CodeQL reusable workflow
-# reports its CodeQL gate as `codeql / CodeQL`, not `CodeQL`. The repos listed in
+# reports its CodeQL gate as `CodeQL / CodeQL`, not `CodeQL`. The repos listed in
 # CODEQL_REUSABLE_RULESET_REPOS (scripts/lib/codeql-advanced.sh) get
 # code-quality-codeql-reusable.json (CQ_VARIANT) in place of code-quality, and
 # every other repo gets code-quality. No repo gets both:
@@ -128,7 +128,7 @@ readonly ADDON_RULESET="repo-required-checks"
 . "${SCRIPT_DIR}/lib/codeql-advanced.sh"
 
 # code-quality for the repos in CODEQL_REUSABLE_RULESET_REPOS: the same ruleset,
-# except that it requires `codeql / CodeQL` instead of `CodeQL`.
+# except that it requires `CodeQL / CodeQL` instead of `CodeQL`.
 readonly CQ_VARIANT="$CODEQL_REUSABLE_RULESET_NAME"
 
 # is_code_quality <name> — succeed for code-quality and its variant, the two
@@ -282,10 +282,47 @@ apply_one() {
     local sibling listed="is not"
     sibling="$(cq_sibling "$name")"
     codeql_reusable_ruleset "$repo" && listed="is"
+    if [[ "$owned" = true ]]; then
+      guard_sibling_floor "$repo" "$sibling" || return 1
+    fi
     delete_repo_ruleset "$repo" "$sibling" \
       "${repo} ${listed} in CODEQL_REUSABLE_RULESET_REPOS, so '${name}' replaces it" || return 1
   fi
   return 0
+}
+
+# guard_sibling_floor <repo> <sibling> — succeed when deleting the repo-level
+# <sibling> ruleset cannot lower a code_scanning threshold. When the org owns the
+# replacement, apply_one writes no repo copy, so nothing carries the sibling's
+# floor over (cs_floor_payload only runs on repo-to-repo writes). Compare the
+# sibling's thresholds with the org rules on the default branch; when the org
+# rule is weaker, stop with an error and delete nothing. Succeeds when there is
+# no repo copy. Fails closed when either side cannot be read.
+guard_sibling_floor() {
+  local repo="$1" sibling="$2" sid sl floor org_rules short
+  sid="$(ruleset_id_by_name "$repo" "$sibling")" || {
+    echo "::error::failed to resolve ruleset ID for '${sibling}' on ${repo}" >&2
+    return 1
+  }
+  [[ -n "$sid" ]] || return 0
+  sl="$(gh api "repos/${repo}/rulesets/${sid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$sl" || {
+    echo "::error::failed to read ruleset '${sibling}' (id ${sid}) on ${repo}; not deleting it, so no stricter setting is lost" >&2
+    return 1
+  }
+  floor="$(cs_floor_tools <(printf '%s' "$sl"))"
+  [[ -n "$floor" ]] || return 0
+  org_rules="$(org_live_rules "$repo" | jq -c '.rules')" && [[ -n "$org_rules" ]] || {
+    echo "::error::failed to read the org rules that apply to ${repo}; not deleting '${sibling}', so no stricter setting is lost" >&2
+    return 1
+  }
+  short="$(cs_floor_shortfall "$floor" "$org_rules")" || {
+    echo "::error::could not compare the code_scanning thresholds of '${sibling}' with the org rules on ${repo}; not deleting it" >&2
+    return 1
+  }
+  if [[ -n "$short" ]]; then
+    echo "::error::the org ruleset is weaker than the repo-level '${sibling}' on ${repo} for code_scanning (tool, field, repo value, org value): $(tr '\t\n' ' ;' <<< "$short"). Deleting '${sibling}' would lower the gate. Raise the org ruleset in standards/rulesets/ first, or keep the repo copy and delete it by hand once the thresholds match" >&2
+    return 1
+  fi
 }
 
 # delete_repo_ruleset <repo> <name> <reason> — delete the repo-level ruleset of
@@ -591,6 +628,31 @@ org_floor_from_sibling() {
   cs_floor_payload <(printf '%s' "$payload") "$sl"
 }
 
+# org_guard_leaving <name> <payload> <live_id> — refuse the code-quality write
+# when repos are leaving the live variant (CQ_LEAVING) and the payload's
+# code_scanning thresholds are weaker than the variant's: those repos would drop
+# to the weaker base threshold. The base covers the whole fleet, so it is never
+# raised for them; the error names the repos. Any other ruleset, or no leaving
+# repo, passes. <live_id> is the id of the live ruleset <name> (empty on create).
+org_guard_leaving() {
+  local name="$1" payload="$2" keep="${CQ_LEAVING:-[]}" vid vl floor rules short
+  [[ "$name" = "code-quality" && "$keep" != "[]" ]] || return 0
+  vid="$(org_ruleset_id_by_name "$CQ_VARIANT")" || return 1
+  [[ -n "$vid" ]] || return 0
+  vl="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$vl" || {
+    echo "::error::cannot read the live '${CQ_VARIANT}' org ruleset (id ${vid}); not writing '${name}', so no leaving repo loses a stricter threshold" >&2
+    return 1
+  }
+  floor="$(cs_floor_tools <(printf '%s' "$vl"))"
+  [[ -n "$floor" ]] || return 0
+  rules="$(jq -c '.rules' <<< "$payload")" || return 1
+  short="$(cs_floor_shortfall "$floor" "$rules")" || return 1
+  if [[ -n "$short" ]]; then
+    echo "::error::not writing org ruleset '${name}': repos leaving '${CQ_VARIANT}' ($(jq -r 'join(", ")' <<< "$keep")) would drop to a weaker code_scanning threshold (tool, field, variant value, ${name} value: $(tr '\t\n' ' ;' <<< "$short")). Raise ${name} or keep those repos on the variant" >&2
+    return 1
+  fi
+}
+
 # apply_org_one <json_file> — create or update the org ruleset described by json_file.
 apply_org_one() {
   local file="$1" name id payload targeting id_rc=0
@@ -606,6 +668,7 @@ apply_org_one() {
     echo "::error::failed to resolve org ruleset ID for '${name}' in ${ORG}" >&2
     return "$id_rc"
   fi
+  org_guard_leaving "$name" "$payload" "$id" || return 1
   targeting="$(jq -r --argjson k "$REPO_TARGETING_KEYS" \
     '.conditions | to_entries | map(select(.key as $x | $k | index($x)) | "\(.key) \(.value | tojson)") | join("; ")' <<< "$payload")"
 
@@ -686,6 +749,38 @@ delete_org_ruleset() {
   gh api --method DELETE "orgs/${ORG}/rulesets/${id}" >/dev/null
 }
 
+# org_restore_coverage <listed_json> <leaving_json> — after the org writes, re-read
+# both live rulesets. A listed or outgoing repo that code-quality excludes but the
+# variant does not include has neither gate (an overlapping run interleaved the
+# writes): put it back on the variant, then fail so the run is not reported clean.
+org_restore_coverage() {
+  local want vid cid vl cl missing body
+  want="$(jq -c -n --argjson a "$1" --argjson b "$2" '$a + ($b - $a)')" || return 1
+  [[ "$want" != "[]" ]] || return 0
+  vid="$(org_ruleset_id_by_name "$CQ_VARIANT")" || return 1
+  cid="$(org_ruleset_id_by_name "code-quality")" || return 1
+  [[ -n "$vid" && -n "$cid" ]] || return 0
+  vl="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)" && cl="$(gh api "orgs/${ORG}/rulesets/${cid}" 2>/dev/null)" || {
+    echo "::error::cannot re-read the org rulesets to check coverage of the CODEQL_REUSABLE_RULESET_REPOS repos" >&2
+    return 1
+  }
+  missing="$(jq -c -n --argjson w "$want" --argjson v "$vl" --argjson c "$cl" \
+    '[$w[] | select(. as $r | ($c.conditions.repository_name.exclude // []) | index($r))
+       | select(. as $r | ($v.conditions.repository_name.include // []) | index($r) | not)]')" || return 1
+  [[ "$missing" != "[]" ]] || return 0
+  echo "::error::repos left on neither '${CQ_VARIANT}' nor 'code-quality' ($(jq -r 'join(", ")' <<< "$missing")): another apply run interleaved its writes. Putting them back on '${CQ_VARIANT}'; re-run the org apply" >&2
+  body="$(mktemp)"
+  jq -c --argjson m "$missing" '{name, target, enforcement, bypass_actors, conditions, rules}
+    | .conditions.repository_name.include += $m' <<< "$vl" > "$body" || { rm -f "$body"; return 1; }
+  gh api --method PUT "orgs/${ORG}/rulesets/${vid}" --input "$body" >/dev/null || {
+    rm -f "$body"
+    echo "::error::failed to restore coverage on org ruleset '${CQ_VARIANT}'" >&2
+    return 1
+  }
+  rm -f "$body"
+  return 1
+}
+
 # apply_org <file...> — apply each ruleset file once at the org level.
 apply_org() {
   echo "[apply-rulesets] org=${ORG} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
@@ -721,6 +816,7 @@ apply_org() {
       }
     fi
   fi
+  CQ_LEAVING="$leaving"
   for file in "${ordered[@]}"; do
     name="$(basename "$file" .json)"
     if [[ "$name" = "code-quality" && "$variant_failed" = true ]]; then
@@ -736,7 +832,12 @@ apply_org() {
       [[ "$name" = "$CQ_VARIANT" ]] && variant_failed=true
     fi
   done
-  CQ_VARIANT_KEEP="[]"
+  CQ_VARIANT_KEEP="[]"; CQ_LEAVING="[]"
+  # Two overlapping owner runs can interleave the variant and base writes; no
+  # cross-host lock is available, so check the end state and repair it.
+  if [[ -n "$vfile" && "$DRY_RUN" != "true" ]]; then
+    org_restore_coverage "$listed" "$leaving" || rc=1
+  fi
   # Narrow the variant once code-quality covers the outgoing repos; if the
   # code-quality write failed they stay on the variant (still covered).
   if [[ -n "$vfile" && "$leaving" != "[]" && "$variant_failed" = false && "$cq_ok" = true ]]; then
@@ -842,6 +943,11 @@ main() {
       esac
       kept+=("$f")
     done
+    # With no repo listed, a live variant is stale even when only code-quality was
+    # selected: both gates would stay active. Remove it once code-quality is written.
+    if [[ "${#CODEQL_REUSABLE_RULESET_REPOS[@]}" -eq 0 && "$has_cq" = true ]]; then
+      drop_variant=true
+    fi
     # One of the pair alone would move the CODEQL_REUSABLE_RULESET_REPOS repos out
     # of (or into) a ruleset with no counterpart, leaving them with neither (or
     # both). Select both, so the move is complete (and ordered) in one run.
@@ -866,7 +972,7 @@ main() {
     else
       files=()
     fi
-    # With no repo listed, a live variant would keep requiring `codeql / CodeQL`
+    # With no repo listed, a live variant would keep requiring `CodeQL / CodeQL`
     # of its former members, so it goes once code-quality covers them again.
     if [[ "$drop_variant" = true ]]; then
       delete_org_ruleset "$CQ_VARIANT" || { echo "::error::failed to remove the stale org ruleset '${CQ_VARIANT}' in ${ORG}" >&2; return 1; }

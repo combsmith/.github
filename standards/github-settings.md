@@ -173,7 +173,7 @@ can therefore add to an org ruleset but never loosen it.
 | Org ruleset | Repos it covers (`conditions.repository_name`) |
 |-------------|-----------------------------------------------|
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
-| `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `codeql / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup), #1706) |
+| `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup), #1706) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
