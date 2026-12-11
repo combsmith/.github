@@ -133,7 +133,7 @@ codeql_stub_applies() {
 codeql_reusable_ruleset() {
   local repo="${1##*/}" listed
   [[ -n "$repo" ]] || return 1
-  for listed in "${CODEQL_REUSABLE_RULESET_REPOS[@]+"${CODEQL_REUSABLE_RULESET_REPOS[@]}"}"; do
+  for listed in "${CODEQL_REUSABLE_RULESET_REPOS[@]}"; do
     [[ "$repo" == "$listed" ]] && return 0
   done
   return 1
