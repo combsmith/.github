@@ -1212,6 +1212,29 @@ _bodies() { grep '^{' "$CALLS"; }
   [[ "$output" == *"not updating org ruleset 'code-quality'"* ]]
 }
 
+@test "apply --org: a repo leaving the list stays on the variant until code-quality covers it" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL='{"conditions":{"repository_name":{"include":["alpha","beta"]}},"rules":[]}'
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -eq 0 ]
+  # variant (widened), code-quality, variant (narrowed)
+  [ "$(_bodies | jq -r .name | paste -sd,)" = "$_VARIANT,code-quality,$_VARIANT" ]
+  [ "$(_bodies | jq -c 'select(.name == "'"$_VARIANT"'") | .conditions.repository_name.include' | head -1)" = '["beta","alpha"]' ]
+  [ "$(_bodies | jq -c 'select(.name == "'"$_VARIANT"'") | .conditions.repository_name.include' | tail -1)" = '["beta"]' ]
+}
+
+@test "apply --org: a failed code-quality write keeps the leaving repo on the variant" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL='{"conditions":{"repository_name":{"include":["alpha","beta"]}},"rules":[]}'
+  export WRITE_FAIL_NAME="code-quality"
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -ne 0 ]
+  [ "$(_bodies | jq -r .name | paste -sd,)" = "$_VARIANT" ]
+  [ "$(_bodies | jq -c .conditions.repository_name.include)" = '["beta","alpha"]' ]
+}
+
 @test "apply --org: an empty list skips the variant and leaves code-quality as the file" {
   _stub_gh
   export RULESETS_LIST='[]'

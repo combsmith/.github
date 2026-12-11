@@ -534,7 +534,10 @@ org_cq_targeting() {
       jq -c --argjson l "$listed" \
         '.conditions.repository_name.exclude |= ((. // []) as $e | $e + ($l - $e))' <<< "$payload" ;;
     "$CQ_VARIANT")
-      jq -c --argjson l "$listed" '.conditions.repository_name.include = $l' <<< "$payload" ;;
+      # CQ_VARIANT_KEEP: repos still on the live variant that have left the list;
+      # apply_org keeps them until code-quality covers them again.
+      jq -c --argjson l "$listed" --argjson k "${CQ_VARIANT_KEEP:-[]}" \
+        '.conditions.repository_name.include = ($l + ($k - $l))' <<< "$payload" ;;
     *) printf '%s\n' "$payload" ;;
   esac
 }
@@ -645,16 +648,26 @@ delete_org_ruleset() {
 # apply_org <file...> — apply each ruleset file once at the org level.
 apply_org() {
   echo "[apply-rulesets] org=${ORG} dir=${RULESETS_DIR} dry_run=${DRY_RUN}"
-  local file rc=0 variant_failed=false ordered=() name
+  local file rc=0 variant_failed=false cq_ok=false ordered=() name vfile="" vid live listed leaving="[]"
   # The variant goes first: it must cover the listed repos before code-quality
   # stops covering them. If the variant write fails, code-quality keeps its old
   # targeting (no coverage gap, so the all-repo code-scanning rule stays enforced).
   for file in "$@"; do
-    [[ "$(basename "$file" .json)" = "$CQ_VARIANT" ]] && ordered+=("$file")
+    [[ "$(basename "$file" .json)" = "$CQ_VARIANT" ]] && { ordered+=("$file"); vfile="$file"; }
   done
   for file in "$@"; do
     [[ "$(basename "$file" .json)" = "$CQ_VARIANT" ]] || ordered+=("$file")
   done
+  # Repos leaving the list stay on the variant until code-quality covers them
+  # again; only then is the variant narrowed (second write below).
+  if [[ -n "$vfile" ]]; then
+    if [[ ${#CODEQL_REUSABLE_RULESET_REPOS[@]} -eq 0 ]]; then listed="[]"
+    else listed="$(jq -cn '$ARGS.positional' --args "${CODEQL_REUSABLE_RULESET_REPOS[@]}")" || return 1; fi
+    vid="$(org_ruleset_id_by_name "$CQ_VARIANT" 2>/dev/null)" || vid=""
+    if [[ -n "$vid" ]] && live="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)"; then
+      leaving="$(jq -c --argjson l "$listed" '((.conditions.repository_name.include // []) - $l)' <<< "$live" 2>/dev/null)" || leaving="[]"
+    fi
+  fi
   for file in "${ordered[@]}"; do
     name="$(basename "$file" .json)"
     if [[ "$name" = "code-quality" && "$variant_failed" = true ]]; then
@@ -662,11 +675,20 @@ apply_org() {
       rc=1
       continue
     fi
-    if ! apply_org_one "$file"; then
+    if [[ "$name" = "$CQ_VARIANT" ]]; then CQ_VARIANT_KEEP="$leaving"; else CQ_VARIANT_KEEP="[]"; fi
+    if apply_org_one "$file"; then
+      [[ "$name" = "code-quality" ]] && cq_ok=true
+    else
       rc=1
       [[ "$name" = "$CQ_VARIANT" ]] && variant_failed=true
     fi
   done
+  CQ_VARIANT_KEEP="[]"
+  # Narrow the variant once code-quality covers the outgoing repos; if the
+  # code-quality write failed they stay on the variant (still covered).
+  if [[ -n "$vfile" && "$leaving" != "[]" && "$variant_failed" = false && "$cq_ok" = true ]]; then
+    apply_org_one "$vfile" || rc=1
+  fi
   return "$rc"
 }
 
