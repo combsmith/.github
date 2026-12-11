@@ -37,7 +37,10 @@ fi
 # is_fleet_excluded <repo> — succeed if <repo> (bare name, or owner/repo) is in
 # FLEET_EXCLUDE.
 is_fleet_excluded() {
-  local name="${1##*/}" excluded
+  local name excluded
+  # GitHub repo names are case-insensitive. FLEET_EXCLUDE is lowercase, so
+  # lowercase only the input, once, outside the loop.
+  name=$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')
   for excluded in "${FLEET_EXCLUDE[@]}"; do
     [[ "$name" == "$excluded" ]] && return 0
   done
