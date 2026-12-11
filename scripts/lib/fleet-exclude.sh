@@ -27,7 +27,10 @@
 # may be sourced more than once in one shell (e.g. via apply-rulesets.sh and
 # directly); the readonly array is declared only the first time.
 
-if ! declare -p FLEET_EXCLUDE >/dev/null 2>&1; then
+# Skip only when it is already our readonly array; an inherited scalar or
+# writable variable of the same name is discarded and replaced.
+if [[ "$(declare -p FLEET_EXCLUDE 2>/dev/null)" != "declare -ar FLEET_EXCLUDE="* ]]; then
+  unset FLEET_EXCLUDE 2>/dev/null || true
   readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room software-factory-canary-moved)
 fi
 
