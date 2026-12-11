@@ -85,16 +85,12 @@ DRY_RUN="${DRY_RUN:-false}"
 # wide — it is applied only when named explicitly (e.g. `--repo <meta> release-channel-tags`).
 readonly FLEET_RULESETS=(code-quality pr-quality)
 
-# Repos --all leaves alone, because a code-quality required check would never
-# report there and would block every merge. They keep their existing rulesets.
-#   software-factory, software-factory-canary: no dependency-audit workflow
-#     (`dependency-audit / Audit gate`).
-#   software-factory-control-room: no sonarcloud.yml (`SonarCloud`); it is a
-#     derived public history repo with no pr-quality/code-quality today (#1668).
-#   software-factory-canary-moved: empty repo (no commits, no workflows), so no
-#     required check could ever report there (#1668 cutover).
-# An explicit --repo still applies to them.
-readonly FLEET_EXCLUDE=(software-factory software-factory-canary software-factory-control-room software-factory-canary-moved)
+# FLEET_EXCLUDE — repos --all leaves alone, because a code-quality required check
+# would never report there and would block every merge (reasons per repo in the
+# library). An explicit --repo still applies to them. Shared with
+# compliance-audit.sh, whose ruleset checks skip the same repos (#1703).
+# shellcheck source=lib/fleet-exclude.sh
+. "${SCRIPT_DIR}/lib/fleet-exclude.sh"
 
 # The repo-level ruleset that holds a repo's declared required checks while
 # code-quality is an org ruleset (#1668). Sanctioned by the compliance audit
