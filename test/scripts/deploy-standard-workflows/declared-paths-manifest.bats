@@ -68,7 +68,7 @@ STUB
 
 @test "batch_pr_body: emits a declared-paths block the scope guard parses back to exactly the given paths" {
   run bash -c '
-    source "$1" >/dev/null 2>&1
+    source "$1" >/dev/null || { echo "Failed to source $1" >&2; exit 1; }
     source "$2"
     body="$(batch_pr_body .github/workflows/agent-shield.yml .github/workflows/dependency-audit.yml)"
     grep -qF "<!-- standards-sync:declared-paths" <<< "$body" || { echo "no marker"; exit 1; }
@@ -84,7 +84,7 @@ STUB
   export GH_MATCHING_REFS=$'refs/tags/agent-shield/v2-stable\nrefs/tags/dependency-audit/v1-stable'
   install_gh_stub
   run bash -c '
-    source "$1" >/dev/null 2>&1
+    source "$1" >/dev/null || { echo "Failed to source $1" >&2; exit 1; }
     source "$2"
     out="$3"
     # Capture what would be sent to GitHub instead of opening a PR.
