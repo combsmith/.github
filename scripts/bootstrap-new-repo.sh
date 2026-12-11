@@ -486,20 +486,24 @@ _codeql_list_add() {
 
 # _codeql_table_add <repo-name> — read ci-standards.md on stdin and print it with a
 # row for <repo-name> after the last row of the §2 exception table (unchanged if
-# any table row's first cell already names the repo, whatever its reason). Exits
-# 3 when the table is absent.
+# a row of that table already names the repo in its first cell, whatever its
+# reason). Only the contiguous table holding the exception rows is checked, so a
+# same-named row in an unrelated table (e.g. the build-and-test job-name row)
+# does not suppress the insert. Exits 3 when the table is absent.
 _codeql_table_add() {
   awk -v repo="$1" '
     { line[NR] = $0 }
-    /^[[:space:]]*\|/ {
-      n = split($0, cell, "|")
-      first = (n >= 2) ? cell[2] : ""
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", first)
-      if (first == "`" repo "`" || first == repo) have = 1
-    }
     /^[[:space:]]*\| `[^`]+` \| (Merge queue|security-extended)/ { last = NR }
     END {
       if (!last) exit 3
+      lo = last; while (lo > 1 && line[lo - 1] ~ /^[[:space:]]*\|/) lo--
+      hi = last; while (hi < NR && line[hi + 1] ~ /^[[:space:]]*\|/) hi++
+      for (i = lo; i <= hi; i++) {
+        n = split(line[i], cell, "|")
+        first = (n >= 2) ? cell[2] : ""
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", first)
+        if (first == "`" repo "`" || first == repo) have = 1
+      }
       for (i = 1; i <= NR; i++) {
         print line[i]
         if (i == last && !have)

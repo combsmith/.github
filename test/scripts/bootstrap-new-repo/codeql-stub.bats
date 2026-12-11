@@ -273,11 +273,22 @@ _put_content() {
   diff <(printf '%s\n' "$output") "$REPO_ROOT/standards/ci-standards.md"
 }
 
-@test "_codeql_table_add treats a row with any reason whose first cell is the repo as a duplicate" {
-  printf '| `new-thing` | some other reason | org stub |\n' | cat "$REPO_ROOT/standards/ci-standards.md" - > "$BATS_TEST_TMPDIR/in.md"
+@test "_codeql_table_add treats an exception-table row with any reason whose first cell is the repo as a duplicate" {
+  awk '{ print } /^\| `incubator` \|/ { print "| `new-thing` | some other reason | org stub |" }' \
+    "$REPO_ROOT/standards/ci-standards.md" > "$BATS_TEST_TMPDIR/in.md"
+  grep -q '^| `new-thing` | some other reason' "$BATS_TEST_TMPDIR/in.md"
   run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; _codeql_table_add new-thing < '$BATS_TEST_TMPDIR/in.md'"
   [ "$status" -eq 0 ]
   diff <(printf '%s\n' "$output") "$BATS_TEST_TMPDIR/in.md"
+}
+
+@test "_codeql_table_add ignores a same-named row in an unrelated table (build-and-test job-name row)" {
+  grep -q '^| `build-and-test` |' "$REPO_ROOT/standards/ci-standards.md"
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'; _codeql_table_add build-and-test < '$REPO_ROOT/standards/ci-standards.md'"
+  [ "$status" -eq 0 ]
+  added="$(diff "$REPO_ROOT/standards/ci-standards.md" <(printf '%s\n' "$output") | grep -c '^> ')"
+  [ "$added" -eq 1 ]
+  printf '%s\n' "$output" | grep -q '^| `build-and-test` | security-extended suite'
 }
 
 # ── default path (opt-out) ────────────────────────────────────────────────────
