@@ -63,6 +63,13 @@ case "\$args" in
       echo '[{"name":"dev-lead","type":"dir"},{"name":"README.md","type":"file"}]'
     fi
     ;;
+  *"contents/.github/workflows/codeql.yml"*)
+    # The stubbed repo has no inherited CodeQL stub, so the CodeQL step is a
+    # no-op here. Both CodeQL paths (#1701) are covered in
+    # test/scripts/bootstrap-new-repo/codeql-stub.bats.
+    echo 'gh: Not Found (HTTP 404)' >&2
+    exit 1
+    ;;
   *"required-checks.json"*)
     # Declared required checks file fetch (raw). Return 404 by default (file
     # not found) so repos without declarations get an empty checks array.

@@ -98,9 +98,11 @@ checkout are picked up automatically by both default and advanced setup.
 - A repo's **other** model packs under `.github/codeql/extensions/` still load.
   One of them could trust a third-party owner. That would be a reviewed change
   in that repo's git history, but no check catches it yet (follow-up).
-- Each repo's cutover needs owner actions: the enforced **GitHub recommended**
-  configuration turns default setup on, so a listed repo needs the
-  advanced-setup copy of that configuration
+- Each repo's cutover needs a repo-admin action: default setup is switched off
+  per repo (`PATCH .../code-scanning/default-setup state=not-configured`). That
+  holds only because the org default code-security configuration, which every
+  listed repo stays on, has `code_scanning_options.allow_advanced: true`; there
+  is no separate advanced-setup configuration
   ([advanced-security.md](../../standards/advanced-security.md#codeql-advanced-setup-repos)).
   Between turning default setup off and merging the stub, the repo has no CodeQL
   analysis.
@@ -114,18 +116,19 @@ checkout are picked up automatically by both default and advanced setup.
 
 ## Follow-up
 
-- Owner: create and attach the advanced-setup code-security configuration to the
-  five repos, cut the `codeql/v1-*` channel tags, then run
+- Owner: confirm the five repos' attached configuration allows advanced setup,
+  cut the `codeql/v1-*` channel tags, then run
   `deploy-standard-workflows.sh --workflow codeql.yml` for each repo after
   disabling its default setup. On the first canary (`incubator`, the `next`
   ring), confirm that: the `CodeQL` context reports; the alert on the stub
   closes rather than being duplicated; and the five #1670 PRs go green on re-run.
 - `repo-template` is a stub consumer, and new repos are created from it, so a new
   repo inherits `codeql.yml` but is not on the list. `bootstrap-new-repo.sh`
-  (`step_codeql_stub`) now opens a PR removing the inherited stub from any repo
-  not on the advanced list, since the default setup it enables would otherwise
-  reject the stub's upload and fail the CodeQL check. To adopt advanced setup,
-  list the repo in `scripts/lib/codeql-advanced.sh` before bootstrapping it.
+  (`step_codeql_stub`) now puts such a repo on the advanced path (#1701): it
+  opens a PR adding the repo to `scripts/lib/codeql-advanced.sh`, checks that
+  its attached configuration allows advanced setup, and switches its default
+  setup off. A repo that
+  opts out (`--codeql default`) gets a PR removing the inherited stub instead.
 - Optional: an audit check that no repo-side model pack extends
   `trustedActionsOwnerDataModel`.
 - Optional: move the rest of the fleet from default setup to the stub, if the
