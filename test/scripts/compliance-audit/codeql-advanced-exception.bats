@@ -36,15 +36,23 @@ _run_check() {
     check_codeql_default_setup "$REPO"
     cat "$REPORT_DIR/findings.json"
     if repo_has_inconclusive_checks "$REPO"; then echo "INCONCLUSIVE=yes"; else echo "INCONCLUSIVE=no"; fi
+    if check_is_inconclusive "$REPO" codeql-advanced-config-disallows-advanced; then echo "CONFIG_CHECK_INCONCLUSIVE=yes"; else echo "CONFIG_CHECK_INCONCLUSIVE=no"; fi
   '
 }
 
 # gh mock bodies. $args is the full argument string.
 ADVANCED_STATE='case "$args" in
   *code-scanning/default-setup*) echo "{\"state\":\"not-configured\"}"; exit 0 ;;
+  *code-security-configuration*) echo "{\"status\":\"enforced\",\"configuration\":{\"id\":280881,\"name\":\"Org Custom Config\",\"code_scanning_options\":{\"allow_advanced\":true}}}"; exit 0 ;;
   *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;
 esac
 exit 0'
+
+# _with_config <code-security-configuration mock line>: ADVANCED_STATE with the
+# repo's attached configuration replaced.
+_with_config() {
+  printf 'case "$args" in\n  *code-scanning/default-setup*) echo "{\\"state\\":\\"not-configured\\"}"; exit 0 ;;\n  *code-security-configuration*) %s ;;\n  *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;\nesac\nexit 0' "$1"
+}
 
 NOTHING_CONFIGURED='case "$args" in
   *code-scanning/default-setup*) echo "{\"state\":\"not-configured\"}"; exit 0 ;;
@@ -167,4 +175,94 @@ exit 0'
   [ "$status" -eq 0 ]
   [[ "$output" == *"codeql-advanced-workflow-missing"* ]]
   [[ "$output" == *"standards/workflows/codeql.yml"* ]]
+}
+
+# ── a listed repo's code-security configuration allows advanced setup (#1701) ─
+# Listed repos stay on the org default configuration, which allows advanced
+# setup (code_scanning_options.allow_advanced), and have default setup switched
+# off per repo. On a configuration without allow_advanced that switch does not
+# hold, so the audit flags it. There is no separate "advanced" configuration.
+
+@test "listed repo whose configuration allows advanced setup → no configuration finding" {
+  run _run_check "worldchest" "$ADVANCED_STATE"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=no"* ]]
+}
+
+@test "listed repo whose configuration has allow_advanced false → codeql-advanced-config-disallows-advanced error" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":{\"allow_advanced\":false}}}"; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-disallows-advanced"* ]]
+  [[ "$output" == *"GitHub recommended"* ]]
+  [[ "$output" == *"allow_advanced"* ]]
+}
+
+@test "listed repo whose configuration has no code_scanning_options → codeql-advanced-config-disallows-advanced" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":null}}"; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-disallows-advanced"* ]]
+}
+
+@test "listed repo with no configuration attached (empty body) → codeql-advanced-config-disallows-advanced" {
+  run _run_check "worldchest" "$(_with_config 'exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-disallows-advanced"* ]]
+}
+
+@test "listed repo with no configuration attached (404) → codeql-advanced-config-disallows-advanced" {
+  run _run_check "worldchest" "$(_with_config 'echo "gh: Not Found (HTTP 404)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-advanced-config-disallows-advanced"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "unlisted repo: the configuration is not checked (default setup off is codeql-default-setup-not-configured)" {
+  run _run_check "demo-repo" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":{\"allow_advanced\":false}}}"; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"codeql-default-setup-not-configured"* ]]
+}
+
+@test "listed repo with default setup on → codeql-default-setup-conflicts-advanced, even when the configuration allows advanced" {
+  run _run_check "worldchest" "$(printf 'case "$args" in\n  *code-scanning/default-setup*) echo "{\\"state\\":\\"configured\\"}"; exit 0 ;;\n  *code-security-configuration*) echo "{\\"configuration\\":{\\"name\\":\\"Org Custom Config\\",\\"code_scanning_options\\":{\\"allow_advanced\\":true}}}"; exit 0 ;;\n  *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;\nesac\nexit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-default-setup-conflicts-advanced"* ]]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+}
+
+@test "configuration forbidden to the audit token (403) → no finding, the config check held inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"message\":\"Must have admin rights\",\"status\":\"403\"}"; echo "gh: Must have admin rights (HTTP 403)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
+}
+
+@test "configuration unreadable (not 403/404) → no finding, repo inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "error connecting to api.github.com" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=yes"* ]]
+}
+
+@test "configuration read succeeds with noise on stderr → parsed from stdout only, no finding" {
+  run _run_check "worldchest" "$(_with_config 'echo "warning: gh is out of date" >&2; echo "{\"status\":\"enforced\",\"configuration\":{\"id\":280881,\"name\":\"Org Custom Config\",\"code_scanning_options\":{\"allow_advanced\":true}}}"; echo "A new release of gh is available" >&2; exit 0')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "configuration forbidden with HTTP 403 on stderr only → no finding, the config check held inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "gh: Must have admin rights (HTTP 403)" >&2; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
+}
+
+@test "configuration forbidden with the 403 body on stdout only → no finding, the config check held inconclusive" {
+  run _run_check "worldchest" "$(_with_config 'echo "{\"message\":\"Must have admin rights\",\"status\":\"403\"}"; exit 1')"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-advanced-config"* ]]
+  [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
 }
