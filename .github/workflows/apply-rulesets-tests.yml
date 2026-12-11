@@ -14,6 +14,7 @@ on:
       - 'scripts/apply-rulesets.sh'
       - 'scripts/fix-ruleset-bypass.sh'
       - 'scripts/lib/code-scanning.sh'
+      - 'scripts/lib/fleet-exclude.sh'
       - 'scripts/lib/required-checks.sh'
       - 'scripts/lib/codeql-advanced.sh'
       - 'test/scripts/lib/required-checks.bats'
@@ -32,6 +33,7 @@ on:
       - 'scripts/apply-rulesets.sh'
       - 'scripts/fix-ruleset-bypass.sh'
       - 'scripts/lib/code-scanning.sh'
+      - 'scripts/lib/fleet-exclude.sh'
       - 'scripts/lib/required-checks.sh'
       - 'scripts/lib/codeql-advanced.sh'
       - 'test/scripts/lib/required-checks.bats'
@@ -69,7 +71,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends bats shellcheck jq
 
       - name: shellcheck
-        run: shellcheck --severity=warning -x scripts/apply-rulesets.sh scripts/fix-ruleset-bypass.sh scripts/lib/required-checks.sh scripts/backfill-ci-quality-jobs.sh
+        run: shellcheck --severity=warning -x scripts/apply-rulesets.sh scripts/fix-ruleset-bypass.sh scripts/lib/fleet-exclude.sh scripts/lib/required-checks.sh scripts/backfill-ci-quality-jobs.sh
 
       - name: bats
         run: bats --print-output-on-failure test/scripts/apply-rulesets/ test/scripts/fix-ruleset-bypass/ test/scripts/lib/required-checks.bats test/scripts/backfill-ci-quality-jobs/
