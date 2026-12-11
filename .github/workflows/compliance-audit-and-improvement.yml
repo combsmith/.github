@@ -181,6 +181,18 @@ jobs:
           TOTAL_FINDINGS=0
           UNKNOWN_REPOS=0
 
+          # ── Dependabot alerts preflight (#1616) ──
+          # One probe of the first repo. A permission 403 is reported against
+          # that repo (::error::) and fails the job in the next step, AFTER
+          # every repo is read and the outputs are set, so analyze still gets
+          # the report. The fleet figures come from the per-repo results.
+          PREFLIGHT_REPO=""
+          PREFLIGHT="skipped"
+          for REPO in $REPOS; do PREFLIGHT_REPO="$ORG/$REPO"; break; done
+          if [ -n "$PREFLIGHT_REPO" ]; then
+            PREFLIGHT=$(health_dependabot_preflight "$PREFLIGHT_REPO")
+          fi
+
           for REPO in $REPOS; do
             FULL_REPO="$ORG/$REPO"
             echo "::group::Health survey: $FULL_REPO"
@@ -274,8 +286,19 @@ jobs:
             echo "::endgroup::"
           done
 
-          jq --argjson n "$UNKNOWN_REPOS" '.repos_with_unknown_alert_counts = $n' "$REPORT_FILE" > "${REPORT_FILE}.tmp"
+          DEPENDABOT_READ=$(health_dependabot_read_summary "$(cat "$REPORT_FILE")")
+          jq --argjson n "$UNKNOWN_REPOS" --argjson d "$DEPENDABOT_READ" \
+            --arg probed "$PREFLIGHT_REPO" --arg probe "$PREFLIGHT" \
+            '.repos_with_unknown_alert_counts = $n
+             | .dependabot_read = ($d + {preflight: {repo: $probed, result: $probe}})' \
+            "$REPORT_FILE" > "${REPORT_FILE}.tmp"
           mv "${REPORT_FILE}.tmp" "$REPORT_FILE"
+
+          PREFLIGHT_FAILURE=""
+          if [ "$PREFLIGHT" = "forbidden" ]; then
+            PREFLIGHT_FAILURE=$(health_preflight_failure_message "$PREFLIGHT_REPO" "$DEPENDABOT_READ")
+          fi
+          echo "preflight_failure=$PREFLIGHT_FAILURE" >> "$GITHUB_OUTPUT"
 
           # Outputs — an unknown alert count is not a clean result.
           HAS_FINDINGS="false"
@@ -296,8 +319,22 @@ jobs:
             echo "- **⚠️ Repos with unreadable alert counts:** $UNKNOWN_REPOS (reported as unknown, not 0 — check ORG_SCORECARD_TOKEN scopes and rate limits)" >> "$GITHUB_STEP_SUMMARY"
             jq -r '.repos[] | select(.security.unknown_counts | length > 0) | "  - `\(.name)`: \(.security.unknown_counts | join(", "))"' "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "- **Dependabot alerts preflight:** \`$PREFLIGHT\` on \`${PREFLIGHT_REPO:-no repo}\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PREFLIGHT_FAILURE" ]; then
+            echo "- **❌ $PREFLIGHT_FAILURE**" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           rm -f "$REPORT_FILE"
+
+      # The preflight's 403 fails the survey here, after `collect` has set the
+      # report output, so `analyze` still runs on what was collected (#1616).
+      - name: Fail on Dependabot alerts preflight 403
+        if: steps.collect.outputs.preflight_failure != ''
+        env:
+          PREFLIGHT_FAILURE: ${{ steps.collect.outputs.preflight_failure }}
+        run: |
+          echo "::error title=Dependabot alerts unreadable::${PREFLIGHT_FAILURE}"
+          exit 1
 
   # -----------------------------------------------------------------------
   # Job 3: Combined analysis — Claude reviews both datasets
@@ -313,7 +350,15 @@ jobs:
     # parentheses). `always()` still lets the job run when one of the two jobs
     # above failed: GitHub looks for a status-check function anywhere in the
     # expression, not only at its start.
-    if: vars.AGENTS_PAUSED != 'true' && always() && (needs.audit.result == 'success' || needs.health-survey.result == 'success')
+    # Partial input (#1616): either job ending in `success` or `failure` is
+    # enough. A survey failed by its Dependabot preflight still set its report
+    # output; a failed audit leaves the survey to analyse and the prompt names
+    # the audit input as missing. Both skipped or cancelled: nothing to
+    # analyse. Mirrored by fleet-pause.bats `BEFORE`.
+    if: >-
+      vars.AGENTS_PAUSED != 'true' && always()
+      && (needs.audit.result == 'success' || needs.audit.result == 'failure'
+      || needs.health-survey.result == 'success' || needs.health-survey.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -324,6 +369,9 @@ jobs:
       - name: Checkout .github repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Required (#1616): no continue-on-error. When the audit succeeded its
+      # report must be here; a failed download fails analyze instead of letting
+      # the model read a missing findings.json as "no findings".
       - name: Download compliance audit report
         if: needs.audit.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -331,8 +379,10 @@ jobs:
           name: compliance-report
           path: ${{ runner.temp }}/compliance-report
 
+      # On the output, not the result: a survey failed by its Dependabot
+      # preflight still produced a report (#1616).
       - name: Write health survey report
-        if: needs.health-survey.result == 'success'
+        if: needs.health-survey.outputs.report != ''
         run: |
           cat <<'REPORT_EOF' > ${{ runner.temp }}/health-survey.json
           ${{ needs.health-survey.outputs.report }}
@@ -374,6 +424,17 @@ jobs:
             - Report JSON: ${{ runner.temp }}/health-survey.json
             - Covers: CI run failures, security alerts (Dependabot/secret/code scanning), PR staleness, branch protection, workflow inventory
             - Repos with unreadable alert counts: `repos_with_unknown_alert_counts` in the report
+            - Dependabot read figures: `dependabot_read` in the report — scanned / unreadable /
+              readable repo counts and `unreadable_repos`, computed from the per-repo results, plus
+              the one-repo `preflight` probe (`forbidden` = HTTP 403 on that repo). Quote these
+              figures; never describe a 403 on the probed repo as "every repo".
+
+            ### Missing inputs
+            - Audit job result: `${{ needs.audit.result }}`; health survey job result: `${{ needs.health-survey.result }}`
+            - If a data file above is missing or a job result is not `success`, that input is partial
+              or absent — never read it as "no findings". Name the missing input and the job result in
+              the summary, and file ONE issue in `${{ github.repository }}` (deduplicated) titled
+              `fix: compliance audit input missing — <input>` linking this run.
             - **Unknown is not zero.** A security count of `null` with its `*_read_error` flag `true`
               (listed in that repo's `security.unknown_counts`) means the alert read failed — token
               permission, rate limit or API error. Never treat such a repo as having no alerts and
