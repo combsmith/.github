@@ -192,3 +192,122 @@ _count() {
   run _ha "health_findings_score 0 '$sec' 0 false"
   [ "$output" = "5" ]
 }
+
+# ── health_dependabot_preflight (stub gh, #1616) ────────────────────────────
+# One probe of one repository's Dependabot alerts before the survey loop. A
+# permission 403 is reported against the repository probed, never the fleet.
+_preflight() {
+  run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c "set -euo pipefail; source '$LIB'; health_dependabot_preflight $*"
+}
+
+@test "preflight: a readable alert list → ok, one probe of the named repo, no message" {
+  export GH_STDOUT='[{"number":1}]'
+  _preflight combsmith/alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "ok" ]
+  [ -z "$stderr" ]
+  [ "$(wc -l < "$GH_LOG")" -eq 1 ]
+  grep -qF -- "api repos/combsmith/alpha/dependabot/alerts?state=open&per_page=1" "$GH_LOG"
+}
+
+@test "preflight: a permission 403 → forbidden, with an ::error:: that names the probed repo" {
+  export GH_RC=1 GH_STDOUT='{"message":"Resource not accessible by integration","status":"403"}' \
+    GH_STDERR='gh: Resource not accessible by integration (HTTP 403)'
+  _preflight combsmith/alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "forbidden" ]
+  [[ "$stderr" == "::error"*"combsmith/alpha"* ]]
+  [[ "$stderr" == *"HTTP 403"* ]]
+  [[ "$stderr" != *"every repo"* ]]
+}
+
+@test "preflight: a long 403 whose HTTP status is past 200 chars is still forbidden" {
+  pad=$(printf 'x%.0s' $(seq 1 300))
+  export GH_RC=1 GH_STDERR="gh: Forbidden: $pad (HTTP 403)"
+  _preflight combsmith/alpha
+  [ "$output" = "forbidden" ]
+  [[ "$stderr" == "::error"*"combsmith/alpha"* ]]
+}
+
+@test "preflight: Dependabot alerts disabled (403) → none, not forbidden" {
+  export GH_RC=1 GH_STDERR='gh: Dependabot alerts are disabled for this repository. (HTTP 403)'
+  _preflight combsmith/alpha
+  [ "$output" = "none" ]
+  [ -z "$stderr" ]
+}
+
+@test "preflight: a rate-limit 403 is an error, not a permission gap" {
+  export GH_RC=1 GH_STDERR='gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+  _preflight combsmith/alpha
+  [ "$status" -eq 0 ]
+  [ "$output" = "error" ]
+  [[ "$stderr" == "::warning::"*"combsmith/alpha"* ]]
+  [[ "$stderr" != *"::error"* ]]
+}
+
+@test "preflight: a 404 or 5xx is an error naming the repo" {
+  export GH_RC=1 GH_STDERR='gh: Not Found (HTTP 404)'
+  _preflight combsmith/alpha
+  [ "$output" = "error" ]
+  [[ "$stderr" == "::warning::"*"combsmith/alpha"* ]]
+  export GH_STDERR='gh: Bad Gateway (HTTP 502)'
+  _preflight combsmith/alpha
+  [ "$output" = "error" ]
+}
+
+# ── health_dependabot_read_summary / health_preflight_failure_message ───────
+# The fleet-wide figures come from the per-repository results collected, so a
+# 403 on one repository cannot be reported as "every repo unknown".
+_report() {
+  # _report <full_name>=<dependabot count|null> ...
+  local entries=() pair name count
+  for pair in "$@"; do
+    name="${pair%%=*}"; count="${pair#*=}"
+    entries+=("$(jq -cn --arg n "$name" --argjson sec "$(_ha "health_security_json $count 0 0")" \
+      '{full_name: $n, security: $sec}')")
+  done
+  printf '%s\n' "${entries[@]}" | jq -cs '{repos: .}'
+}
+
+@test "read_summary: counts readable and unreadable repos from the collected results" {
+  report=$(_report combsmith/alpha=null combsmith/beta=4 combsmith/gamma=0)
+  run _ha "health_dependabot_read_summary '$report'"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"scanned":3,"unreadable":1,"readable":2,"unreadable_repos":["combsmith/alpha"]}' ]
+}
+
+@test "read_summary: an empty report is 0 of 0" {
+  run _ha "health_dependabot_read_summary '{\"repos\":[]}'"
+  [ "$output" = '{"scanned":0,"unreadable":0,"readable":0,"unreadable_repos":[]}' ]
+}
+
+@test "failure message: a 403 on one repo while another read a number says 1 of 2, never every repo" {
+  report=$(_report combsmith/alpha=null combsmith/beta=4)
+  summary=$(_ha "health_dependabot_read_summary '$report'")
+  run _ha "health_preflight_failure_message combsmith/alpha '$summary'"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [[ "$output" == *"combsmith/alpha"* ]]
+  [[ "$output" == *"unreadable in 1 of 2 scanned repos"* ]]
+  [[ "$output" == *"readable in 1"* ]]
+  [[ "$output" != *"combsmith/beta"* ]]
+  [[ "$output" != *"every"* ]]
+  [[ "$output" != *"all "* ]]
+}
+
+@test "failure message: the figures follow the collected results, not the probe" {
+  # The probe was refused but the later per-repo read of the same repo worked:
+  # the message must not claim any repo is unreadable.
+  report=$(_report combsmith/alpha=2 combsmith/beta=4)
+  summary=$(_ha "health_dependabot_read_summary '$report'")
+  run _ha "health_preflight_failure_message combsmith/alpha '$summary'"
+  [[ "$output" == *"combsmith/alpha"* ]]
+  [[ "$output" == *"unreadable in 0 of 2 scanned repos"* ]]
+}
+
+@test "failure message: lists every unreadable repo when all reads failed" {
+  report=$(_report combsmith/alpha=null combsmith/beta=null)
+  summary=$(_ha "health_dependabot_read_summary '$report'")
+  run _ha "health_preflight_failure_message combsmith/alpha '$summary'"
+  [[ "$output" == *"unreadable in 2 of 2 scanned repos (combsmith/alpha, combsmith/beta)"* ]]
+}

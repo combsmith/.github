@@ -28,9 +28,13 @@ load '../helpers/fleet-pause'
 REAL_WF="${FP_REPO_ROOT}/.github/workflows/compliance-audit-and-improvement.yml"
 WF="$REAL_WF"
 
-# The condition `analyze` had before the gate. Everything after the gate must
-# still be exactly this, or an unset variable no longer means "as before".
-BEFORE="always() && (needs.audit.result == 'success' || needs.health-survey.result == 'success')"
+# The condition after the gate. An unset variable must mean exactly this.
+# `analyze` runs on partial input (#1616): either job ending in `success` or
+# `failure` is enough (a survey failed by its Dependabot preflight still set
+# its report output). Skipped or cancelled on both sides means there is
+# nothing to analyse.
+BEFORE="always() && (needs.audit.result == 'success' || needs.audit.result == 'failure'"
+BEFORE+=" || needs.health-survey.result == 'success' || needs.health-survey.result == 'failure')"
 
 setup() { fp_setup; }
 
@@ -89,19 +93,36 @@ setup() { fp_setup; }
   done
 }
 
-# ── the dependencies: one success is enough, and no result beats the pause ───
+# ── the dependencies: one job with output is enough, no result beats the pause
 
-@test "dependencies: not paused, analyze runs when at least one of audit and health-survey succeeded" {
+# produced <result> — a job that ended this way produced output for analyze.
+produced() { [ "$1" = success ] || [ "$1" = failure ]; }
+
+@test "dependencies: not paused, analyze runs when at least one of audit and health-survey produced output" {
   local audit survey want value
   for audit in success failure cancelled skipped; do
     for survey in success failure cancelled skipped; do
       load_table "audit=$audit" "health-survey=$survey"
-      if [ "$audit" = success ] || [ "$survey" = success ]; then want=runs; else want=skipped; fi
+      if produced "$audit" || produced "$survey"; then want=runs; else want=skipped; fi
       for value in unset false; do
         [ "$(outcome analyze "$value")" = "$want" ] || {
           echo "audit=$audit health-survey=$survey AGENTS_PAUSED=$value: $(outcome analyze "$value"), want $want"; return 1; }
       done
     done
+  done
+}
+
+@test "dependencies: analyze still runs after one job failed, and is skipped when both were skipped" {
+  local value
+  for value in unset false; do
+    load_table audit=failure health-survey=success
+    [ "$(outcome analyze "$value")" = "runs" ] || { echo "audit failed: analyze skipped"; return 1; }
+    load_table audit=success health-survey=failure
+    [ "$(outcome analyze "$value")" = "runs" ] || { echo "survey failed: analyze skipped"; return 1; }
+    load_table audit=failure health-survey=failure
+    [ "$(outcome analyze "$value")" = "runs" ] || { echo "both failed: analyze skipped"; return 1; }
+    load_table audit=skipped health-survey=skipped
+    [ "$(outcome analyze "$value")" = "skipped" ] || { echo "both skipped: analyze ran"; return 1; }
   done
 }
 
