@@ -81,3 +81,35 @@ jobs:
 
       - name: bats
         run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/scripts/codeql-gate/ test/workflows/codeql/
+
+      # #1689 AC 5: every github/codeql-action pin in the reusable and its live
+      # fixture must be the commit its `# vX.Y.Z` release tag resolves to on
+      # GitHub, so the comment Dependabot reads tells the truth. A pin with no
+      # release-tag comment (e.g. a codeql-bundle tag) fails closed. Exercised
+      # against a fake gh by test/workflows/codeql/codeql-workflows.bats.
+      - name: Verify the codeql-action pin against its release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pins="$(grep -hE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/' \
+            .github/workflows/codeql-reusable.yml .github/workflows/codeql-trusted-owner-tests.yml)"
+          [ -n "${pins}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
+          checked=""
+          while IFS= read -r line; do
+            if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+              echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
+              exit 1
+            fi
+            sha="${BASH_REMATCH[1]}"
+            tag="${BASH_REMATCH[2]}"
+            case " ${checked} " in *" ${sha}@${tag} "*) continue ;; esac
+            tag_commit="$(gh api "repos/github/codeql-action/commits/${tag}" --jq .sha)"
+            pinned_commit="$(gh api "repos/github/codeql-action/commits/${sha}" --jq .sha)"
+            if [ "${tag_commit}" != "${sha}" ] || [ "${pinned_commit}" != "${sha}" ]; then
+              echo "::error::github/codeql-action@${sha} is annotated ${tag}, but ${tag} resolves to ${tag_commit}"
+              exit 1
+            fi
+            echo "github/codeql-action ${tag} = ${sha} (verified)"
+            checked="${checked} ${sha}@${tag}"
+          done <<< "${pins}"
