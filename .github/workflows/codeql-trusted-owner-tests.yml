@@ -81,14 +81,14 @@ jobs:
         run: bash .codeql-tooling/scripts/codeql-install-model-pack.sh .codeql-tooling "${GITHUB_WORKSPACE}"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: actions
           build-mode: none
           config-file: ./.codeql-tooling/standards/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /fixture:${{ matrix.pack }}
           upload: never
