@@ -19,7 +19,8 @@ set -euo pipefail
 #
 # A result is dropped only when all three hold:
 #   1. its rule id is `actions/unpinned-tag`;
-#   2. the line it flags, read from SOURCE_ROOT, is a `uses:` whose owner is ORG;
+#   2. the line it flags, read from SOURCE_ROOT, is a `uses:` whose owner is ORG
+#      and whose ref is an ADR-0002 channel tag, <name>/v<MAJOR>-<tier>;
 #   3. its message ends by naming a ref under 'ORG/'.
 # The line is the evidence; the message must agree, so neither a workflow name
 # nor a moved region can hide a third-party action. A result that cannot be read
@@ -57,16 +58,23 @@ uses_ref_on_line() {
   fi
 }
 
-# is_org_ref REF — 0 when REF is ORG/<repo>[/<path>]@<ref>, with <repo> a plain
-# repository name (not . or ..); the owner is matched without case, as GitHub
-# resolves it.
+# is_org_ref REF — 0 when REF is ORG/<repo>[/<path>]@<name>/v<MAJOR>-<tier>,
+# with <repo> a plain repository name (not . or ..) and the ref an ADR-0002
+# channel tag (<tier> is stable, next or ring<N>), the same form
+# emit-standard-file.sh enforces on caller stubs. The owner is matched without
+# case, as GitHub resolves it. Any other ref on an org repo — @main, a bare tier
+# such as @<name>/stable, a bare major such as @v3, a branch — is not covered by
+# the pinning exception, so its result is kept (#1689; solution-architect
+# advisory on #1690).
 is_org_ref() {
-  local ref="$1" owner rest repo
+  local ref="$1" owner rest repo tag
   [[ "$ref" == */*@?* ]] || return 1
   owner="${ref%%/*}"
   rest="${ref#*/}"
   repo="${rest%%[/@]*}"
+  tag="${ref#*@}"
   [[ -n "$owner" && "$repo" =~ ^[A-Za-z0-9._-]+$ && "$repo" != "." && "$repo" != ".." ]] || return 1
+  [[ "$tag" =~ ^[a-z0-9-]+/v[0-9]+-(stable|next|ring[0-9]+)$ ]] || return 1
   [[ "${owner,,}" == "${ORG,,}" ]]
 }
 
