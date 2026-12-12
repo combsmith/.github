@@ -3567,7 +3567,7 @@ Then the manual steps: grant the repo access to the \`INITIATIVES_APP_ID\` / \`I
 
 For missing baseline files:
 - **CODEOWNERS:** Copy \`https://raw.githubusercontent.com/combsmith/repo-template/main/.github/CODEOWNERS\` into \`.github/CODEOWNERS\` via a PR on the target repo. This baseline file is verified by bootstrap (step 5) and is the trigger for \`missing-codeowners\` findings; it cannot be repaired by a standards workflow sync.
-- **Workflow files:** Land standard workflow templates through the standards sync by copying them verbatim from \`standards/workflows/\` following the instructions in the \`standards-sync\` finding, then merge the resulting PR."
+- **Workflow files:** Land standard workflow templates through the standards sync by running \`scripts/deploy-standard-workflows.sh --repo ${repo} --dry-run\` to preview, then without \`--dry-run\` to open the \`standards-sync\` PR (templates are copied verbatim from \`standards/workflows/\`), then merge the resulting PR."
       ;;
     labels)
       remediation_steps="Run \`scripts/apply-repo-settings.sh ${repo}\` — it applies standard labels alongside settings:
