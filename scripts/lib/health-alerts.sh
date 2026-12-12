@@ -292,7 +292,8 @@ health_branch_protection_json() {
             or any(($r // [])[]; .type == "pull_request")),
          enforce_admins: (if $c.enforce_admins != null then $c.enforce_admins else null end),
          rule_types: ([($r // [])[].type] | unique)}
-      elif $r == null then {configured: null, error: "unreadable"}
+      elif ($c == null and $r == null) then {configured: null, error: "unreadable"}
+      elif ($c != null and $r == null) then {configured: null, error: "unreadable"}
       else {configured: false, error: "not configured"}
       end'
 }
