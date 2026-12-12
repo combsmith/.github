@@ -1548,7 +1548,8 @@ check_legacy_rulesets() {
   declare -A rs_cache=()         # rs_id -> full JSON (only default-branch ones)
   declare -A rs_name_cache=()    # rs_id -> name
   declare -A rs_org_cache=()     # rs_id -> "true" for an org ruleset
-  local rs_id rs targets rs_name
+  local rs_id rs targets rs_name cq_outgoing="$CODEQL_REUSABLE_RULESET_NAME"
+  codeql_reusable_ruleset "$repo" && cq_outgoing="code-quality"
   for rs_id in $ids; do
     rs=$(_fetch_ruleset "$repo" "$rs_id" "$rulesets_json")
     [[ -z "$rs" ]] && continue
@@ -1563,6 +1564,12 @@ check_legacy_rulesets() {
     # Only an actively enforced ruleset counts as replacement coverage: a
     # disabled or evaluate-only one gates nothing, so deleting a legacy ruleset
     # on its strength would drop the only real enforcement.
+    # The repo's other code-quality ruleset (the variant on an unlisted repo,
+    # code-quality on a listed one) is outgoing: the next apply deletes it, so
+    # it is never replacement coverage (#1706). An org ruleset of that name is.
+    if [[ "$rs_name" = "$cq_outgoing" && "${rs_org_cache[$rs_id]}" != "true" ]]; then
+      continue
+    fi
     if { [[ " ${SANCTIONED_RULESETS[*]} " == *" $rs_name "* ]] || [[ "${rs_org_cache[$rs_id]}" = "true" ]]; } \
       && jq -e '(.enforcement // "active") == "active"' >/dev/null 2>&1 <<< "$rs"; then
       local ctx

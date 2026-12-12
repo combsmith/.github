@@ -396,3 +396,27 @@ _audit_listed() {
   [ "$(grep -c '^legacy-ruleset' <<< "$(_checks "$output")")" -eq 0 ] || { _checks "$output"; return 1; }
   [ "$(grep -cx 'missing-code-quality' <<< "$(_checks "$output")")" -eq 0 ] || { _checks "$output"; return 1; }
 }
+
+@test "a stale repo-level variant on an unlisted repo is not replacement coverage for a legacy ruleset" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 104 Repository "$SRC/code-quality-codeql-reusable.json" 'del(.conditions.repository_name)'
+  _rs 130 Repository - '.name = "main" | .target = "branch" | .enforcement = "active"
+    | .conditions = {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}
+    | .rules = [{type: "required_status_checks", parameters: {required_status_checks: [{context: "CodeQL / CodeQL"}]}}]'
+  run _audit_listed "other-repo"
+  [ "$status" -eq 0 ]
+  d="$(jq -r '.[] | select(.check == "legacy-ruleset-main") | .detail' <<< "$output")"
+  [[ "$d" == *"Migrate before deleting"* ]]
+}
+
+@test "an active repo-level variant on a listed repo is replacement coverage for a legacy ruleset" {
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 104 Repository "$SRC/code-quality-codeql-reusable.json" 'del(.conditions.repository_name)'
+  _rs 130 Repository - '.name = "main" | .target = "branch" | .enforcement = "active"
+    | .conditions = {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}}
+    | .rules = [{type: "required_status_checks", parameters: {required_status_checks: [{context: "CodeQL / CodeQL"}]}}]'
+  run _audit_listed "demo-repo"
+  [ "$status" -eq 0 ]
+  d="$(jq -r '.[] | select(.check == "legacy-ruleset-main") | .detail' <<< "$output")"
+  [[ "$d" == *"safe to delete"* ]]
+}
