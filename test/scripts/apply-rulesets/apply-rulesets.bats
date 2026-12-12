@@ -1314,7 +1314,8 @@ _bodies() { grep '^{' "$CALLS"; }
   export WRITE_FAIL_NAME="code-quality"
   run _apply_listed "" --org "$_VARIANT"
   [ "$status" -ne 0 ]
-  ! grep -q 'method DELETE' "$CALLS"
+  grep -q 'method PUT orgs/combsmith/rulesets/11' "$GH_LOG"
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }
 
 @test "apply --repo: the variant takes a stricter threshold from the code-quality copy it replaces" {

@@ -102,7 +102,8 @@ entry must be a CodeQL stub consumer. The applier keeps the two rulesets apart:
   makes them the variant's `repository_name.include` (`org_cq_targeting`). The JSON
   files stay static, so the list is the only place a repo is named. With an empty
   list, the variant is skipped and `code-quality` is sent exactly as the file. Apply
-  the two together (the applier warns if you name only one):
+  the two together. Naming either one applies both when the list is nonempty (the
+  applier adds the other and says so):
 
   ```bash
   GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality code-quality-codeql-reusable

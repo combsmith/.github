@@ -869,8 +869,9 @@ the whole way (removing the stub first would leave the removal PR without the
    the org variant does **not** remove a repo-level copy: run
    `apply-rulesets.sh --repo combsmith/<repo>` explicitly to delete a leftover
    repo-level `code-quality-codeql-reusable`.
-3. Turn default setup back on, then open the PR that removes the stub and removes the
-   repo from `CODEQL_ADVANCED_EXCEPTIONS` (otherwise the audit still validates
+3. Turn default setup back on, then open two PRs and merge them together: one in the
+   consumer repo that removes the stub, and one in `combsmith/.github` that removes
+   the repo from `CODEQL_ADVANCED_EXCEPTIONS` (otherwise the audit still validates
    advanced setup and reports the missing stub). It merges normally against
    `CodeQL`, which default setup reports.
 

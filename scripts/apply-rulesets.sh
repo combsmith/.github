@@ -880,7 +880,15 @@ apply_org() {
   # Narrow the variant once code-quality covers the outgoing repos; if the
   # code-quality write failed they stay on the variant (still covered).
   if [[ -n "$vfile" && "$leaving" != "[]" && "$variant_failed" = false && "$cq_ok" = true ]]; then
-    apply_org_one "$vfile" || rc=1
+    if apply_org_one "$vfile"; then
+      # The narrowing write can itself interleave with another owner run, so the
+      # coverage check runs again on the end state (outgoing repos included).
+      if [[ "$DRY_RUN" != "true" ]]; then
+        org_restore_coverage "$listed" "$leaving" || rc=1
+      fi
+    else
+      rc=1
+    fi
   fi
   return "$rc"
 }
