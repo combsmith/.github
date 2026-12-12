@@ -150,6 +150,19 @@ $ DRY_RUN=true bash scripts/bootstrap-new-repo.sh --codeql default combsmith/acm
   [dry-run] would open a PR removing the inherited .github/workflows/codeql.yml from combsmith/acme-service (opted out: default setup)
 ```
 
+## Detecting a repo that skipped the bootstrap (#1724)
+
+A repo created or moved outside the template + `bootstrap-new-repo.sh` path shows up
+in the compliance audit as many unrelated findings that all have one cause. When a
+repo reports `allow_auto_merge`, `delete_branch_on_merge` **and** `missing-codeowners`
+in the same run (the settings the bootstrap always applies, plus the CODEOWNERS the
+template seeds), `check_bootstrap_signature()` in `scripts/compliance-audit.sh` adds
+one root-cause finding, `bootstrap/not-bootstrapped` (error). That finding is routed to
+`dev-lead:hands-off`, because the fix needs an org-admin PAT. Its issue body has the
+`DRY_RUN=true` and real bootstrap commands and the manual steps from
+[AGENTS.md → Creating a new repository](../../AGENTS.md#creating-a-new-repository).
+Before bootstrapping, confirm the repo is live; archive it if it is not.
+
 ## AC #1 — cross-repo checklist cutover (combsmith/.github)
 
 The two onboarding checklists live in **`combsmith/.github`**, not in this
