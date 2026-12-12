@@ -198,18 +198,25 @@ jobs:
             echo "::group::Health survey: $FULL_REPO"
 
             # ── Workflow run failures (last 7 days) ──
-            FAILED_RUNS=$(gh run list --repo "$FULL_REPO" --limit 50 \
+            READ_ERRORS='[]'
+            if ! FAILED_RUNS=$(gh run list --repo "$FULL_REPO" --limit 50 \
               --json name,status,conclusion,createdAt,event,url \
-              -q '[.[] | select(.conclusion == "failure")]' 2>/dev/null || echo '[]')
+              -q '[.[] | select(.conclusion == "failure")]' 2>/dev/null); then
+              FAILED_RUNS='[]'
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["workflow_runs"]')
+            fi
             FAILED_COUNT=$(echo "$FAILED_RUNS" | jq 'length')
 
             # Deduplicate — latest failure per workflow
             UNIQUE_FAILURES=$(echo "$FAILED_RUNS" | jq -c '[group_by(.name)[] | sort_by(.createdAt) | last]')
 
             # ── Open PR health ──
-            OPEN_PRS=$(gh pr list --repo "$FULL_REPO" --state open \
+            if ! OPEN_PRS=$(gh pr list --repo "$FULL_REPO" --state open \
               --json number,title,author,isDraft,updatedAt,url,createdAt \
-              -q '.' 2>/dev/null || echo '[]')
+              -q '.' 2>/dev/null); then
+              OPEN_PRS='[]'
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["open_prs"]')
+            fi
             PR_COUNT=$(echo "$OPEN_PRS" | jq 'length')
 
             # Stale PRs (no update in 7+ days)
@@ -229,7 +236,8 @@ jobs:
             fi
 
             # ── Branch protection status ──
-            if BP_RAW=$(gh api "repos/$FULL_REPO/branches/main/protection" 2>/dev/null); then
+            BP_ERR_FILE=$(mktemp)
+            if BP_RAW=$(gh api "repos/$FULL_REPO/branches/main/protection" 2>"$BP_ERR_FILE"); then
               BRANCH_PROTECTION=$(echo "$BP_RAW" | jq -c '{
                 required_status_checks: (.required_status_checks.contexts // []),
                 enforce_admins: .enforce_admins.enabled,
@@ -237,17 +245,27 @@ jobs:
               }')
             else
               BRANCH_PROTECTION='{"error":"not configured"}'
+              # A 404 means "not configured"; any other failure is an unreadable
+              # read and must mark the survey partial (#1719).
+              if ! grep -q 'HTTP 404' "$BP_ERR_FILE"; then
+                READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
+              fi
             fi
+            rm -f "$BP_ERR_FILE"
 
             # ── Workflow inventory ──
             if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
               WORKFLOWS=$(echo "$WF_RAW" | jq -c '[.workflows[] | {name:.name,state:.state,path:.path}]')
             else
               WORKFLOWS='[]'
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["workflow_inventory"]')
             fi
 
             # ── Open issue summary ──
-            TOTAL_OPEN_ISSUES=$(gh issue list --repo "$FULL_REPO" --state open --json number -q 'length' 2>/dev/null || echo '0')
+            if ! TOTAL_OPEN_ISSUES=$(gh issue list --repo "$FULL_REPO" --state open --json number -q 'length' 2>/dev/null); then
+              TOTAL_OPEN_ISSUES=0
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["open_issues"]')
+            fi
 
             # ── Finding score (weighted) ──
             NO_BRANCH_PROTECTION=false
@@ -268,6 +286,7 @@ jobs:
               --argjson workflows "$WORKFLOWS" \
               --argjson open_issues "$TOTAL_OPEN_ISSUES" \
               --argjson score "$FINDINGS" \
+              --argjson read_errors "$READ_ERRORS" \
               '{
                 name: $name,
                 full_name: $full_name,
@@ -277,7 +296,8 @@ jobs:
                 branch_protection: $protection,
                 workflows: $workflows,
                 issues: {total_open: $open_issues},
-                finding_score: $score
+                finding_score: $score,
+                read_errors: $read_errors
               }')
             jq --argjson repo "$REPO_JSON" '.repos += [$repo]' "$REPORT_FILE" > "${REPORT_FILE}.tmp"
             mv "${REPORT_FILE}.tmp" "$REPORT_FILE"
@@ -300,6 +320,14 @@ jobs:
           fi
           echo "preflight_failure=$PREFLIGHT_FAILURE" >> "$GITHUB_OUTPUT"
 
+          # Completeness (#1719): the report says itself whether it is partial
+          # and why (`errors`), including the 403 that fails this job below.
+          SURVEY_STATUS=$(health_survey_status "$(cat "$REPORT_FILE")" \
+            "$PREFLIGHT" "$PREFLIGHT_REPO" "$PREFLIGHT_FAILURE")
+          jq --argjson s "$SURVEY_STATUS" '.partial = $s.partial | .errors = $s.errors' \
+            "$REPORT_FILE" > "${REPORT_FILE}.tmp"
+          mv "${REPORT_FILE}.tmp" "$REPORT_FILE"
+
           # Outputs — an unknown alert count is not a clean result.
           HAS_FINDINGS="false"
           [ "$TOTAL_FINDINGS" -gt 0 ] && HAS_FINDINGS="true"
@@ -315,6 +343,7 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repos scanned:** $(echo "$REPOS" | wc -w | tr -d ' ')" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Total finding score:** $TOTAL_FINDINGS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Report partial:** $(jq -r .partial "$REPORT_FILE") ($(jq -r '.errors | length' "$REPORT_FILE") error(s) recorded in \`errors\`)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$UNKNOWN_REPOS" -gt 0 ]; then
             echo "- **⚠️ Repos with unreadable alert counts:** $UNKNOWN_REPOS (reported as unknown, not 0 — check ORG_SCORECARD_TOKEN scopes and rate limits)" >> "$GITHUB_STEP_SUMMARY"
             jq -r '.repos[] | select(.security.unknown_counts | length > 0) | "  - `\(.name)`: \(.security.unknown_counts | join(", "))"' "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
@@ -428,6 +457,10 @@ jobs:
               readable repo counts and `unreadable_repos`, computed from the per-repo results, plus
               the one-repo `preflight` probe (`forbidden` = HTTP 403 on that repo). Quote these
               figures; never describe a 403 on the probed repo as "every repo".
+            - Completeness: `partial` in the report is `true` when any read failed, and `errors` lists
+              why — `source`, `message`, `fails_job` (and the failing `step` when the error is what
+              failed the survey job). Quote `errors` when naming why the survey input is partial;
+              do not infer the cause from the job result.
 
             ### Missing inputs
             - Audit job result: `${{ needs.audit.result }}`; health survey job result: `${{ needs.health-survey.result }}`
