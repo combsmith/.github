@@ -212,6 +212,10 @@ HEALTH_PREFLIGHT_FAIL_STEP="Fail on Dependabot alerts preflight 403"
 #                            the failing `step`) or `error`; has repo, result.
 #     security_alert_reads — repos whose alert counts are unknown (null), with
 #                            the unknown counts per repo.
+#     telemetry_reads      — repos where a non-security read (workflow runs,
+#                            open PRs, branch protection other than 404,
+#                            workflow inventory, issues) failed; per-repo
+#                            `read_errors` lists which.
 health_survey_status() {
   printf '%s' "$1" | jq -c --arg probe "$2" --arg repo "$3" --arg msg "$4" \
     --arg step "$HEALTH_PREFLIGHT_FAIL_STEP" '
@@ -232,6 +236,11 @@ health_survey_status() {
            {source: "security_alert_reads", fails_job: false,
             message: "Security alert counts unreadable (null, not 0) in \($unknown | length) of \((.repos // []) | length) scanned repos",
             repos: $unknown}
+         else empty end,
+         if ($reads | length) > 0 then
+           {source: "telemetry_reads", fails_job: false,
+            message: "Telemetry reads failed (reported as empty/zero/not configured, not as clean) in \($reads | length) of \((.repos // []) | length) scanned repos",
+            repos: $reads}
          else empty end ]) as $errors
     | {partial: (($errors | length) > 0), errors: $errors}'
 }

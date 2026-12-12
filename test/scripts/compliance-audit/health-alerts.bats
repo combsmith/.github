@@ -331,6 +331,15 @@ _report() {
   [ "$output" = '{"partial":false,"errors":[]}' ]
 }
 
+@test "survey status: a failed non-security read marks the report partial" {
+  report='{"repos":[{"full_name":"combsmith/alpha","security":{"unknown_counts":[]},"read_errors":["open_prs","issues"]}]}'
+  run _ha "health_survey_status '$report' ok combsmith/alpha ''"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .partial <<< "$output")" = "true" ]
+  [ "$(jq -r '.errors[0].source' <<< "$output")" = "telemetry_reads" ]
+  [ "$(jq -r '.errors[0].repos[0].failed | length' <<< "$output")" = "2" ]
+}
+
 @test "survey status: a preflight 403 is partial and records why the job fails" {
   report=$(_report combsmith/alpha=null combsmith/beta=null)
   run _ha "health_survey_status '$report' forbidden combsmith/alpha 'grant the token'"

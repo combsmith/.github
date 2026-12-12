@@ -159,8 +159,10 @@ print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["health-survey
   grep -q '\.partial' <<< "$script"
   grep -q '\.errors' <<< "$script"
   # The status is merged before the report output is emitted.
-  [ "$(grep -n 'health_survey_status ' <<< "$script" | head -1 | cut -d: -f1)" -lt \
-    "$(grep -n 'echo "report<<REPORT_EOF"' <<< "$script" | cut -d: -f1)" ]
+  local status_line report_line
+  status_line="$(grep -n 'health_survey_status ' <<< "$script" | head -1 | cut -d: -f1)"
+  report_line="$(grep -n 'echo "report<<REPORT_EOF"' <<< "$script" | head -1 | cut -d: -f1)"
+  [ -n "$status_line" ] && [ -n "$report_line" ] && [ "$status_line" -lt "$report_line" ]
 }
 
 @test "survey report: the failing step name recorded in errors matches the workflow" {
