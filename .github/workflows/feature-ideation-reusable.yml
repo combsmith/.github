@@ -174,7 +174,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Checkout calling repository (first: the tooling checkout below must not be cleaned away)
+      - name: "Checkout calling repository (first: the tooling checkout below must not be cleaned away)"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
