@@ -817,6 +817,69 @@ check that first. There is no separate configuration to attach
 After the first analysis, confirm that the repo's open alerts were carried over
 under the same `/language:<id>` categories and not duplicated.
 
+**Adopting the reusable: the `code-quality-codeql-reusable` ruleset (#1706).** The
+stub runs the `CodeQL` gate inside the reusable workflow, so GitHub reports it as
+`CodeQL / CodeQL` (caller job / reusable job), not the `CodeQL` that `code-quality`
+requires. A repo that adopts the stub therefore gets
+[`standards/rulesets/code-quality-codeql-reusable.json`](rulesets/code-quality-codeql-reusable.json)
+instead of `code-quality`. The variant is identical to `code-quality.json` except for
+its name and that one required context. Its `code_scanning` rule (tool `CodeQL`) is
+the same. The adopting repos are listed once, in `CODEQL_REUSABLE_RULESET_REPOS` in
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). The list starts
+empty, and every entry must also be a stub consumer. `scripts/apply-rulesets.sh`
+reads it, so no repo gets both rulesets:
+
+| Mode | Listed repo | Any other repo |
+|---|---|---|
+| `--org` | added to `code-quality`'s `repository_name.exclude`; it is the variant's `repository_name.include` | `code-quality` only; with an empty list the variant is skipped and `code-quality` is sent as the file |
+| `--repo` / `--all` / `<repo>` | either name applies the variant; a leftover repo-level `code-quality` copy is deleted once the variant is in place | either name applies `code-quality`; a leftover repo-level variant copy is deleted |
+
+The compliance audit accepts the variant in place of `code-quality` only for a
+listed repo.
+
+Adopt a repo in this order:
+
+1. **Add the repo to `CODEQL_REUSABLE_RULESET_REPOS`** and merge the change.
+2. **Apply the rulesets.** An org owner runs both halves of the pair together,
+   because one moves the repo out and the other moves it in:
+
+   ```bash
+   GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run code-quality code-quality-codeql-reusable
+   GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org code-quality code-quality-codeql-reusable
+   ```
+
+   The dry run prints each ruleset's new targeting. The CI tokens cannot write
+   org rulesets, so this step is manual. Then run
+   `apply-rulesets.sh --repo combsmith/<repo> --dry-run` to see what the repo mode
+   would change: it deletes a leftover repo-level `code-quality` copy and moves any
+   declared checks to `repo-required-checks`. Run it without `--dry-run` to apply.
+3. **Switch default setup to `not-configured`**
+   (`gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured`),
+   then **merge the stub PR** (the sweep above). The stub PR is the first run that
+   reports `CodeQL / CodeQL`, so it can pass the variant's required check.
+
+Between steps 2 and 3 the repo requires `CodeQL / CodeQL` and nothing reports it,
+so do them together. To back a repo out, keep a merge path and the scanning gate
+the whole way (removing the stub first would leave the removal PR without the
+`CodeQL / CodeQL` check the variant still requires):
+
+1. Remove the repo from `CODEQL_REUSABLE_RULESET_REPOS` (keep it in
+   `CODEQL_ADVANCED_EXCEPTIONS` for now) and merge that change.
+2. Re-run step 2 (`apply-rulesets.sh --org code-quality code-quality-codeql-reusable`).
+   `code-quality` covers the repo again, and once the list is empty the org-level
+   variant is deleted too, so nothing requires `CodeQL / CodeQL` any more. Deleting
+   the org variant does **not** remove a repo-level copy: run
+   `apply-rulesets.sh --repo combsmith/<repo>` explicitly to delete a leftover
+   repo-level `code-quality-codeql-reusable`.
+3. Turn default setup back on, then open two PRs and merge them together: one in the
+   consumer repo that removes the stub, and one in `combsmith/.github` that removes
+   the repo from `CODEQL_ADVANCED_EXCEPTIONS` (otherwise the audit still validates
+   advanced setup and reports the missing stub). It merges normally against
+   `CodeQL`, which default setup reports.
+
+If the variant is still active when the stub must go, the removal PR cannot merge
+without an organization-administrator bypass; prefer the order above.
+
 Every instruction elsewhere in this document to enable default setup or to
 delete `codeql.yml` applies to repos **not** on this list.
 
