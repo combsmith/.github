@@ -274,8 +274,8 @@ health_survey_status() {
 health_branch_protection_json() {
   local classic="${1:-null}" rules="${2:-null}"
   # A body that is not JSON (truncated, HTML) is treated as a failed read.
-  jq -e . >/dev/null 2>&1 <<< "$classic" || classic=null
-  jq -e . >/dev/null 2>&1 <<< "$rules" || rules=null
+  jq . >/dev/null 2>&1 <<< "$classic" || classic=null
+  jq . >/dev/null 2>&1 <<< "$rules" || rules=null
   jq -cn --argjson c "$classic" --argjson r "$rules" '
     (if ($c | type) == "object" and ($c | has("message") | not) then $c else null end) as $c
     | (if ($r | type) == "array" then $r else null end) as $r
@@ -290,7 +290,7 @@ health_branch_protection_json() {
             | unique),
          required_reviews: (($c.required_pull_request_reviews != null)
             or any(($r // [])[]; .type == "pull_request")),
-         enforce_admins: ($c.enforce_admins.enabled // null),
+         enforce_admins: (if $c.enforce_admins != null then $c.enforce_admins else null end),
          rule_types: ([($r // [])[].type] | unique)}
       elif $r == null then {configured: null, error: "unreadable"}
       else {configured: false, error: "not configured"}

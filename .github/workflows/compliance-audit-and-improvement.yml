@@ -238,13 +238,19 @@ jobs:
             # ── Branch protection status (#1720) ──
             # Classic protection AND effective rules (rulesets) on the repo's
             # default branch; `configured` is null when unreadable, never false.
-            DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>/dev/null || true)
-            DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
-            BRANCH_PROTECTION=$(health_branch_protection "$FULL_REPO" "$DEFAULT_BRANCH" \
-              | jq -c --arg b "$DEFAULT_BRANCH" '. + {branch: $b}')
+            # If default branch lookup fails, mark branch protection as unreadable
+            # instead of silently defaulting to 'main' (#1720, #2521).
+            if DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>/dev/null); then
+              BRANCH_PROTECTION=$(health_branch_protection "$FULL_REPO" "$DEFAULT_BRANCH" \
+                | jq -c --arg b "$DEFAULT_BRANCH" '. + {branch: $b}')
+            else
+              BRANCH_PROTECTION='{"configured":null,"error":"unreadable","branch":null}'
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
+            fi
             if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.configured')" = "null" ]; then
               # Unreadable protection marks the survey partial (#1719).
-              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
+              [ "$(echo "$READ_ERRORS" | jq -e '.[] | select(. == "branch_protection")' 2>/dev/null)" ] \
+                || READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
             fi
 
             # ── Workflow inventory ──

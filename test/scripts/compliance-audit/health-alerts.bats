@@ -384,7 +384,7 @@ RULES_ORG='[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id"
 {"type":"pull_request","parameters":{"required_approving_review_count":1},"ruleset_id":1},
 {"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"CI"},{"context":"CodeQL / CodeQL"}]},"ruleset_id":1},
 {"type":"code_scanning","ruleset_id":1}]'
-CLASSIC='{"required_status_checks":{"contexts":["CI","lint"]},"enforce_admins":{"enabled":true},"required_pull_request_reviews":{"required_approving_review_count":1}}'
+CLASSIC='{"required_status_checks":{"contexts":["CI","lint"]},"enforce_admins":true,"required_pull_request_reviews":{"required_approving_review_count":1}}'
 
 _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
 
@@ -407,6 +407,13 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$(jq -c .enforce_admins <<< "$output")" = "true" ]
   [ "$(jq -c .required_reviews <<< "$output")" = "true" ]
   [ "$(jq -c .rule_types <<< "$output")" = '[]' ]
+}
+
+@test "bp_json: classic with enforce_admins false preserves false (not null)" {
+  CLASSIC_NO_ADMIN='{"enforce_admins":false,"required_pull_request_reviews":{"required_approving_review_count":1}}'
+  run _bp "$CLASSIC_NO_ADMIN" "[]"
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .enforce_admins <<< "$output")" = "false" ]
 }
 
 @test "bp_json: classic + ruleset merges the required checks without duplicates" {
