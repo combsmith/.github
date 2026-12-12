@@ -559,7 +559,10 @@ collapse PR (copy verbatim, delete the five stubs in the same commit). The canar
 > file is necessary but **not** sufficient. The seed stub ships a `TODO:`/`Example:`
 > placeholder `project_context`; each adopting repo MUST replace it with a real
 > 3-5 sentence per-repo description before the weekly run does anything useful.
-> The audit raises a separate `feature-ideation-placeholder-context` **warning**
+> Until then a **scheduled** run skips with a `Feature ideation skipped` notice and
+> ends green, with no model call. A manual dispatch still fails at the reusable's
+> "Validate project_context is customised" step
+> ([#1721](https://github.com/combsmith/.github/issues/1721)). The audit raises a separate `feature-ideation-placeholder-context` **warning**
 > for any repo whose stub is still on the seed placeholder. See
 > [§9 Feature Ideation](#9-feature-ideation-feature-ideationyml--bmad-method-repos).
 

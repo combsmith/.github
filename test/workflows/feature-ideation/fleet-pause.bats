@@ -28,6 +28,11 @@ WF="${TT_REPO_ROOT}/.github/workflows/feature-ideation-reusable.yml"
 
 # The evaluator and the `pause`, `load_table` and `outcome` helpers are shared
 # with the other fleet-pause suites: test/workflows/helpers/fleet-pause.bash.
+# analyze is also skipped on a scheduled run with the placeholder
+# project_context (#1721). That output is tested in placeholder-schedule-skip.bats;
+# here it reads as on an ordinary run.
+export FP_KNOWN_OUTPUTS="gather-signals.skip_placeholder"
+
 setup() { fp_setup; }
 
 # ── the gate ─────────────────────────────────────────────────────────────────
