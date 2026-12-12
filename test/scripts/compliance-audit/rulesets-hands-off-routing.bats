@@ -185,3 +185,26 @@ _cif() {
   ' 2>/dev/null
   grep -q '^label create dev-lead:hands-off ' "$MOCK_ARGS_LOG"
 }
+
+# ── bootstrap category (issue #1724) ─────────────────────────────────────────
+# Re-running bootstrap-new-repo.sh needs an org-admin PAT, so a not-bootstrapped
+# finding is hands-off exactly like a rulesets finding.
+
+@test "#1724: new bootstrap finding is hands-off and its body carries the bootstrap commands" {
+  _cif broodly bootstrap not-bootstrapped error "never bootstrapped" "AGENTS.md#creating-a-new-repository"
+  local create_line
+  create_line="$(grep -m1 '^issue create' "$MOCK_ARGS_LOG")"
+  [[ "$create_line" == *"--label dev-lead:hands-off"* ]]
+  [[ "$create_line" != *"--label dev-lead "* ]]
+  # The multi-line body spans several log lines, so match against the whole log.
+  grep -qF 'DRY_RUN=true bash scripts/bootstrap-new-repo.sh combsmith/broodly' "$MOCK_ARGS_LOG"
+}
+
+@test "#1724: existing bootstrap finding swaps to hands-off, no dev-lead retrigger" {
+  _cif broodly bootstrap not-bootstrapped error "never bootstrapped" "AGENTS.md#creating-a-new-repository" 612
+  grep -q '^issue comment 612' "$MOCK_ARGS_LOG"
+  grep -q -- '--add-label dev-lead:hands-off' "$MOCK_ARGS_LOG"
+  [ ! -s "$MOCK_CLOSED_FILE" ]
+  run grep -q -- '-X POST' "$MOCK_ARGS_LOG"
+  [ "$status" -eq 1 ]
+}
