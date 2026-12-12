@@ -501,8 +501,8 @@ audit token the visibility it needs — both steps may be needed.
 Dependabot alerts with `ORG_SCORECARD_TOKEN`. That needs the same
 `security_events` scope on the classic PAT (or **Dependabot alerts: read** on a
 fine-grained token / GitHub App). Without it every Dependabot count is unknown
-and the survey's Dependabot alerts preflight fails the job with HTTP 403 (#1616,
-#1720). Verify after granting it:
+and the survey's Dependabot alerts preflight fails the job with HTTP 403 (see issues #1616 and #1720).
+Verify after granting it:
 
 ```bash
 gh api "repos/<owner>/<repo>/dependabot/alerts?per_page=1"   # 200, not 403
