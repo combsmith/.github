@@ -1410,3 +1410,24 @@ _sibling_setup() {
   [ "$status" -eq 0 ]
   if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }
+
+@test "apply --org: leaving repos pass when the live base already enforces the variant's stricter threshold" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL="{\"rules\":[$(_cs_rule all)]}"
+  export RULESET_DETAIL_12="{\"conditions\":{\"repository_name\":{\"include\":[\"alpha\",\"beta\"]}},\"rules\":[$(_cs_rule all)]}"
+  run _apply_listed "beta" --org code-quality "$_VARIANT"
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "code-quality")' >/dev/null
+}
+
+@test "apply --org: deleting the empty-list variant is refused when code-quality is weaker" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"},{"id":11,"name":"code-quality","source_type":"Organization"}]'
+  export RULESET_DETAIL="{\"rules\":[$(_cs_rule medium_or_higher)]}"
+  export RULESET_DETAIL_12="{\"rules\":[$(_cs_rule all)]}"
+  run _apply_listed "" --org code-quality
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not deleting"* ]]
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
+}

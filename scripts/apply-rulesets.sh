@@ -668,7 +668,9 @@ apply_org_one() {
     echo "::error::failed to resolve org ruleset ID for '${name}' in ${ORG}" >&2
     return "$id_rc"
   fi
-  org_guard_leaving "$name" "$payload" "$id" || return 1
+  # The leaving-repo guard runs on the payload that will actually be written
+  # (after the live floor is applied), so a stricter live base is not mistaken
+  # for a weaker one. Creates are guarded on the file's payload below.
   targeting="$(jq -r --argjson k "$REPO_TARGETING_KEYS" \
     '.conditions | to_entries | map(select(.key as $x | $k | index($x)) | "\(.key) \(.value | tojson)") | join("; ")' <<< "$payload")"
 
@@ -690,6 +692,7 @@ apply_org_one() {
       echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
       return 1
     }
+    org_guard_leaving "$name" "$floored" "$id" || { rm -f "$body"; return 1; }
     printf '%s\n' "$floored" > "$body" || {
       rm -f "$body"
       echo "::error::failed to build the payload for org ruleset '${name}' in ${ORG}" >&2
@@ -711,6 +714,7 @@ apply_org_one() {
       return 1
     }
   else
+    org_guard_leaving "$name" "$payload" "" || { rm -f "$body"; return 1; }
     echo "  create org ruleset '${name}' in ${ORG}"
     if [[ "$DRY_RUN" = "true" ]]; then
       echo "    [dry-run] POST orgs/${ORG}/rulesets"
@@ -735,12 +739,47 @@ apply_org_one() {
   return 0
 }
 
+# org_guard_variant_delete <variant_id> — succeed when deleting the live variant
+# cannot lower a code_scanning threshold: the variant's former members fall back to
+# the live code-quality org ruleset, so its thresholds must meet the variant's.
+# Otherwise refuse (nothing deleted; the variant keeps covering them). Fails closed
+# when either ruleset cannot be read.
+org_guard_variant_delete() {
+  local vid="$1" cid vl cl floor short
+  vl="$(gh api "orgs/${ORG}/rulesets/${vid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$vl" || {
+    echo "::error::cannot read the live '${CQ_VARIANT}' org ruleset (id ${vid}); not deleting it, so no stricter threshold is lost" >&2
+    return 1
+  }
+  floor="$(cs_floor_tools <(printf '%s' "$vl"))"
+  [[ -n "$floor" ]] || return 0
+  cid="$(org_ruleset_id_by_name "code-quality")" || return 1
+  [[ -n "$cid" ]] || {
+    echo "::error::no live 'code-quality' org ruleset to take over from '${CQ_VARIANT}'; not deleting it" >&2
+    return 1
+  }
+  cl="$(gh api "orgs/${ORG}/rulesets/${cid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$cl" || {
+    echo "::error::cannot read the live 'code-quality' org ruleset (id ${cid}); not deleting '${CQ_VARIANT}'" >&2
+    return 1
+  }
+  short="$(cs_floor_shortfall "$floor" "$(jq -c '.rules' <<< "$cl")")" || {
+    echo "::error::could not compare the code_scanning thresholds of '${CQ_VARIANT}' with 'code-quality'; not deleting it" >&2
+    return 1
+  }
+  if [[ -n "$short" ]]; then
+    echo "::error::not deleting org ruleset '${CQ_VARIANT}': its former members would drop to a weaker code_scanning threshold in code-quality (tool, field, variant value, code-quality value: $(tr '\t\n' ' ;' <<< "$short")). Raise code-quality in standards/rulesets/ first, or keep the variant" >&2
+    return 1
+  fi
+}
+
 # delete_org_ruleset <name> — delete the org's own ruleset of that name, if any.
 delete_org_ruleset() {
   local name="$1" id id_rc=0
   id="$(org_ruleset_id_by_name "$name")" && id_rc=0 || id_rc=$?
   [[ "$id_rc" -eq 0 ]] || return "$id_rc"
   [[ -n "$id" ]] || return 0
+  if [[ "$name" = "$CQ_VARIANT" ]]; then
+    org_guard_variant_delete "$id" || return 1
+  fi
   echo "  delete org ruleset '${name}' (id ${id}) in ${ORG}: no repo is on it"
   if [[ "$DRY_RUN" = "true" ]]; then
     echo "    [dry-run] DELETE orgs/${ORG}/rulesets/${id}"
