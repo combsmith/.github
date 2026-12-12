@@ -311,3 +311,65 @@ _report() {
   run _ha "health_preflight_failure_message combsmith/alpha '$summary'"
   [[ "$output" == *"unreadable in 2 of 2 scanned repos (combsmith/alpha, combsmith/beta)"* ]]
 }
+
+# ── health_survey_status (#1719) ────────────────────────────────────────────
+# The report itself says whether it is complete and why, so the analysis never
+# infers completeness from the job result alone.
+
+@test "survey status: every read succeeded and the probe was ok → complete, no errors" {
+  report=$(_report combsmith/alpha=1 combsmith/beta=0)
+  run _ha "health_survey_status '$report' ok combsmith/alpha ''"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"partial":false,"errors":[]}' ]
+}
+
+@test "survey status: Dependabot disabled or no repos to probe is not an error" {
+  report=$(_report combsmith/alpha=0)
+  run _ha "health_survey_status '$report' none combsmith/alpha ''"
+  [ "$output" = '{"partial":false,"errors":[]}' ]
+  run _ha "health_survey_status '{\"repos\":[]}' skipped '' ''"
+  [ "$output" = '{"partial":false,"errors":[]}' ]
+}
+
+@test "survey status: a failed non-security read marks the report partial" {
+  report='{"repos":[{"full_name":"combsmith/alpha","security":{"unknown_counts":[]},"read_errors":["open_prs","issues"]}]}'
+  run _ha "health_survey_status '$report' ok combsmith/alpha ''"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .partial <<< "$output")" = "true" ]
+  [ "$(jq -r '.errors[0].source' <<< "$output")" = "telemetry_reads" ]
+  [ "$(jq -r '.errors[0].repos[0].failed | length' <<< "$output")" = "2" ]
+}
+
+@test "survey status: a preflight 403 is partial and records why the job fails" {
+  report=$(_report combsmith/alpha=null combsmith/beta=null)
+  run _ha "health_survey_status '$report' forbidden combsmith/alpha 'grant the token'"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .partial <<< "$output")" = "true" ]
+  pre=$(jq -c '.errors[] | select(.source == "dependabot_preflight")' <<< "$output")
+  [ "$(jq -r .repo <<< "$pre")" = "combsmith/alpha" ]
+  [ "$(jq -r .result <<< "$pre")" = "forbidden" ]
+  [ "$(jq -r .fails_job <<< "$pre")" = "true" ]
+  [ "$(jq -r .step <<< "$pre")" = "Fail on Dependabot alerts preflight 403" ]
+  [ "$(jq -r .message <<< "$pre")" = "grant the token" ]
+  reads=$(jq -c '.errors[] | select(.source == "security_alert_reads")' <<< "$output")
+  [ "$(jq -r .fails_job <<< "$reads")" = "false" ]
+  [ "$(jq -c .repos <<< "$reads")" = '[{"repo":"combsmith/alpha","unknown":["dependabot"]},{"repo":"combsmith/beta","unknown":["dependabot"]}]' ]
+}
+
+@test "survey status: a preflight error (not 403) is partial but does not fail the job" {
+  report=$(_report combsmith/alpha=2)
+  run _ha "health_survey_status '$report' error combsmith/alpha ''"
+  [ "$(jq -r .partial <<< "$output")" = "true" ]
+  [ "$(jq -c '[.errors[] | {source, result, fails_job}]' <<< "$output")" = '[{"source":"dependabot_preflight","result":"error","fails_job":false}]' ]
+  [ "$(jq -r '.errors[0].message | length > 0' <<< "$output")" = "true" ]
+}
+
+@test "survey status: unknown per-repo counts alone are partial, naming each repo and count" {
+  report=$(jq -cn --argjson a "$(_ha 'health_security_json 1 0 null')" --argjson b "$(_ha 'health_security_json 1 0 0')" \
+    '{repos: [{full_name: "combsmith/alpha", security: $a}, {full_name: "combsmith/beta", security: $b}]}')
+  run _ha "health_survey_status '$report' ok combsmith/alpha ''"
+  [ "$(jq -r .partial <<< "$output")" = "true" ]
+  [ "$(jq -r '.errors | length' <<< "$output")" = "1" ]
+  [ "$(jq -c '.errors[0].repos' <<< "$output")" = '[{"repo":"combsmith/alpha","unknown":["code_scanning"]}]' ]
+  [ "$(jq -r '.errors[0].fails_job' <<< "$output")" = "false" ]
+}
