@@ -267,7 +267,10 @@ health_survey_status() {
 #     sources                — subset of ["classic","ruleset"]
 #     required_status_checks — union of classic contexts and ruleset checks
 #     required_reviews       — classic PR reviews or a `pull_request` rule
-#     enforce_admins         — classic flag, or null when classic is absent
+#     enforce_admins         — classic `enforce_admins.enabled` (false kept),
+#                              or null when classic is absent
+#     rules_unreadable       — true when the effective-rules read failed, so the
+#                              ruleset requirements shown are incomplete
 #     rule_types             — sorted unique ruleset rule types
 #   plus `error` — "not configured" when configured is false, "unreadable"
 #   when it is null.
@@ -290,7 +293,11 @@ health_branch_protection_json() {
             | unique),
          required_reviews: (($c.required_pull_request_reviews != null)
             or any(($r // [])[]; .type == "pull_request")),
-         enforce_admins: (if $c.enforce_admins != null then $c.enforce_admins else null end),
+         enforce_admins: (($c.enforce_admins // null) as $e
+            | if ($e | type) == "object" then ($e.enabled // null)
+              elif ($e | type) == "boolean" then $e
+              else null end),
+         rules_unreadable: ($r == null),
          rule_types: ([($r // [])[].type] | unique)}
       elif ($c == null and $r == null) then {configured: null, error: "unreadable"}
       elif ($c != null and $r == null) then {configured: null, error: "unreadable"}

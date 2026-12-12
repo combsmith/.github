@@ -384,7 +384,7 @@ RULES_ORG='[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id"
 {"type":"pull_request","parameters":{"required_approving_review_count":1},"ruleset_id":1},
 {"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"CI"},{"context":"CodeQL / CodeQL"}]},"ruleset_id":1},
 {"type":"code_scanning","ruleset_id":1}]'
-CLASSIC='{"required_status_checks":{"contexts":["CI","lint"]},"enforce_admins":true,"required_pull_request_reviews":{"required_approving_review_count":1}}'
+CLASSIC='{"required_status_checks":{"contexts":["CI","lint"]},"enforce_admins":{"url":"u","enabled":true},"required_pull_request_reviews":{"required_approving_review_count":1}}'
 
 _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
 
@@ -410,7 +410,7 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
 }
 
 @test "bp_json: classic with enforce_admins false preserves false (not null)" {
-  CLASSIC_NO_ADMIN='{"enforce_admins":false,"required_pull_request_reviews":{"required_approving_review_count":1}}'
+  CLASSIC_NO_ADMIN='{"enforce_admins":{"enabled":false},"required_pull_request_reviews":{"required_approving_review_count":1}}'
   run _bp "$CLASSIC_NO_ADMIN" "[]"
   [ "$(jq -c .configured <<< "$output")" = "true" ]
   [ "$(jq -c .enforce_admins <<< "$output")" = "false" ]
@@ -438,6 +438,7 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   run _bp "$CLASSIC" ""
   [ "$(jq -c .configured <<< "$output")" = "true" ]
   [ "$(jq -c .sources <<< "$output")" = '["classic"]' ]
+  [ "$(jq -c .rules_unreadable <<< "$output")" = "true" ]
 }
 
 @test "bp_json: a non-array rules body is treated as unreadable" {

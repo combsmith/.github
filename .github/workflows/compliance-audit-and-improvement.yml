@@ -253,6 +253,11 @@ jobs:
                 || READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
             fi
 
+            # Confirmed classic protection with a failed rules read is partial.
+            if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.rules_unreadable // false')" = "true" ]; then
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection_rules"]')
+            fi
+
             # ── Workflow inventory ──
             if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
               WORKFLOWS=$(echo "$WF_RAW" | jq -c '[.workflows[] | {name:.name,state:.state,path:.path}]')
