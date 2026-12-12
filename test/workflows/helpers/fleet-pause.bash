@@ -7,6 +7,11 @@
 # Use: `load '../helpers/fleet-pause'`, set WF to the workflow under test and
 # call `fp_setup` from `setup`.
 #
+# A job output in an `if:` is refused unless the suite declares it in
+# FP_KNOWN_OUTPUTS (space-separated `<job>.<output>`). A declared output reads
+# as the empty string, its value on an ordinary run; the table models
+# AGENTS_PAUSED only, so a suite that declares one must test the output itself.
+#
 # One evaluator for every suite, so the model of GitHub's expression rules
 # cannot drift between them. It stays a heredoc written to the test's temp
 # directory, not a .py file in the tree: sonar-project.properties sets no
@@ -44,6 +49,7 @@ fp_setup() {
   notice       facts about the `fleet-paused` job, one `key=value` per line
   notice-run   the `run:` script of the notice step
 """
+import os
 import re
 import sys
 
@@ -75,6 +81,8 @@ TOKEN = re.compile(
     r"|(?P<lit>(?:true|false)\b)|(?P<fn>[A-Za-z_]\w*\s*\(\s*\))"
     r"|(?P<ctx>[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)+))")
 NEEDS_RESULT = re.compile(r"needs\.([A-Za-z_][\w-]*)\.result")
+KNOWN_OUTPUTS = set(os.environ.get("FP_KNOWN_OUTPUTS", "").split())
+NEEDS_OUTPUT = re.compile(r"needs\.([A-Za-z_][\w-]*)\.outputs\.[A-Za-z_][\w-]*")
 
 
 class Unsupported(Exception):
@@ -113,8 +121,9 @@ def truthy(value):
 
 class Parser:
     """`||`, `&&`, `==`, `!=`, `!`, parentheses, string literals, `vars.*`,
-    `always()` and `needs.<job>.result`: the subset a pause gate and the job
-    conditions beside it need. Anything else raises Unsupported."""
+    `always()`, `needs.<job>.result` and a declared `needs.<job>.outputs.<name>`:
+    the subset a pause gate and the job conditions beside it need. Anything
+    else raises Unsupported."""
 
     def __init__(self, expr, variables, needs):
         self.toks, self.i, self.vars, self.needs = tokens(expr), 0, variables, needs
@@ -179,6 +188,15 @@ class Parser:
         if kind == "ctx" and text.startswith("vars."):
             # An unset configuration variable reads as the empty string.
             return self.vars.get(text[len("vars."):], "")
+        if kind == "ctx" and text.startswith("needs.") and ".outputs." in text:
+            m = NEEDS_OUTPUT.fullmatch(text)
+            if not m or m.group(1) not in self.needs:
+                raise Unsupported(f"`{text}` is not an output of a job this one needs")
+            if text[len("needs."):].replace(".outputs.", ".") not in KNOWN_OUTPUTS:
+                raise Unsupported(f"`{text}` is not declared in FP_KNOWN_OUTPUTS")
+            # The table models AGENTS_PAUSED only: a declared output reads as
+            # the empty string, its value on an ordinary run.
+            return ""
         if kind == "ctx" and text.startswith("needs."):
             m = NEEDS_RESULT.fullmatch(text)
             if not m or m.group(1) not in self.needs:
