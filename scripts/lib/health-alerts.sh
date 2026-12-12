@@ -233,7 +233,7 @@ health_survey_status() {
          elif $probe == "error" then
            {source: "dependabot_preflight", repo: $repo, result: $probe,
             fails_job: false,
-            message: "Dependabot alerts preflight on \($repo) failed (not a permission 403: rate limit, 404 or 5xx); see the job log"}
+            message: "Dependabot alerts preflight on \($repo) failed (not a permission 403; cause not determined — e.g. rate limit, 404, 5xx or a transport/TLS failure); see the job log"}
          else empty end,
          if ($unknown | length) > 0 then
            {source: "security_alert_reads", fails_job: false,
