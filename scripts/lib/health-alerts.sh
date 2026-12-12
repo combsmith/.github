@@ -222,6 +222,9 @@ health_survey_status() {
     ([(.repos // [])[]
       | select((.security.unknown_counts // []) | length > 0)
       | {repo: .full_name, unknown: .security.unknown_counts}]) as $unknown
+    | ([(.repos // [])[]
+      | select((.read_errors // []) | length > 0)
+      | {repo: .full_name, failed: .read_errors}]) as $reads
     | ([ if $probe == "forbidden" then
            {source: "dependabot_preflight", repo: $repo, result: $probe,
             fails_job: true, step: $step,
