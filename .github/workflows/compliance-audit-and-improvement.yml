@@ -228,16 +228,13 @@ jobs:
               UNKNOWN_REPOS=$((UNKNOWN_REPOS + 1))
             fi
 
-            # ── Branch protection status ──
-            if BP_RAW=$(gh api "repos/$FULL_REPO/branches/main/protection" 2>/dev/null); then
-              BRANCH_PROTECTION=$(echo "$BP_RAW" | jq -c '{
-                required_status_checks: (.required_status_checks.contexts // []),
-                enforce_admins: .enforce_admins.enabled,
-                required_reviews: (.required_pull_request_reviews != null)
-              }')
-            else
-              BRANCH_PROTECTION='{"error":"not configured"}'
-            fi
+            # ── Branch protection status (#1720) ──
+            # Classic protection AND effective rules (rulesets) on the repo's
+            # default branch; `configured` is null when unreadable, never false.
+            DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>/dev/null || true)
+            DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
+            BRANCH_PROTECTION=$(health_branch_protection "$FULL_REPO" "$DEFAULT_BRANCH" \
+              | jq -c --arg b "$DEFAULT_BRANCH" '. + {branch: $b}')
 
             # ── Workflow inventory ──
             if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
@@ -250,8 +247,7 @@ jobs:
             TOTAL_OPEN_ISSUES=$(gh issue list --repo "$FULL_REPO" --state open --json number -q 'length' 2>/dev/null || echo '0')
 
             # ── Finding score (weighted) ──
-            NO_BRANCH_PROTECTION=false
-            echo "$BRANCH_PROTECTION" | jq -e '.error' >/dev/null 2>&1 && NO_BRANCH_PROTECTION=true
+            NO_BRANCH_PROTECTION=$(health_branch_protection_missing "$BRANCH_PROTECTION")
             FINDINGS=$(health_findings_score "$FAILED_COUNT" "$SECURITY" "$STALE_COUNT" "$NO_BRANCH_PROTECTION")
 
             # ── Append to report ──
@@ -442,6 +438,10 @@ jobs:
               `${{ github.repository }}` about the health-survey telemetry gap (which counts, how
               many repos, likely cause), deduplicated against existing open issues. That repo's
               `finding_score` excludes the unknown counts, so it is a lower bound.
+            - **Branch protection** (`branch_protection` per repo) covers the default branch's classic
+              protection AND its effective rules (org/repo rulesets): `sources` names which apply.
+              Only `configured: false` means unprotected; `configured: null` means the rules read
+              failed (unknown) — never report it as missing protection.
 
             ## Phase 1: Load and Understand
 
