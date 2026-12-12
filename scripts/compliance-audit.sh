@@ -3563,7 +3563,11 @@ DRY_RUN=true bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
 bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
 \`\`\`
 
-Then the manual steps: grant the repo access to the \`INITIATIVES_APP_ID\` / \`INITIATIVES_APP_PRIVATE_KEY\` org secrets, enable Discussions with the **Ideas** and **General** categories, and set the description and topics. Land the baseline files through the standards sync — copy templates verbatim from \`standards/workflows/\`, do not hand-write them."
+Then the manual steps: grant the repo access to the \`INITIATIVES_APP_ID\` / \`INITIATIVES_APP_PRIVATE_KEY\` org secrets, enable Discussions with the **Ideas** and **General** categories, and set the description and topics.
+
+For missing baseline files:
+- **CODEOWNERS:** Copy \`https://raw.githubusercontent.com/combsmith/repo-template/main/.github/CODEOWNERS\` into \`.github/CODEOWNERS\` via a PR on the target repo. This baseline file is verified by bootstrap (step 5) and is the trigger for \`missing-codeowners\` findings; it cannot be repaired by a standards workflow sync.
+- **Workflow files:** Land standard workflow templates through the standards sync by copying them verbatim from \`standards/workflows/\` following the instructions in the \`standards-sync\` finding, then merge the resulting PR."
       ;;
     labels)
       remediation_steps="Run \`scripts/apply-repo-settings.sh ${repo}\` — it applies standard labels alongside settings:
