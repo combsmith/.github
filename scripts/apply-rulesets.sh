@@ -753,15 +753,25 @@ org_guard_variant_delete() {
   floor="$(cs_floor_tools <(printf '%s' "$vl"))"
   [[ -n "$floor" ]] || return 0
   cid="$(org_ruleset_id_by_name "code-quality")" || return 1
-  [[ -n "$cid" ]] || {
-    echo "::error::no live 'code-quality' org ruleset to take over from '${CQ_VARIANT}'; not deleting it" >&2
-    return 1
-  }
-  cl="$(gh api "orgs/${ORG}/rulesets/${cid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$cl" || {
-    echo "::error::cannot read the live 'code-quality' org ruleset (id ${cid}); not deleting '${CQ_VARIANT}'" >&2
-    return 1
-  }
-  short="$(cs_floor_shortfall "$floor" "$(jq -c '.rules' <<< "$cl")")" || {
+  local cq_rules
+  if [[ -z "$cid" ]]; then
+    # A dry run does not write the base ruleset it planned to create, so there is
+    # no live copy yet: validate against the planned payload (the file). A real
+    # run has already created it, so a missing one is an error.
+    if [[ "$DRY_RUN" = "true" && -f "${RULESETS_DIR}/code-quality.json" ]]; then
+      cq_rules="$(jq -c '.rules' "${RULESETS_DIR}/code-quality.json")" || return 1
+    else
+      echo "::error::no live 'code-quality' org ruleset to take over from '${CQ_VARIANT}'; not deleting it" >&2
+      return 1
+    fi
+  else
+    cl="$(gh api "orgs/${ORG}/rulesets/${cid}" 2>/dev/null)" && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$cl" || {
+      echo "::error::cannot read the live 'code-quality' org ruleset (id ${cid}); not deleting '${CQ_VARIANT}'" >&2
+      return 1
+    }
+    cq_rules="$(jq -c '.rules' <<< "$cl")"
+  fi
+  short="$(cs_floor_shortfall "$floor" "$cq_rules")" || {
     echo "::error::could not compare the code_scanning thresholds of '${CQ_VARIANT}' with 'code-quality'; not deleting it" >&2
     return 1
   }

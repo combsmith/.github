@@ -1432,3 +1432,14 @@ _sibling_setup() {
   [[ "$output" == *"not deleting"* ]]
   if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }
+
+@test "apply --org --dry-run code-quality: an empty list plans the variant DELETE when only the variant is live" {
+  _stub_gh
+  export RULESETS_LIST='[{"id":12,"name":"code-quality-codeql-reusable","source_type":"Organization"}]'
+  export RULESET_DETAIL_12="{\"rules\":[]}"
+  run _apply_listed "" --org --dry-run code-quality
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] POST orgs/combsmith/rulesets"* ]]
+  [[ "$output" == *"[dry-run] DELETE orgs/combsmith/rulesets/12"* ]]
+  if grep -q 'method DELETE' "$GH_LOG"; then false; fi
+}
