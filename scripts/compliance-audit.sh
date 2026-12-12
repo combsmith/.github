@@ -3338,15 +3338,14 @@ check_check_suite_prefs() {
 BOOTSTRAP_SIGNATURE_CHECKS=(allow_auto_merge delete_branch_on_merge missing-codeowners)
 
 check_bootstrap_signature() {
-  local repo="$1" sig_json
+  local repo="$1"
   if jq -e --arg repo "$repo" 'any(.[]; .repo == $repo and .check == "codeowners-unreadable")' \
       "$FINDINGS_FILE" >/dev/null 2>&1; then
     mark_checks_inconclusive "$repo" "not-bootstrapped"
     return 0
   fi
-  sig_json=$(printf '%s\n' "${BOOTSTRAP_SIGNATURE_CHECKS[@]}" | jq -R . | jq -s .)
-  if ! jq -e --arg repo "$repo" --argjson sig "$sig_json" \
-      '[.[] | select(.repo == $repo) | .check] as $have | all($sig[]; . as $c | $have | index($c))' \
+  if ! jq -e --arg repo "$repo" --arg sig "${BOOTSTRAP_SIGNATURE_CHECKS[*]}" \
+      '[.[] | select(.repo == $repo) | .check] as $have | all(($sig | split(" "))[]; . as $c | $have | index($c))' \
       "$FINDINGS_FILE" >/dev/null 2>&1; then
     return 0
   fi
