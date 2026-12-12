@@ -174,13 +174,30 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - name: Checkout calling repository (first: the tooling checkout below must not be cleaned away)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Checkout feature-ideation tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          # This reusable's own commit unless overridden — see `tooling_ref` (#839).
+          ref: ${{ inputs.tooling_ref || job.workflow_sha }}
+          path: .feature-ideation-tooling
+          fetch-depth: 1
+
       # Placeholder schedule skip (#1721). The caller stub ships with a
       # `TODO: Replace this…` project_context that each repo replaces at
       # bootstrap; repo-template keeps it on purpose. A scheduled run on it
       # would only fail at analyze's validate step, so it skips instead: a
       # notice, no model, a green run. A manual dispatch is not skipped and
       # still fails fast there, so the person who started it sees why.
-      # Tests: test/workflows/feature-ideation/placeholder-schedule-skip.bats.
+      # The verdict is the pure `fi_placeholder_skip` (lib/placeholder-skip.sh);
+      # this step only reads it and emits the output and notice.
+      # Tests: test/workflows/feature-ideation/placeholder-schedule-skip.bats
+      # and placeholder-skip.bats.
       - name: Check project_context is customised (scheduled runs skip)
         id: context
         env:
@@ -188,12 +205,10 @@ jobs:
           PROJECT_CONTEXT: ${{ inputs.project_context }}
         run: |
           set -euo pipefail
-          skip=false
-          # A here-string, not `printf | grep -q`: under pipefail an early grep
-          # exit can SIGPIPE printf and turn a match into a miss.
-          if [ "$EVENT_NAME" = "schedule" ] &&
-            grep -q 'TODO: Replace this' <<< "$PROJECT_CONTEXT"; then
-            skip=true
+          # shellcheck source=/dev/null
+          source .feature-ideation-tooling/.github/scripts/feature-ideation/lib/placeholder-skip.sh
+          skip="$(fi_placeholder_skip "$EVENT_NAME" "$PROJECT_CONTEXT")"
+          if [ "$skip" = "true" ]; then
             echo "::notice title=Feature ideation skipped::Scheduled run skipped:" \
               "project_context in .github/workflows/feature-ideation.yml is still the template placeholder." \
               "Replace it with a 3-5 sentence description of the project to enable weekly ideation."
@@ -207,22 +222,6 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "skip=${skip}" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout calling repository
-        if: steps.context.outputs.skip != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-
-      - name: Checkout feature-ideation tooling
-        if: steps.context.outputs.skip != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: combsmith/.github
-          # This reusable's own commit unless overridden — see `tooling_ref` (#839).
-          ref: ${{ inputs.tooling_ref || job.workflow_sha }}
-          path: .feature-ideation-tooling
-          fetch-depth: 1
 
       - name: Install Python jsonschema
         if: steps.context.outputs.skip != 'true'

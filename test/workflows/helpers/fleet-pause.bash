@@ -82,7 +82,7 @@ TOKEN = re.compile(
     r"|(?P<ctx>[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)+))")
 NEEDS_RESULT = re.compile(r"needs\.([A-Za-z_][\w-]*)\.result")
 KNOWN_OUTPUTS = set(os.environ.get("FP_KNOWN_OUTPUTS", "").split())
-NEEDS_OUTPUT = re.compile(r"needs\.([A-Za-z_][\w-]*)\.outputs\.[A-Za-z_][\w-]*")
+NEEDS_OUTPUT = re.compile(r"needs\.([A-Za-z_][\w-]*)\.outputs\.([A-Za-z_][\w-]*)")
 
 
 class Unsupported(Exception):
@@ -192,7 +192,7 @@ class Parser:
             m = NEEDS_OUTPUT.fullmatch(text)
             if not m or m.group(1) not in self.needs:
                 raise Unsupported(f"`{text}` is not an output of a job this one needs")
-            if text[len("needs."):].replace(".outputs.", ".") not in KNOWN_OUTPUTS:
+            if f"{m.group(1)}.{m.group(2)}" not in KNOWN_OUTPUTS:
                 raise Unsupported(f"`{text}` is not declared in FP_KNOWN_OUTPUTS")
             # The table models AGENTS_PAUSED only: a declared output reads as
             # the empty string, its value on an ordinary run.

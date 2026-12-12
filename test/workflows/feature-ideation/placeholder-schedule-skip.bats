@@ -4,7 +4,7 @@
 # The caller stub ships with a `TODO: Replace this…` project_context that each
 # repo must customise. repo-template keeps it on purpose (it is the seed), and
 # a new repo has it until bootstrap, so every scheduled run went red at the
-# analyze job's "Validate project_context is customised" step. Now the first
+# analyze job's "Validate project_context is customised" step. Now an early
 # step of `gather-signals` checks the context and, on a `schedule` run with the
 # placeholder, prints a notice and sets `skip_placeholder=true`. The rest of
 # gather-signals and `analyze` (and with it `publish`) are skipped, so no model
@@ -23,6 +23,8 @@ setup() {
   tt_make_tmpdir
   SCRIPT="${TT_TMP}/context-step.sh"
   yq -r ".jobs.gather-signals.steps[] | select(.id == \"${STEP_ID}\") | .run" "$WF" > "$SCRIPT"
+  # The step sources the verdict from the tooling checkout.
+  ln -s "$TT_REPO_ROOT" "${TT_TMP}/.feature-ideation-tooling"
 }
 
 teardown() { tt_cleanup_tmpdir; }
@@ -37,7 +39,7 @@ run_step() {
   run env -i PATH="$PATH" \
     EVENT_NAME="$1" PROJECT_CONTEXT="$2" \
     GITHUB_OUTPUT="${TT_TMP}/output" GITHUB_STEP_SUMMARY="${TT_TMP}/summary" \
-    bash "$SCRIPT"
+    bash -c 'cd "$1" && bash "$2"' _ "$TT_TMP" "$SCRIPT"
 }
 
 seed_context() {
@@ -46,11 +48,13 @@ seed_context() {
 
 # ── the step's script ────────────────────────────────────────────────────────
 
-@test "context step: exists as the first step of gather-signals" {
-  run yq -r '.jobs.gather-signals.steps[0].id' "$WF"
+@test "context step: exists in gather-signals, after the two checkouts it depends on" {
+  run yq -r '.jobs.gather-signals.steps[2].id' "$WF"
   [ "$status" -eq 0 ]
   [ "$output" = "$STEP_ID" ]
   [ -s "$SCRIPT" ]
+  run yq -r '.jobs.gather-signals.steps[1].name' "$WF"
+  [ "$output" = "Checkout feature-ideation tooling" ]
 }
 
 @test "context step: gets the event name and project_context through env, not inline" {
@@ -103,8 +107,8 @@ TODO: Replace this with a description of the project and its market."
 @test "every other gather-signals step is skipped on a placeholder schedule run" {
   local n i cond
   n="$(yq -r '.jobs.gather-signals.steps | length' "$WF")"
-  [ "$n" -gt 1 ]
-  for ((i = 1; i < n; i++)); do
+  [ "$n" -gt 3 ]
+  for ((i = 3; i < n; i++)); do
     cond="$(yq -r ".jobs.gather-signals.steps[$i].if // \"\"" "$WF")"
     [ "$cond" = "steps.context.outputs.skip != 'true'" ] || {
       echo "step $i has if: '$cond'"; return 1; }
