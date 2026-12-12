@@ -8,6 +8,8 @@
 #   - the health survey report is written whenever the survey produced one,
 #     even when the survey job then failed on its Dependabot preflight;
 #   - the survey fails, after its outputs are set, when the preflight got a 403.
+#   - the survey report carries `partial` / `errors`, so the analysis can name
+#     why it is partial without inferring it from the job result (#1719).
 # The `analyze` `if:` itself is covered by fleet-pause.bats.
 #
 # STATIC: it parses the workflow file; it does not prove what a live run does.
@@ -144,4 +146,37 @@ import sys, yaml
 print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["health-survey"]["outputs"]["report"])' "$WF"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$output" = '${{ steps.collect.outputs.report }}' ]
+}
+
+# ── Report completeness: partial / errors in the report itself (#1719) ──────
+
+@test "survey report: collect writes partial and errors into the report" {
+  step health-survey "Collect runtime health telemetry" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local script
+  script="$(jq -r . <<< "$output")"
+  grep -q 'health_survey_status ' <<< "$script"
+  grep -q '\.partial' <<< "$script"
+  grep -q '\.errors' <<< "$script"
+  # The status is merged before the report output is emitted.
+  [ "$(grep -n 'health_survey_status ' <<< "$script" | head -1 | cut -d: -f1)" -lt \
+    "$(grep -n 'echo "report<<REPORT_EOF"' <<< "$script" | cut -d: -f1)" ]
+}
+
+@test "survey report: the failing step name recorded in errors matches the workflow" {
+  local name
+  name="$(bash -c "source '$REPO_ROOT/scripts/lib/health-alerts.sh'; printf '%s' \"\$HEALTH_PREFLIGHT_FAIL_STEP\"")"
+  [ "$name" = "$PREFLIGHT_FAIL" ]
+  # …and a health-survey step by that name exists.
+  step health-survey "$name" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "analyze prompt: reads partial and errors from the survey report" {
+  step analyze "Run Claude Code for combined analysis" with
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local prompt
+  prompt="$(jq -r .prompt <<< "$output")"
+  grep -q '`partial`' <<< "$prompt"
+  grep -q '`errors`' <<< "$prompt"
 }

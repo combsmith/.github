@@ -300,6 +300,14 @@ jobs:
           fi
           echo "preflight_failure=$PREFLIGHT_FAILURE" >> "$GITHUB_OUTPUT"
 
+          # Completeness (#1719): the report says itself whether it is partial
+          # and why (`errors`), including the 403 that fails this job below.
+          SURVEY_STATUS=$(health_survey_status "$(cat "$REPORT_FILE")" \
+            "$PREFLIGHT" "$PREFLIGHT_REPO" "$PREFLIGHT_FAILURE")
+          jq --argjson s "$SURVEY_STATUS" '.partial = $s.partial | .errors = $s.errors' \
+            "$REPORT_FILE" > "${REPORT_FILE}.tmp"
+          mv "${REPORT_FILE}.tmp" "$REPORT_FILE"
+
           # Outputs — an unknown alert count is not a clean result.
           HAS_FINDINGS="false"
           [ "$TOTAL_FINDINGS" -gt 0 ] && HAS_FINDINGS="true"
@@ -315,6 +323,7 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repos scanned:** $(echo "$REPOS" | wc -w | tr -d ' ')" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Total finding score:** $TOTAL_FINDINGS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Report partial:** $(jq -r .partial "$REPORT_FILE") ($(jq -r '.errors | length' "$REPORT_FILE") error(s) recorded in \`errors\`)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$UNKNOWN_REPOS" -gt 0 ]; then
             echo "- **⚠️ Repos with unreadable alert counts:** $UNKNOWN_REPOS (reported as unknown, not 0 — check ORG_SCORECARD_TOKEN scopes and rate limits)" >> "$GITHUB_STEP_SUMMARY"
             jq -r '.repos[] | select(.security.unknown_counts | length > 0) | "  - `\(.name)`: \(.security.unknown_counts | join(", "))"' "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
@@ -428,6 +437,10 @@ jobs:
               readable repo counts and `unreadable_repos`, computed from the per-repo results, plus
               the one-repo `preflight` probe (`forbidden` = HTTP 403 on that repo). Quote these
               figures; never describe a 403 on the probed repo as "every repo".
+            - Completeness: `partial` in the report is `true` when any read failed, and `errors` lists
+              why — `source`, `message`, `fails_job` (and the failing `step` when the error is what
+              failed the survey job). Quote `errors` when naming why the survey input is partial;
+              do not infer the cause from the job result.
 
             ### Missing inputs
             - Audit job result: `${{ needs.audit.result }}`; health survey job result: `${{ needs.health-survey.result }}`
