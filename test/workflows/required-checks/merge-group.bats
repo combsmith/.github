@@ -81,11 +81,19 @@ has_line() {
   sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' "$file" | grep -Fxq -- "$line"
 }
 
+# code-quality-codeql-reusable.json is skipped: it applies only to repos in
+# CODEQL_REUSABLE_RULESET_REPOS, which must all run the org CodeQL stub
+# (scripts/lib/codeql-advanced.sh, #1706). This repo runs an inline codeql.yml,
+# so it is never one of them and keeps code-quality's `CodeQL`.
 required_contexts() {
   set -o pipefail
+  local f files=()
+  for f in "$RULESETS_DIR"/*.json; do
+    [ "$(basename "$f")" = "code-quality-codeql-reusable.json" ] || files+=("$f")
+  done
   {
     jq -r '.rules[]? | select(.type == "required_status_checks")
-           | .parameters.required_status_checks[].context' "$RULESETS_DIR"/*.json
+           | .parameters.required_status_checks[].context' "${files[@]}"
     if [ -f "$DECLARED_CHECKS" ]; then
       jq -r '.required_status_checks[].context' "$DECLARED_CHECKS"
     fi

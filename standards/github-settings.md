@@ -137,8 +137,9 @@ reusable assets. All rulesets, including targeted ones like `release-channel-tag
 are defined in `.github/standards/rulesets/`.
 See the repo-boundary rule in [`AGENTS.md`](../AGENTS.md).
 
-**The sanctioned default-branch rulesets are `pr-quality` and `code-quality`, plus the
-targeted `duplicate-decl-gate` and the per-repo
+**The sanctioned default-branch rulesets are `pr-quality` and `code-quality` (or, on a
+repo that adopted the org CodeQL reusable workflow, `code-quality-codeql-reusable` in its
+place), plus the targeted `duplicate-decl-gate` and the per-repo
 `repo-required-checks` add-on** (see [Repo-declared required checks](#repo-declared-required-checks)).
 All except the add-on are org rulesets. Legacy
 `protect-branches` rulesets and ad-hoc `main` rulesets are deprecated: they
@@ -156,7 +157,7 @@ ruleset as legacy, because a repo admin cannot delete one. The checks an org rul
 requires count as covered.
 
 **Source of truth.** All ruleset JSONs (`pr-quality`, `code-quality`,
-`release-channel-tags`, `duplicate-decl-gate`) live in this repo
+`code-quality-codeql-reusable`, `release-channel-tags`, `duplicate-decl-gate`) live in this repo
 at [`standards/rulesets/`](rulesets/). `.github` owns org-wide compliance policy (see
 [`AGENTS.md`](../AGENTS.md#organization-standards) for the repo-boundary rule, codified
 in #576). Run `apply-rulesets.sh --org` (org owner token) to converge the org rulesets
@@ -172,6 +173,7 @@ can therefore add to an org ruleset but never loosen it.
 | Org ruleset | Repos it covers (`conditions.repository_name`) |
 |-------------|-----------------------------------------------|
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
+| `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup), #1706) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
