@@ -1,0 +1,54 @@
+{
+  "name": "code-quality-codeql-reusable",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {
+      "actor_type": "OrganizationAdmin",
+      "bypass_mode": "always"
+    },
+    {
+      "actor_id": 3167543,
+      "actor_type": "Integration",
+      "bypass_mode": "always"
+    }
+  ],
+  "conditions": {
+    "repository_name": {
+      "include": [],
+      "exclude": ["software-factory", "software-factory-canary", "software-factory-control-room", "software-factory-canary-moved", "*-ghsa-????-????-????"]
+    },
+    "ref_name": {
+      "include": ["~DEFAULT_BRANCH"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "required_status_checks": [
+          {"context": "SonarCloud"},
+          {"context": "CodeQL / CodeQL"},
+          {"context": "agent-shield / AgentShield"},
+          {"context": "dependency-audit / Audit gate", "integration_id": 15368},
+          {"context": "nosonar-marker-gate / nosonar-marker-gate", "integration_id": 15368}
+        ],
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false
+      }
+    },
+    {
+      "type": "code_scanning",
+      "parameters": {
+        "code_scanning_tools": [
+          {
+            "tool": "CodeQL",
+            "security_alerts_threshold": "medium_or_higher",
+            "alerts_threshold": "errors"
+          }
+        ]
+      }
+    }
+  ]
+}
