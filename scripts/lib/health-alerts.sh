@@ -304,7 +304,11 @@ health_branch_protection_json() {
 health_branch_protection() {
   local repo="$1" branch="$2" classic="" rules=""
   classic=$(gh api "repos/$repo/branches/$branch/protection" 2>/dev/null) || classic=""
-  rules=$(gh api "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || rules=""
+  # --paginate prints one JSON array per page; merge them so rules past page 1 count.
+  rules=$(gh api --paginate "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || rules=""
+  if [[ -n "$rules" ]]; then
+    rules=$(jq -se 'if all(.[]; type == "array") then add // [] else error("not a rules list") end' <<< "$rules" 2>/dev/null) || rules=""
+  fi
   health_branch_protection_json "$classic" "$rules"
 }
 
