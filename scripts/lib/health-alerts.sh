@@ -20,6 +20,9 @@
 #   health_dependabot_preflight      — one gh call: probe one repo's Dependabot alerts
 #   health_dependabot_read_summary   — pure: fleet Dependabot read figures from the report
 #   health_preflight_failure_message — pure: the survey's failure line after a 403 probe
+#   health_branch_protection_json    — pure: classic protection + effective rules
+#   health_branch_protection         — two gh calls: read both for one branch
+#   health_branch_protection_missing — pure: `true` only for confirmed-absent protection
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
 
@@ -185,4 +188,67 @@ health_preflight_failure_message() {
     + "\($s.unreadable) of \($s.scanned) scanned repos"
     + (if $s.unreadable > 0 then " (\($s.unreadable_repos | join(", ")))" else "" end)
     + ", readable in \($s.readable)."'
+}
+
+# ── Branch protection: classic + effective rules (#1720) ────────────────────
+# The survey read classic protection on `main` only, so a default branch
+# protected by an org or repo ruleset was reported "not configured" and scored
+# +5. It now also reads the branch's effective rules
+# (GET /repos/{repo}/rules/branches/{branch}). A rules read that fails while no
+# classic protection is found is UNKNOWN, never "not configured".
+
+# health_branch_protection_json <classic_json> <rules_json>
+#   <classic_json> — the classic protection object, or "" when the read failed
+#                    (404 "Branch not protected" included).
+#   <rules_json>   — the effective-rules array, or "" when the read failed.
+#   Echo (compact) one object:
+#     configured             — true | false | null (unknown)
+#     sources                — subset of ["classic","ruleset"]
+#     required_status_checks — union of classic contexts and ruleset checks
+#     required_reviews       — classic PR reviews or a `pull_request` rule
+#     enforce_admins         — classic flag, or null when classic is absent
+#     rule_types             — sorted unique ruleset rule types
+#   plus `error` — "not configured" when configured is false, "unreadable"
+#   when it is null.
+health_branch_protection_json() {
+  local classic="${1:-null}" rules="${2:-null}"
+  # A body that is not JSON (truncated, HTML) is treated as a failed read.
+  jq -e . >/dev/null 2>&1 <<< "$classic" || classic=null
+  jq -e . >/dev/null 2>&1 <<< "$rules" || rules=null
+  jq -cn --argjson c "$classic" --argjson r "$rules" '
+    (if ($c | type) == "object" and ($c | has("message") | not) then $c else null end) as $c
+    | (if ($r | type) == "array" then $r else null end) as $r
+    | (($r // []) | length > 0) as $has_rules
+    | ([if $c != null then "classic" else empty end,
+        if $has_rules then "ruleset" else empty end]) as $sources
+    | if ($sources | length) > 0 then
+        {configured: true, sources: $sources,
+         required_status_checks: ((($c.required_status_checks.contexts // [])
+            + [($r // [])[] | select(.type == "required_status_checks")
+               | .parameters.required_status_checks[]?.context])
+            | unique),
+         required_reviews: (($c.required_pull_request_reviews != null)
+            or any(($r // [])[]; .type == "pull_request")),
+         enforce_admins: ($c.enforce_admins.enabled // null),
+         rule_types: ([($r // [])[].type] | unique)}
+      elif $r == null then {configured: null, error: "unreadable"}
+      else {configured: false, error: "not configured"}
+      end'
+}
+
+# health_branch_protection <owner/repo> <branch>
+#   Read the branch's classic protection and effective rules and echo
+#   health_branch_protection_json. Always returns 0.
+health_branch_protection() {
+  local repo="$1" branch="$2" classic="" rules=""
+  classic=$(gh api "repos/$repo/branches/$branch/protection" 2>/dev/null) || classic=""
+  rules=$(gh api "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || rules=""
+  health_branch_protection_json "$classic" "$rules"
+}
+
+# health_branch_protection_missing <bp_json>
+#   Echo `true` only when protection is confirmed absent (configured == false);
+#   an unknown (null) result is not scored as missing.
+health_branch_protection_missing() {
+  printf '%s' "$1" | jq -r '.configured == false'
 }
