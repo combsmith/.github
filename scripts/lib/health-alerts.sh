@@ -20,6 +20,7 @@
 #   health_dependabot_preflight      — one gh call: probe one repo's Dependabot alerts
 #   health_dependabot_read_summary   — pure: fleet Dependabot read figures from the report
 #   health_preflight_failure_message — pure: the survey's failure line after a 403 probe
+#   health_survey_status             — pure: the report's `partial` / `errors` fields
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
 
@@ -185,4 +186,64 @@ health_preflight_failure_message() {
     + "\($s.unreadable) of \($s.scanned) scanned repos"
     + (if $s.unreadable > 0 then " (\($s.unreadable_repos | join(", ")))" else "" end)
     + ", readable in \($s.readable)."'
+}
+
+# ── Report completeness (#1719) ─────────────────────────────────────────────
+# On 2026-12-12 the survey job failed on the preflight 403 but its report did
+# not say so: `analyze` saw a failed job and a report with no reason in it. The
+# report now carries `partial` and `errors` itself.
+#
+# A preflight 403 still fails the job (#1616): a token that cannot read
+# Dependabot alerts is a configuration error, not noise. Every other read
+# failure (rate limit, 404/5xx, one repo's unreadable count) only marks the
+# report partial.
+
+# The step that fails the survey on a preflight 403. Keep in sync with the step
+# name in compliance-audit-and-improvement.yml (analysis-inputs.bats checks it).
+HEALTH_PREFLIGHT_FAIL_STEP="Fail on Dependabot alerts preflight 403"
+
+# health_survey_status <report_json> <preflight> <probed_repo> <failure_message>
+#   <preflight>       — health_dependabot_preflight result (ok | none | forbidden
+#                       | error), or `skipped` when there was no repo to probe.
+#   <failure_message> — health_preflight_failure_message output ('' if none).
+#   Echo (compact) {partial, errors}. `partial` is true when any error was
+#   recorded. Each error has `source`, `fails_job` and `message`:
+#     dependabot_preflight — the probe got `forbidden` (fails_job: true, with
+#                            the failing `step`) or `error`; has repo, result.
+#     security_alert_reads — repos whose alert counts are unknown (null), with
+#                            the unknown counts per repo.
+#     telemetry_reads      — repos where a non-security read (workflow runs,
+#                            open PRs, branch protection other than 404,
+#                            workflow inventory, issues) failed; per-repo
+#                            `read_errors` lists which.
+health_survey_status() {
+  printf '%s' "$1" | jq -c --arg probe "$2" --arg repo "$3" --arg msg "$4" \
+    --arg step "$HEALTH_PREFLIGHT_FAIL_STEP" '
+    ([(.repos // [])[]
+      | select((.security.unknown_counts // []) | length > 0)
+      | {repo: .full_name, unknown: .security.unknown_counts}]) as $unknown
+    | ([(.repos // [])[]
+      | select((.read_errors // []) | length > 0)
+      | {repo: .full_name, failed: .read_errors}]) as $reads
+    | ([ if $probe == "forbidden" then
+           {source: "dependabot_preflight", repo: $repo, result: $probe,
+            fails_job: true, step: $step,
+            message: (if $msg != "" then $msg
+                      else "Dependabot alerts preflight got HTTP 403 on \($repo)" end)}
+         elif $probe == "error" then
+           {source: "dependabot_preflight", repo: $repo, result: $probe,
+            fails_job: false,
+            message: "Dependabot alerts preflight on \($repo) failed (not a permission 403; cause not determined — e.g. rate limit, 404, 5xx or a transport/TLS failure); see the job log"}
+         else empty end,
+         if ($unknown | length) > 0 then
+           {source: "security_alert_reads", fails_job: false,
+            message: "Security alert counts unreadable (null, not 0) in \($unknown | length) of \((.repos // []) | length) scanned repos",
+            repos: $unknown}
+         else empty end,
+         if ($reads | length) > 0 then
+           {source: "telemetry_reads", fails_job: false,
+            message: "Telemetry reads failed (reported as empty/zero/not configured, not as clean) in \($reads | length) of \((.repos // []) | length) scanned repos",
+            repos: $reads}
+         else empty end ]) as $errors
+    | {partial: (($errors | length) > 0), errors: $errors}'
 }
