@@ -293,8 +293,9 @@ health_branch_protection_json() {
             | unique),
          required_reviews: (($c.required_pull_request_reviews != null)
             or any(($r // [])[]; .type == "pull_request")),
-         enforce_admins: (($c.enforce_admins // null) as $e
-            | if ($e | type) == "object" then ($e.enabled // null)
+         enforce_admins: (($c.enforce_admins) as $e
+            | if ($e | type) == "object" then
+                (if ($e.enabled | type) == "boolean" then $e.enabled else null end)
               elif ($e | type) == "boolean" then $e
               else null end),
          rules_unreadable: ($r == null),
