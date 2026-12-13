@@ -1654,8 +1654,11 @@ check_codeowners() {
       continue
     fi
     local content decoded
-    content=$(printf '%s' "$raw" | jq -r '.content? // empty' 2>/dev/null || echo "")
-    [[ -n "$content" ]] || continue
+    # An empty CODEOWNERS file comes back as `"content": ""`, which is still a
+    # present file (reported as codeowners-empty, not missing). Require a string
+    # `.content` field rather than a non-empty value.
+    printf '%s' "$raw" | jq -e 'type == "object" and (.content | type) == "string"' >/dev/null 2>&1 || continue
+    content=$(printf '%s' "$raw" | jq -r '.content')
     # The contents API returns the body as base64. Reject anything that does not
     # cleanly decode so an error body can never leak in as owner lines (#370).
     decoded=$(printf '%s' "$content" | base64 -d 2>/dev/null) || continue
