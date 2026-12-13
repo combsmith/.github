@@ -3423,8 +3423,13 @@ swap_rulesets_finding_to_hands_off() {
   # incorrectly routed with no signal. `gh issue edit` computes the label set, so
   # removing an already-absent dev-lead label (idempotent rerun) still succeeds.
   local swap_ok=true
-  gh issue edit "$issue" --repo "$ORG/$repo" --add-label "$DEV_LEAD_HANDS_OFF_LABEL" 2>/dev/null || swap_ok=false
-  gh issue edit "$issue" --repo "$ORG/$repo" --remove-label "$DEV_LEAD_LABEL" 2>/dev/null || swap_ok=false
+  # Only drop dev-lead once the add succeeded, so a failed add never leaves the
+  # issue with neither actor label; a later audit retries.
+  if gh issue edit "$issue" --repo "$ORG/$repo" --add-label "$DEV_LEAD_HANDS_OFF_LABEL" 2>/dev/null; then
+    gh issue edit "$issue" --repo "$ORG/$repo" --remove-label "$DEV_LEAD_LABEL" 2>/dev/null || swap_ok=false
+  else
+    swap_ok=false
+  fi
   if [[ "$swap_ok" != "true" ]]; then
     warn "Failed to fully route ruleset finding #$issue in $repo to \`dev-lead:hands-off\` (label add/remove failed — issue may be incorrectly routed)"
     return 1

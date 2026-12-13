@@ -91,7 +91,7 @@ FULL_SIGNATURE() {
 }
 
 @test "routing: bootstrap category → dev-lead:hands-off (needs an org-admin PAT)" {
-  run bash -c 'REPORT_DIR=$(mktemp -d); trap '"'"'rm -rf $REPORT_DIR'"'"' EXIT; source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"; category_actor_label bootstrap'
+  run bash -c 'REPORT_DIR=$(mktemp -d); trap '"'"'rm -rf -- "$REPORT_DIR"'"'"' EXIT; source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"; category_actor_label bootstrap'
   [ "$status" -eq 0 ]
   [ "$output" = "dev-lead:hands-off" ]
 }
