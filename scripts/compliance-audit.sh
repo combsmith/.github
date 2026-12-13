@@ -1659,7 +1659,6 @@ check_codeowners() {
     # The contents API returns the body as base64. Reject anything that does not
     # cleanly decode so an error body can never leak in as owner lines (#370).
     decoded=$(printf '%s' "$content" | base64 -d 2>/dev/null) || continue
-    [[ -n "$decoded" ]] || continue
     found=true
     codeowners_content="$decoded"
     break
@@ -3559,8 +3558,8 @@ Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-autome
 An org admin (classic PAT with \`repo\` + \`admin:org\`) then runs, in a checkout of \`${ORG}/.github\`:
 
 \`\`\`bash
-DRY_RUN=true bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
-bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
+GH_TOKEN=<token> DRY_RUN=true bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
+GH_TOKEN=<token> bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
 \`\`\`
 
 Then the manual steps: grant the repo access to the \`INITIATIVES_APP_ID\` / \`INITIATIVES_APP_PRIVATE_KEY\` org secrets, enable Discussions with the **Ideas** and **General** categories, and set the description and topics.
