@@ -1,0 +1,102 @@
+## Organization Standards
+### What lives where — `.github` vs `.github-private`
+## Creating a new repository
+## Project Context
+## Git Workflow
+### Branch Creation
+### Branch Switching
+## Development Environment
+## Test-Driven Development (TDD)
+### Decision Logic Lives in a Pure, Tested Script
+## End-to-End Testing — Validate Real Functional Requirements
+### What E2E Tests MUST Do
+### Forbidden Patterns
+### Test Structure — Arrange, Act, Assert, Verify, Cleanup
+### Test Design Patterns
+### API E2E
+### Backend E2E
+### Frontend E2E (Web and Mobile)
+### Agentic Directives
+## Pre-Commit Quality Checks
+## Code Style & Commits
+## Coding Standards & Principles
+### SOLID Principles
+### CLEAN Code
+### DRY — Don't Repeat Yourself
+### DDD — Domain-Driven Design
+### KISS — Keep It Simple
+### YAGNI — You Aren't Gonna Need It
+### Defensive Coding at System Boundaries
+### Fail Loud, Never Fake
+### Separation of Concerns
+### Breaking Changes — Human Approval Required
+### Code Organization
+## Pull Request Reviews
+## Security & Secrets
+## BMAD Method — Spec-Driven Development
+### Setup
+### Required Workflow
+### BMAD Agents Available
+## CI Quality Gates — Required Checks
+### Security & Code Analysis
+### Automated Code Review
+### Code Quality
+### Testing
+### Enforcement
+### Branch Protection & Repository Rulesets
+#### Classic Branch Protection (all repos)
+#### Required Status Checks by Repo
+#### Repository Rulesets — `pr-quality` (all repos)
+#### SonarCloud Check Names
+#### Thread Resolution Policy
+#### Dependabot Auto-Merge
+#### Pull Request Limits (automation open-PR cap)
+## Multi-Agent Isolation — Git Worktrees
+### Rules
+### Detecting File Overlap
+### Worktree Naming Convention
+### Tool-Specific Setup
+### Environment & Dependencies
+### Cleanup
+### Repository Configuration
+### Multi-Repo Orchestration
+### Coordination Checklist (for humans orchestrating multiple agents)
+## Multi-Agent Issue Coordination
+### Claim-Before-Work Protocol
+### File-Conflict Check
+### Compliance Umbrella Issues
+## Stacked PRs for Epic/Feature Development
+### How It Works
+### Rules for Stacked Epic/Feature PRs
+### Workflow — Planning the Stack
+### Workflow — Implementing the Stack
+### Workflow — Merging the Stack
+### Workflow — Handling Changes to a Lower Epic/Feature PR
+### Keeping Epic/Feature Branches in Sync with Main
+### Story and Sprint Organization Within an Epic/Feature
+### Combining Stacked Epics/Features with Parallel Agents
+### Stack Coordination Checklist
+### Tooling Notes
+## Agent Operation Guidance
+## Structured Logging
+### Format & Fields
+### Correlation & Tracing
+### Log Levels
+### What to Log
+### What NOT to Log
+### Agentic Directives
+### Go Patterns
+### TypeScript / Node Patterns
+## CQRS — Command Query Responsibility Segregation
+### When to Apply
+### Separation Rules
+### Naming Conventions
+### Command Patterns
+### Command Validation
+### Query Patterns
+### Domain Events
+### Eventual Consistency
+### GraphQL + CQRS Integration
+### Agentic Directives
+### Testing CQRS
+## References
