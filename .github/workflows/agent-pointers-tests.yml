@@ -1,0 +1,107 @@
+# Quality gates for the agent-instruction pointer tooling (#1738, Epic #1733).
+#
+# Triggered on any PR that touches:
+#   - scripts/lib/agent-pointers.sh
+#   - scripts/sync-agent-pointers.sh
+#   - scripts/emit-standard-file.sh
+#   - scripts/lib/standards-deploy.sh
+#   - scripts/compliance-audit.sh
+#   - standards/agent-pointers/**
+#   - test/scripts/lib/agent-pointers.bats
+#   - test/scripts/sync-agent-pointers/**
+#   - test/scripts/compliance-audit/copilot-instructions-pointer.bats
+#   - tests/test_emit_standard_file_agent_pointers.bats
+#
+# Gates (all must pass before merge):
+#   1. shellcheck — static analysis of the classifier lib, sweep and emitter
+#   2. bats       — classifier, sweep dry-run, repo-template emitter, and the
+#                   compliance-audit pointer-form exemption
+
+name: Agent Pointers Tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/lib/agent-pointers.sh'
+      - 'scripts/sync-agent-pointers.sh'
+      - 'scripts/emit-standard-file.sh'
+      - 'scripts/lib/standards-deploy.sh'
+      - 'scripts/compliance-audit.sh'
+      - 'standards/agent-pointers/**'
+      - 'test/scripts/lib/agent-pointers.bats'
+      - 'test/scripts/sync-agent-pointers/**'
+      - 'test/scripts/compliance-audit/copilot-instructions-pointer.bats'
+      - 'tests/test_emit_standard_file_agent_pointers.bats'
+      - '.github/workflows/agent-pointers-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/lib/agent-pointers.sh'
+      - 'scripts/sync-agent-pointers.sh'
+      - 'scripts/emit-standard-file.sh'
+      - 'scripts/lib/standards-deploy.sh'
+      - 'scripts/compliance-audit.sh'
+      - 'standards/agent-pointers/**'
+      - 'test/scripts/lib/agent-pointers.bats'
+      - 'test/scripts/sync-agent-pointers/**'
+      - 'test/scripts/compliance-audit/copilot-instructions-pointer.bats'
+      - 'tests/test_emit_standard_file_agent_pointers.bats'
+      - '.github/workflows/agent-pointers-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-pointers-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint and bats
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Install bats, shellcheck, and jq
+        # Retry the apt update+install: a transient mirror/CDN blip would
+        # otherwise red the whole job. Three attempts with backoff; the final
+        # attempt uses -q instead of -qq so apt output is visible in CI logs.
+        run: |
+          set -euo pipefail
+          installed=0
+          for attempt in 1 2 3; do
+            apt_flags=(-qq)
+            [ "${attempt}" -eq 3 ] && apt_flags=(-q)
+            if sudo apt-get update "${apt_flags[@]}" \
+              && sudo apt-get install -y --no-install-recommends bats shellcheck jq; then
+              installed=1
+              break
+            fi
+            echo "apt install attempt ${attempt} failed" >&2
+            [ "${attempt}" -lt 3 ] && sleep $((attempt * 5))
+          done
+          if [ "${installed}" -ne 1 ]; then
+            echo "apt install failed after 3 attempts" >&2
+            exit 1
+          fi
+
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          shellcheck --severity=warning -x \
+            scripts/lib/agent-pointers.sh \
+            scripts/sync-agent-pointers.sh \
+            scripts/emit-standard-file.sh
+
+      - name: Run bats suite
+        run: |
+          bats --print-output-on-failure \
+            test/scripts/lib/agent-pointers.bats \
+            test/scripts/sync-agent-pointers/ \
+            test/scripts/compliance-audit/copilot-instructions-pointer.bats \
+            tests/test_emit_standard_file_agent_pointers.bats
