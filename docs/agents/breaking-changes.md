@@ -1,7 +1,7 @@
 # Breaking Changes — Human Approval Required
 
 > Moved from [`AGENTS.md`](../../AGENTS.md) → *Coding Standards & Principles → Breaking Changes* word for word (#1737).
-> Read this before removing, renaming or changing the shape of anything another caller, consumer or test depends on.
+> Read this before removing, renaming or changing the shape of anything another caller, consumer or test depends on, including tightening validation or changing behaviour.
 
 Agents MUST NOT introduce breaking changes without explicit human approval. A breaking change is any modification that causes existing consumers, callers, or dependents to fail,
 produce incorrect results, or require changes on their end. **When in doubt, treat it as breaking.**

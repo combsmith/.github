@@ -1,7 +1,7 @@
 # Multi-Agent Issue Coordination
 
 > Moved from [`AGENTS.md`](../../AGENTS.md) → *Multi-Agent Issue Coordination* word for word (#1737).
-> Read this before picking up an issue from a shared backlog (claim-before-work), or when working compliance findings.
+> Read this before working any GitHub issue or compliance finding (claim-before-work).
 
 When multiple autonomous agents work from the same issue queue (e.g., during a compliance remediation run), they MUST
 coordinate via GitHub labels and PR checks to prevent duplicate work. This protocol is mandatory for any agent picking

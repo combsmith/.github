@@ -2,14 +2,15 @@
 
 The org [`AGENTS.md`](../../AGENTS.md) holds only the rules that apply in every session, so it stays under 16 KB
 (#1737). Every other section was moved here word for word. Its old heading in `AGENTS.md` keeps a one-line
-**On demand** pointer that says when to read it, so existing links to those headings still land somewhere useful.
+**On demand** pointer that says when to read it. Links to a moved `##` heading still find that pointer; links to a
+`###` heading inside a moved section now land at the top of `AGENTS.md` and must point at the topic doc instead.
 
 ## Topic docs
 
 | Doc | When to read it |
 |-----|-----------------|
 | [`bmad.md`](bmad.md) | Read this when the repo uses BMAD, or when planning or implementing a feature, epic or story. |
-| [`breaking-changes.md`](breaking-changes.md) | Read this before removing, renaming or changing the shape of anything another caller, consumer or test depends on. |
+| [`breaking-changes.md`](breaking-changes.md) | Read this before removing, renaming or changing the shape of anything another caller, consumer or test depends on, including tightening validation or changing behaviour. |
 | [`ci-quality-gates.md`](ci-quality-gates.md) | Read this before opening, fixing or merging a pull request, or when a required check or ruleset blocks a merge. |
 | [`coding-principles.md`](coding-principles.md) | Read this when designing or refactoring code: it holds SOLID, CLEAN, DRY, DDD, KISS, YAGNI, defensive coding, separation of concerns and code organization. |
 | [`cqrs.md`](cqrs.md) | Read this when adding commands, queries, events, projections or GraphQL mutations, or deciding whether to use CQRS. |
@@ -17,11 +18,11 @@ The org [`AGENTS.md`](../../AGENTS.md) holds only the rules that apply in every 
 | [`decision-logic.md`](decision-logic.md) | Read this when writing or changing a reusable workflow or script that makes a decision (gate, verdict, routing). |
 | [`development-environment.md`](development-environment.md) | Read this when asked to run or launch an app. |
 | [`e2e-testing.md`](e2e-testing.md) | Read this when writing or reviewing end-to-end tests. |
-| [`issue-coordination.md`](issue-coordination.md) | Read this before picking up an issue from a shared backlog (claim-before-work), or when working compliance findings. |
+| [`issue-coordination.md`](issue-coordination.md) | Read this before working any GitHub issue or compliance finding (claim-before-work). |
 | [`multi-agent-isolation.md`](multi-agent-isolation.md) | Read this when more than one agent works on the same repository, or when setting up a worktree. |
 | [`repo-boundaries.md`](repo-boundaries.md) | Read this before adding a standard, ruleset or org-wide script, to decide whether it belongs in `.github` or `.github-private`. |
 | [`stacked-prs.md`](stacked-prs.md) | Read this when planning or working a stack of dependent epic or feature PRs. |
-| [`structured-logging.md`](structured-logging.md) | Read this when adding or changing logging in a service. |
+| [`structured-logging.md`](structured-logging.md) | Read this when adding or changing logging in a service, or adding an HTTP/GraphQL handler. |
 
 ## Where each old heading went
 

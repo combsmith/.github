@@ -92,7 +92,7 @@ but forced operations (e.g., `git checkout -f` or `git reset --hard`) or resolvi
 
 ### Decision Logic Lives in a Pure, Tested Script
 
-**On demand:** read [`docs/agents/decision-logic.md`](docs/agents/decision-logic.md) when writing a workflow or script that makes a decision.
+**On demand:** read [`docs/agents/decision-logic.md`](docs/agents/decision-logic.md) when writing or changing a workflow or script that makes a decision.
 
 ---
 
@@ -165,7 +165,8 @@ reason, a UI banner ("Showing cached data from 2h ago"), a metric increment on a
 
 ### Breaking Changes — Human Approval Required
 
-**On demand:** read [`docs/agents/breaking-changes.md`](docs/agents/breaking-changes.md) before removing, renaming or reshaping anything others depend on. Breaking changes need explicit human approval.
+**On demand:** read [`docs/agents/breaking-changes.md`](docs/agents/breaking-changes.md) before removing, renaming or reshaping anything others depend on,
+including tightening validation or changing behaviour. Breaking changes need explicit human approval.
 
 ---
 
@@ -211,13 +212,13 @@ reason, a UI banner ("Showing cached data from 2h ago"), a metric increment on a
 
 ## Multi-Agent Issue Coordination
 
-**On demand:** read [`docs/agents/issue-coordination.md`](docs/agents/issue-coordination.md) before picking up an issue from a shared backlog (claim-before-work).
+**On demand:** read [`docs/agents/issue-coordination.md`](docs/agents/issue-coordination.md) before working any GitHub issue or compliance finding (claim-before-work).
 
 ---
 
 ## Stacked PRs for Epic/Feature Development
 
-**On demand:** read [`docs/agents/stacked-prs.md`](docs/agents/stacked-prs.md) when working a stack of dependent epic or feature PRs.
+**On demand:** read [`docs/agents/stacked-prs.md`](docs/agents/stacked-prs.md) when planning or working a stack of dependent epic or feature PRs.
 
 ---
 
@@ -245,13 +246,13 @@ reason, a UI banner ("Showing cached data from 2h ago"), a metric increment on a
 
 ## Structured Logging
 
-**On demand:** read [`docs/agents/structured-logging.md`](docs/agents/structured-logging.md) when adding or changing service logging.
+**On demand:** read [`docs/agents/structured-logging.md`](docs/agents/structured-logging.md) when adding or changing service logging, or adding an HTTP/GraphQL handler.
 
 ---
 
 ## CQRS — Command Query Responsibility Segregation
 
-**On demand:** read [`docs/agents/cqrs.md`](docs/agents/cqrs.md) when adding commands, queries, events or projections.
+**On demand:** read [`docs/agents/cqrs.md`](docs/agents/cqrs.md) when adding commands, queries, events, projections or GraphQL mutations, or deciding whether to use CQRS.
 
 ---
 

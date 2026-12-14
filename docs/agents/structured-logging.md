@@ -1,7 +1,7 @@
 # Structured Logging
 
 > Moved from [`AGENTS.md`](../../AGENTS.md) → *Structured Logging* word for word (#1737).
-> Read this when adding or changing logging in a service.
+> Read this when adding or changing logging in a service, or adding an HTTP/GraphQL handler.
 
 All services MUST use structured logging. Structured logs are machine-parseable, correlatable across services, and essential for observability.
 These rules apply to every language and framework in the stack.
