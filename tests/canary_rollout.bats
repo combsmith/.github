@@ -4720,6 +4720,60 @@ GHEOF
   grep -q "BLOCKED" "$summ"
 }
 
+# ── a failed run-list fetch is a BLOCKED gate, never "fully rolled out" (#1744) ──────────
+# codeql's run_workflow "CodeQL" also matched the default-setup workflow dynamic/github-code-scanning/codeql,
+# so `gh run list --workflow CodeQL` failed ("could not resolve to a unique workflow"). _run_json failed
+# closed, but under `set -e` that failure killed the _frontier_state subshell before it printed a pair, and
+# evaluate / promote read the empty output as "nothing pending" and reported "fully rolled out".
+# _fetchfail_stub: _multicand_stub with next=C1 (cut 3 days ago), every other ring on PRIOR (so only
+# next->ring0 is pending). `gh run list` fails every attempt; everything else delegates to the stub.
+_fetchfail_stub() {
+  _multicand_stub C1 PRIOR PRIOR PRIOR "3 days" "3 days" "3 days"
+  mv "$STUB_BIN/gh" "$STUB_BIN/gh.real"
+  cat > "$STUB_BIN/gh" <<GHEOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"run list"*) echo "could not resolve to a unique workflow; found: codeql.yml codeql" >&2; exit 1 ;;
+esac
+exec "$STUB_BIN/gh.real" "\$@"
+GHEOF
+  chmod +x "$STUB_BIN/gh"
+}
+
+@test "#1744: evaluate holds the pair BLOCKED (FETCH_ERROR) on a failed run-list fetch — never 'fully rolled out'" {
+  _fetchfail_stub
+  run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$MC_RINGS" CANARY_GH_RETRY_SLEEP=0 CANARY_GH_RETRIES=2 \
+    bash "$ORCH" evaluate dev-lead
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"fully rolled out"* ]]
+  [[ "$output" == *"decision for next ring 'ring0' [next->ring0]: BLOCKED"* ]]
+  [[ "$output" == *"triage=FETCH_ERROR"* ]]
+  # The fetch failure itself is named (the repo and gh's reason), not just a bare BLOCKED.
+  [[ "$output" == *"could not resolve to a unique workflow"* ]]
+  [[ "$output" == *"run history could not be read"*"combsmith/"* ]]
+}
+
+@test "#1744: promote does not report 'nothing to promote' or move a tag on a failed run-list fetch" {
+  _fetchfail_stub
+  run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$MC_RINGS" CANARY_GH_RETRY_SLEEP=0 CANARY_GH_RETRIES=2 \
+    bash "$ORCH" promote dev-lead --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"fully rolled out"* ]]
+  [[ "$output" != *"nothing to promote"* ]]
+  [[ "$output" != *"would: gh api PATCH"* ]]
+  [[ "$output" == *"gate=BLOCKED for ring 'ring0' [next->ring0]"*"triage=FETCH_ERROR"* ]]
+}
+
+@test "#1744: sync-issues still sees a fetch failure as a data gap (the per-pair flag is forwarded, #820)" {
+  _fetchfail_stub
+  local summ="$BATS_TEST_TMPDIR/ff.md"; : > "$summ"
+  run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$MC_RINGS" ISSUE_REPO="combsmith/.github-private" \
+    CANARY_GH_RETRY_SLEEP=0 CANARY_GH_RETRIES=2 GITHUB_STEP_SUMMARY="$summ" bash "$ORCH" sync-issues
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"opened blocker issue"* ]]
+  grep -q "PARTIAL DATA" "$ISSUE_LOG"
+}
+
 @test "#1118: promote --override never acts on an unresolvable candidate (no tag is moved to a sentinel)" {
   _multicand_stub NONE C3 C3 PRIOR "1 hours" "3 days" "30 hours"
   run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$MC_RINGS" bash "$ORCH" promote dev-lead --override --dry-run
@@ -6523,6 +6577,20 @@ GHEOF
   [ "$status" -eq 0 ]
   # An alias never repeats run_workflow (it would be read twice for nothing).
   run jq -e '[.agents[] | select(has("run_workflow_aliases")) | . as $a | ($a.run_workflow_aliases | index($a.run_workflow)) == null] | all' "$RINGS"
+  [ "$status" -eq 0 ]
+}
+
+@test "registry lint: no run_workflow name matches code-scanning default setup's dynamic CodeQL workflow (#1744)" {
+  # Every repo that ever enabled code-scanning default setup keeps a `dynamic/github-code-scanning/codeql`
+  # workflow named "CodeQL", even after default setup is disabled. A bare "CodeQL" matches it as well as the
+  # stub, so `gh run list --workflow CodeQL` fails ("could not resolve to a unique workflow") on every member.
+  run jq -r '[.agents | to_entries[] | .key as $k
+              | ((.value.run_workflow // empty), (.value.run_workflow_aliases // [])[]?)
+              | select(type == "string" and ascii_downcase == "codeql") | $k] | unique | join(",")' "$RINGS"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "agents using the ambiguous name CodeQL: $output"; false; }
+  # codeql reads its stub by file name, which is unique on every member.
+  run jq -e '.agents.codeql.run_workflow == "codeql.yml"' "$RINGS"
   [ "$status" -eq 0 ]
 }
 
