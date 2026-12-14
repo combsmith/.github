@@ -347,8 +347,16 @@ apply_codeql_default_setup() {
 
   # Pending the stub (#1690): neither cut over nor opted down.
   if codeql_pending_stub "$repo"; then
-    local stub_name pending_state
-    stub_name=$(gh api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' 2>/dev/null || echo "")
+    local stub_name pending_state api_rc=0
+    stub_name=$(gh api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' 2>&1) || api_rc=$?
+    if [[ "$api_rc" -ne 0 ]]; then
+      if [[ "$stub_name" == *"HTTP 404"* ]]; then
+        stub_name=""
+      else
+        warn "  Failed to check for codeql.yml in $repo due to an API error (not a 404). Skipping default setup configuration to prevent conflicts."
+        return 0
+      fi
+    fi
     if [[ "$stub_name" == "codeql.yml" ]]; then
       pending_state=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || echo "")
       if [[ "$pending_state" == "configured" ]]; then
