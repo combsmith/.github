@@ -1449,7 +1449,7 @@ operations, `actions: read` and `checks: read` for CI monitoring via GitHub MCP 
 
 **Dependabot behavior:** The Claude Code step in the `claude` job was skipped
 for Dependabot PRs. The job still ran and reported SUCCESS to satisfy required
-status checks. See [AGENTS.md](../AGENTS.md#claude-code-workflow-on-dependabot-prs).
+status checks. See [AGENTS.md § Dependabot Auto-Merge](../docs/agents/ci-quality-gates.md#dependabot-auto-merge).
 
 **Issue trigger security:** The `issues: [labeled]` event fired when any user
 with triage or write access applied a label. Only the `claude` label triggered
