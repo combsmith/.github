@@ -316,6 +316,13 @@ deploy() {
   grep -q 'git/refs/heads/gitignore-baseline/20261119 --method PATCH --raw-field sha=basesha111 -F force=true' "$GH_CALLS"
 }
 
+@test "an existing agent-pointers/ branch without an open PR is reset, not refused (#1738)" {
+  GH_REF_CREATE_RC="1"; export GH_REF_CREATE_RC
+  run sd_deploy_files_via_pr combsmith/markets agent-pointers/20261214 add-label t b CLAUDE.md "$LOCAL_FILE"
+  [[ "$output" != *"branch-reset-refused"* ]]
+  grep -q 'git/refs/heads/agent-pointers/20261214 --method PATCH --raw-field sha=basesha111 -F force=true' "$GH_CALLS"
+}
+
 @test "force-reset logs the discarded head SHA to stderr" {
   GH_REF_CREATE_RC="1"; export GH_REF_CREATE_RC
   GH_OLD_HEAD="oldhead222"; export GH_OLD_HEAD

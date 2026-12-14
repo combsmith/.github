@@ -12,6 +12,9 @@
 # Usage:
 #   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline .gitignore
 #   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline .claude/settings.json
+#   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline CLAUDE.md
+#   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline GEMINI.md
+#   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-baseline .github/copilot-instructions.md
 #   STANDARDS_DIR=<path> bash scripts/emit-standard-file.sh --emit-workflow dev-lead.yml
 #
 # --emit-baseline .gitignore
@@ -23,6 +26,13 @@
 # --emit-baseline .claude/settings.json
 #   Validate and print the canonical Claude Code baseline settings from
 #   $STANDARDS_DIR/standards/claude-settings.json.
+#
+# --emit-baseline CLAUDE.md | GEMINI.md | .github/copilot-instructions.md
+#   Print the agent-instruction pointer VERBATIM from
+#   $STANDARDS_DIR/standards/agent-pointers/ (#1738, Epic #1733). CLAUDE.md and
+#   GEMINI.md are exactly the one line `@AGENTS.md`; copilot-instructions.md is
+#   a short pointer to AGENTS.md under 2 KB. New repos start compliant with the
+#   pointer rule. A pointer that drifted from that shape is REFUSED, not emitted.
 #
 # --emit-workflow <name.yml>
 #   Print the caller-stub workflow VERBATIM from $STANDARDS_DIR/standards/workflows/,
@@ -48,9 +58,11 @@ set -euo pipefail
 STANDARDS_REF="${STANDARDS_REF:-standards/v1-stable}"
 STANDARDS_DIR="${STANDARDS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)}"
 
+SUPPORTED_BASELINES=".gitignore, .claude/settings.json, CLAUDE.md, GEMINI.md, .github/copilot-instructions.md"
+
 _usage() {
   echo "Usage: $0 --emit-baseline <file> | --emit-workflow <name.yml>" >&2
-  echo "  --emit-baseline supported files: .gitignore, .claude/settings.json" >&2
+  echo "  --emit-baseline supported files: ${SUPPORTED_BASELINES}" >&2
   echo "  --emit-workflow reads standards/workflows/<name.yml> verbatim" >&2
   exit 2
 }
@@ -177,8 +189,31 @@ EOF
     jq -e . "$settings_src" >/dev/null
     cat "$settings_src"
     ;;
+  CLAUDE.md|GEMINI.md|.github/copilot-instructions.md)
+    pointer_src="${STANDARDS_DIR}/standards/agent-pointers/${file##*/}"
+    if [[ ! -f "$pointer_src" ]]; then
+      echo "::error::missing canonical pointer at standards/agent-pointers/${file##*/}" >&2
+      exit 2
+    fi
+    if [[ "$file" == ".github/copilot-instructions.md" ]]; then
+      # Fail loud if the canonical pointer grew past the 2 KB warn line or
+      # stopped pointing at AGENTS.md.
+      if [[ "$(wc -c < "$pointer_src")" -ge 2048 ]] || ! grep -q 'AGENTS\.md' "$pointer_src"; then
+        echo "::error::refusing to emit '${file}': the canonical pointer must reference AGENTS.md and stay under 2 KB" >&2
+        exit 3
+      fi
+    else
+      # shellcheck source=lib/agent-pointers.sh
+      source "${STANDARDS_DIR}/scripts/lib/agent-pointers.sh"
+      if ! ap_is_pointer "$pointer_src"; then
+        echo "::error::refusing to emit '${file}': the canonical file must be exactly the one line '@AGENTS.md'" >&2
+        exit 3
+      fi
+    fi
+    cat "$pointer_src"
+    ;;
   *)
-    echo "::error::unknown file '${file}' — supported files: .gitignore, .claude/settings.json" >&2
+    echo "::error::unknown file '${file}' — supported files: ${SUPPORTED_BASELINES}" >&2
     exit 2
     ;;
 esac
