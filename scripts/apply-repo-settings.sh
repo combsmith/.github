@@ -354,7 +354,9 @@ apply_codeql_default_setup() {
         stub_name=""
       else
         warn "  Failed to check for codeql.yml in $repo due to an API error (not a 404). Skipping default setup configuration to prevent conflicts."
-        return 0
+        # Safe not to PATCH an unknown workflow state, but the step did not complete:
+        # return non-zero so apply_repo records it in FAILED_STEPS.
+        return 1
       fi
     fi
     if [[ "$stub_name" == "codeql.yml" ]]; then

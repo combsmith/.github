@@ -38,6 +38,7 @@ _run_check() {
     check_codeql_default_setup "$REPO"
     cat "$REPORT_DIR/findings.json"
     if repo_has_inconclusive_checks "$REPO"; then echo "INCONCLUSIVE=yes"; else echo "INCONCLUSIVE=no"; fi
+    if check_is_inconclusive "$REPO" codeql-default-setup-enabled; then echo "SETUP_CHECK_INCONCLUSIVE=yes"; else echo "SETUP_CHECK_INCONCLUSIVE=no"; fi
     if check_is_inconclusive "$REPO" codeql-advanced-config-disallows-advanced; then echo "CONFIG_CHECK_INCONCLUSIVE=yes"; else echo "CONFIG_CHECK_INCONCLUSIVE=no"; fi
   '
 }
@@ -166,6 +167,13 @@ exit 0'
   [ "$status" -eq 0 ]
   [[ "$output" != *"codeql-default-setup-enabled"* ]]
   [[ "$output" == *"codeql-stub-unlisted"* ]]
+}
+
+@test "unlisted repo, default-setup state forbidden (403) → the setup check is held inconclusive, the repo is not" {
+  run _run_check "demo-repo" "$DEFAULT_SETUP_FORBIDDEN"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SETUP_CHECK_INCONCLUSIVE=yes"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
 }
 
 @test "opted-down repo on default setup with no codeql.yml → no finding" {

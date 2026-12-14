@@ -739,6 +739,20 @@ _only_real_step() {
   [ "$status" -eq 1 ]
 }
 
+@test "apply_codeql_default_setup returns non-zero and does not PATCH when the codeql.yml lookup fails with a non-404 (#1690)" {
+  gh() {
+    if [[ "$*" == *"-X PATCH"* ]]; then echo "PATCH called" >&2; return 0; fi
+    if [[ "$*" == *"contents/.github/workflows/codeql.yml"* ]]; then
+      printf 'gh: Bad Gateway (HTTP 502)\n'
+      return 1
+    fi
+    printf 'not-configured\n'
+  }
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"PATCH called"* ]]
+}
+
 @test "apply_codeql_default_setup returns 0 on a benign not-supported response (AC6c)" {
   # GHAS unavailable for the repo — GitHub rejects the PATCH but the repo genuinely
   # cannot support CodeQL default setup. A legitimate skip, not a failure.

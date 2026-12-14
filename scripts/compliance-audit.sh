@@ -2262,6 +2262,10 @@ check_codeql_pending_stub() {
     known=1
   elif echo "$raw_response" | jq -e '.status == "403"' > /dev/null 2>&1; then
     info "  CodeQL default setup state not readable for $repo — audit token lacks required permissions (403)"
+    # No finding, but an already-open codeql-default-setup-enabled issue must not be
+    # closed as passing on a state we could not read. Narrow hold: stub findings and
+    # unrelated closures still proceed.
+    mark_checks_inconclusive "$repo" "codeql-default-setup-enabled"
   else
     info "  CodeQL default setup state not readable for $repo — marking the repo inconclusive"
     mark_repo_inconclusive "$repo"
