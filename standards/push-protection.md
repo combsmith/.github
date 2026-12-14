@@ -500,12 +500,21 @@ audit token the visibility it needs — both steps may be needed.
 `compliance-audit-and-improvement.yml` also reads each repository's open
 Dependabot alerts with `ORG_SCORECARD_TOKEN`. That needs the same
 `security_events` scope on the classic PAT (or **Dependabot alerts: read** on a
-fine-grained token / GitHub App). Without it every Dependabot count is unknown
-and the survey's Dependabot alerts preflight fails the job with HTTP 403 (see issues #1616 and #1720).
-Verify after granting it:
+fine-grained token / GitHub App). Without it, Dependabot counts are unknown
+(`null`, never 0) for the affected repositories. The survey's preflight probes
+only the first repository: an HTTP 403 that is a permission failure on that
+probed repository fails the job. A 403 on any other repository leaves only that
+repository's count unknown and marks the report partial; it does not fail the
+job. Results are therefore described per repository (see issues #1616 and #1720).
+Verify after granting it, against a repository that has Dependabot alerts
+enabled (a repository with alerts disabled can answer 403 even when the token is
+fine) and with the survey token, not your local `gh` login. Read the token from
+a prompt so it stays out of shell history:
 
 ```bash
-gh api "repos/<owner>/<repo>/dependabot/alerts?per_page=1"   # 200, not 403
+read -rs -p "ORG_SCORECARD_TOKEN: " GH_TOKEN && export GH_TOKEN
+gh api "repos/<owner>/<repo-with-dependabot-enabled>/dependabot/alerts?per_page=1"   # 200, not 403
+unset GH_TOKEN
 ```
 
 ---

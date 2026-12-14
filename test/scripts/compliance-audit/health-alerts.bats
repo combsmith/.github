@@ -441,6 +441,25 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$(jq -c .rules_unreadable <<< "$output")" = "true" ]
 }
 
+@test "bp_json: classic read error + no rules → unknown, never 'not configured'" {
+  run _ha "health_branch_protection_json '' '[]' error"
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp_json: classic read error + rules present → configured but classic_unreadable" {
+  run _ha "health_branch_protection_json '' '$RULES_ORG' error"
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp read: a classic 403 is unreadable, not 'not configured'" {
+  GH_RC=1 GH_STDOUT='[]' GH_STDERR='gh: Forbidden (HTTP 403)' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha main"
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+  [ "$(jq -c .configured <<< "$output")" != "false" ]
+}
+
 @test "bp_json: a non-array rules body is treated as unreadable" {
   run _bp "" '{"message":"Not Found"}'
   [ "$(jq -c .configured <<< "$output")" = "null" ]

@@ -262,6 +262,8 @@ health_survey_status() {
 #   <classic_json> — the classic protection object, or "" when the read failed
 #                    (404 "Branch not protected" included).
 #   <rules_json>   — the effective-rules array, or "" when the read failed.
+#   <classic_status> — optional: `error` when the classic read failed for any
+#                    reason other than 404; anything else means absent/ok.
 #   Echo (compact) one object:
 #     configured             — true | false | null (unknown)
 #     sources                — subset of ["classic","ruleset"]
@@ -271,18 +273,26 @@ health_survey_status() {
 #                              or null when classic is absent
 #     rules_unreadable       — true when the effective-rules read failed, so the
 #                              ruleset requirements shown are incomplete
+#     classic_unreadable     — true when the classic read failed with anything
+#                              other than a confirmed 404 (<classic_status>
+#                              `error`); only confirmed absence may yield
+#                              configured:false
 #     rule_types             — sorted unique ruleset rule types
 #   plus `error` — "not configured" when configured is false, "unreadable"
 #   when it is null.
 health_branch_protection_json() {
-  local classic="${1:-null}" rules="${2:-null}"
+  local classic="${1:-null}" rules="${2:-null}" cstatus="${3:-}"
+  # Classic read outcome: absent (confirmed 404 or no body), error (any other
+  # failure). Default: an empty body is confirmed absence.
+  [[ "$cstatus" == "error" ]] || cstatus=absent
   # A body that is not JSON (truncated, HTML) is treated as a failed read.
   jq . >/dev/null 2>&1 <<< "$classic" || classic=null
   jq . >/dev/null 2>&1 <<< "$rules" || rules=null
-  jq -cn --argjson c "$classic" --argjson r "$rules" '
+  jq -cn --argjson c "$classic" --argjson r "$rules" --arg cs "$cstatus" '
     (if ($c | type) == "object" and ($c | has("message") | not) then $c else null end) as $c
     | (if ($r | type) == "array" then $r else null end) as $r
     | (($r // []) | length > 0) as $has_rules
+    | ($c == null and $cs == "error") as $classic_unreadable
     | ([if $c != null then "classic" else empty end,
         if $has_rules then "ruleset" else empty end]) as $sources
     | if ($sources | length) > 0 then
@@ -299,7 +309,9 @@ health_branch_protection_json() {
               elif ($e | type) == "boolean" then $e
               else null end),
          rules_unreadable: ($r == null),
+         classic_unreadable: $classic_unreadable,
          rule_types: ([($r // [])[].type] | unique)}
+      elif $classic_unreadable then {configured: null, error: "unreadable", classic_unreadable: true}
       elif ($c == null and $r == null) then {configured: null, error: "unreadable"}
       elif ($c != null and $r == null) then {configured: null, error: "unreadable"}
       else {configured: false, error: "not configured"}
@@ -310,14 +322,22 @@ health_branch_protection_json() {
 #   Read the branch's classic protection and effective rules and echo
 #   health_branch_protection_json. Always returns 0.
 health_branch_protection() {
-  local repo="$1" branch="$2" classic="" rules=""
-  classic=$(gh api "repos/$repo/branches/$branch/protection" 2>/dev/null) || classic=""
+  local repo="$1" branch="$2" classic="" rules="" cerr cstatus=absent
+  cerr=$(mktemp)
+  if ! classic=$(gh api "repos/$repo/branches/$branch/protection" 2>"$cerr"); then
+    # Only a confirmed 404 ("Branch not protected") is absence; 403/5xx/other is unknown.
+    if ! grep -qi 'http 404' "$cerr" && ! grep -qi '"status": *"404"' <<< "$classic"; then
+      cstatus=error
+    fi
+    classic=""
+  fi
+  rm -f "$cerr"
   # --paginate prints one JSON array per page; merge them so rules past page 1 count.
   rules=$(gh api --paginate "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || rules=""
   if [[ -n "$rules" ]]; then
     rules=$(jq -se 'if all(.[]; type == "array") then add // [] else error("not a rules list") end' <<< "$rules" 2>/dev/null) || rules=""
   fi
-  health_branch_protection_json "$classic" "$rules"
+  health_branch_protection_json "$classic" "$rules" "$cstatus"
 }
 
 # health_branch_protection_missing <bp_json>

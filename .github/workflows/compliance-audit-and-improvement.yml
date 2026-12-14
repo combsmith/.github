@@ -258,6 +258,12 @@ jobs:
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection_rules"]')
             fi
 
+            # Classic read failed with other than a 404: partial, even when rules
+            # establish protection (the classic requirements are missing).
+            if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.classic_unreadable // false')" = "true" ]; then
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection_classic"]')
+            fi
+
             # ── Workflow inventory ──
             if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
               WORKFLOWS=$(echo "$WF_RAW" | jq -c '[.workflows[] | {name:.name,state:.state,path:.path}]')
