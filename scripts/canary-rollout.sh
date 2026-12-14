@@ -2405,6 +2405,52 @@ _pair_state() {
   echo "${cand:--} $frontier $transition $state $dwell_h $dwell_floor $sample $target $cum_fail $cum_startup $cum_benign $triage $mix_shift $downgrade $dg_cand_rate $dg_cand_sample $dg_base_rate $dg_base_sample"
 }
 
+# _pair_state_guarded <_pair_state args…> — run _pair_state so a run-history FETCH failure holds the
+# pair BLOCKED (triage FETCH_ERROR) instead of erasing it (#1744). _pair_state reads run lists inside
+# process substitutions; under `set -e` a sustained _run_json failure killed the whole _frontier_state
+# subshell before it printed the pair, and evaluate / promote read that empty output as "nothing
+# pending" → "fully rolled out" (a false all-clear: codeql sat unpromoted behind an ambiguous
+# run_workflow). Here _pair_state runs in its own errexit subshell with a per-pair fetch-failure flag:
+#   - the flag fired (a repo's run list could not be read) → BLOCKED, triage FETCH_ERROR, repos named;
+#   - the subshell failed or printed nothing without a fetch failure → BLOCKED, triage "-" (indeterminate);
+#   - otherwise its line passes through unchanged.
+# The flag is forwarded to a caller-armed _CANARY_FETCH_FAIL_FLAG, so _frontier_state_resilient
+# (sync-issues, #820) still sees the data gap exactly as before.
+_pair_state_guarded() {
+  local cand="$4" frontier="$3" transition="$5" pflag out prc=0 had_e=0 repos
+  pflag="$(mktemp 2>/dev/null || true)"
+  if [[ -z "$pflag" ]]; then
+    # No flag means a fetch failure could not be told apart from a clean read: fail closed.
+    echo "::error::$1 $transition: cannot create the fetch-failure flag (temp filesystem unwritable) — holding BLOCKED (fail closed)." >&2
+    echo "${cand:--} $frontier $transition BLOCKED 0 0 0 0 0 0 0 FLAG_ERROR - - 0 0 0 0"
+    return 0
+  fi
+  # errexit must stay ON inside _pair_state (a failed read has to stop it, not let it limp on to a
+  # clean-looking verdict), yet its failure must not kill this shell. `set +e` around a command
+  # substitution that re-enables -e does both. (Under a caller's `|| rc=$?` bash ignores -e for the
+  # whole call tree anyway; the flag below still catches the fetch failure there.)
+  [[ "$-" == *e* ]] && had_e=1
+  set +e
+  out="$(export _CANARY_FETCH_FAIL_FLAG="$pflag"; set -e; _pair_state "$@")"
+  prc=$?
+  [[ "$had_e" -eq 1 ]] && set -e
+  if [[ -s "$pflag" ]]; then
+    repos="$(sort -u "$pflag" | paste -sd, - | sed 's/,/, /g')"
+    [[ -n "${_CANARY_FETCH_FAIL_FLAG:-}" ]] && { cat "$pflag" >> "$_CANARY_FETCH_FAIL_FLAG" 2>/dev/null || true; }
+    rm -f "$pflag"
+    echo "::error::canary gate for '$1' [$transition]: run history could not be read on $repos (see the _run_json error above) — holding BLOCKED (triage FETCH_ERROR) — the rollout is NOT complete. Clears once the run list is readable; if it persists, check the agent's run_workflow resolves to exactly one workflow there (#1744)." >&2
+    echo "${cand:--} $frontier $transition BLOCKED 0 0 0 0 0 0 0 FETCH_ERROR - - 0 0 0 0"
+    return 0
+  fi
+  rm -f "$pflag"
+  if [[ "$prc" -ne 0 ]] || [[ -z "$out" ]]; then
+    echo "::error::canary gate for '$1' [$transition]: the gate evaluation aborted (rc=$prc) — holding BLOCKED (fail closed); the rollout is NOT complete (#1744)." >&2
+    echo "${cand:--} $frontier $transition BLOCKED 0 0 0 0 0 0 0 - - - 0 0 0 0"
+    return 0
+  fi
+  printf '%s\n' "$out"
+}
+
 # _frontier_state <agent> — evaluate EVERY ring transition INDEPENDENTLY and echo ONE line per
 # PENDING pair (#1118), each with the fields:
 #   "<cand> <frontier> <transition> <state> <dwell_h> <dwell_floor> <sample> <target> <cum_fail> <cum_startup> <cum_benign> <triage> <mix_shift> <downgrade> <dg_cand_rate> <dg_cand_sample> <dg_base_rate> <dg_base_sample>"
@@ -2450,7 +2496,7 @@ _frontier_state() {
           # An UNRESOLVABLE src commit (empty) with a populated dst is still pending and _pair_state
           # holds it BLOCKED (fail closed, as the single-frontier code did) — never silently skipped
           # into a false COMPLETE.
-          _pair_state "$agent" "$prev" "$ch" "$cand" "$transition" "$chans" "$commits_csv"
+          _pair_state_guarded "$agent" "$prev" "$ch" "$cand" "$transition" "$chans" "$commits_csv"
           emitted=1 ;;
         *)
           # HOLD_UNKNOWN (or any unrecognised verdict): hold the pair BLOCKED (fail closed) — comparing
@@ -2511,6 +2557,8 @@ cmd_evaluate() {
         echo "::notice::triage=PRE_EXISTING (auto-downgraded from SUSPECT, #668 increment 6) — the candidate's suspect-class failure rate (${dg_cand_rate}‰ over ${dg_cand_sample} runs) is no worse than the prior version's (${dg_base_rate}‰ over ${dg_base_sample} runs), so the timeout is environmental, not a candidate regression. Report only; the SUSPECT hold auto-cleared (no human needed). Advances with --allow-pre-existing once dwell/sample pass."
       elif [[ "$triage" = "UNRESOLVED" ]]; then
         echo "::error::triage=UNRESOLVED — at least one ring member's runs could not be attributed or completely read (see the UNRESOLVED warnings above for the reason per member). The gate is blind there, so it holds rather than promote on incomplete evidence. For an ADR-0007 collapsed member ('$(_ingress_workflow)' present, no per-role workflow) whose role job is unresolvable, re-sync its ingress from the canonical template or correct the agent's ingress_job in the ring registry (#1224, #1247)."
+      elif [[ "$triage" = "FETCH_ERROR" ]]; then
+        echo "::error::triage=FETCH_ERROR — a ring member's run history could not be read (see the _run_json / 'run history could not be read' errors above for the repo and gh's reason). The gate cannot see the candidate's runs, so it holds; the rollout is NOT complete. Clears once the run list is readable; a persistent 'could not resolve to a unique workflow' means the agent's run_workflow matches several workflows on that repo (#1744)."
       elif [[ "$triage" = "FLAG_ERROR" ]]; then
         echo "::error::triage=FLAG_ERROR — could not create the unresolved-member flag file (TMPDIR unwritable/full). The gate fails closed and holds; fix the runner's temp dir."
       elif [[ "$triage" = "PRE_EXISTING" ]]; then
