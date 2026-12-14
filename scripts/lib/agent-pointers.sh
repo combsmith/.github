@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# scripts/lib/agent-pointers.sh — pure classifier for harness pointer files
+# (CLAUDE.md, GEMINI.md) under the one-line `@AGENTS.md` pointer rule
+# (combsmith/.github#1738, Epic #1733).
+#
+# AGENTS.md (plus docs/) is the single shared source of agent instructions.
+# CLAUDE.md and GEMINI.md must each be exactly the single line `@AGENTS.md`.
+# The sweep (scripts/sync-agent-pointers.sh) uses ap_classify to decide whether
+# a repo's existing file may be overwritten without losing rules:
+#
+#   ABSENT          missing, empty or whitespace-only     → safe to write
+#   POINTER         exactly `@AGENTS.md` (one line; a     → already compliant
+#                   trailing newline / CRLF is tolerated)
+#   REFERENCE_ONLY  only Markdown headings and lines that → safe to replace: it
+#                   reference AGENTS.md                     says nothing AGENTS.md
+#                                                           does not
+#   HAS_CONTENT     anything else                         → NOT safe: move the
+#                                                           content into AGENTS.md
+#                                                           or docs/ by hand first
+#
+# A line counts as a reference only when it names AGENTS.md and is not itself
+# an `@` import of some other file. A second `@…` import is content: replacing
+# it would silently drop whatever that file loaded.
+#
+# No network, no side effects — sourceable from scripts and bats tests.
+#
+# shellcheck shell=bash
+
+if [[ -n "${_AGENT_POINTERS_SOURCED:-}" ]]; then
+  return 0 2>/dev/null || true
+fi
+_AGENT_POINTERS_SOURCED=1
+
+AP_POINTER_LINE='@AGENTS.md'
+
+# _ap_normalized <file> — print the file with CRs stripped and blank lines
+# (including whitespace-only lines) removed.
+_ap_normalized() {
+  tr -d '\r' < "$1" | grep -v '^[[:space:]]*$' || true
+}
+
+# ap_is_pointer <file> — exit 0 when <file> is exactly the one-line pointer.
+# Tolerates a trailing newline and a CRLF line ending; nothing else (no leading
+# whitespace, no blank lines, no second line).
+ap_is_pointer() {
+  local file="$1" body
+  [[ -f "$file" ]] || return 1
+  body="$(tr -d '\r' < "$file")"
+  # $(...) strips trailing newlines, so "@AGENTS.md\n" and "@AGENTS.md" match;
+  # "@AGENTS.md\n\n@AGENTS.md" does not.
+  [[ "$body" == "$AP_POINTER_LINE" ]]
+}
+
+# ap_classify <file> — print ABSENT | POINTER | REFERENCE_ONLY | HAS_CONTENT.
+ap_classify() {
+  local file="$1" lines line
+  if [[ ! -f "$file" ]]; then
+    echo "ABSENT"; return 0
+  fi
+  lines="$(_ap_normalized "$file")"
+  if [[ -z "$lines" ]]; then
+    echo "ABSENT"; return 0
+  fi
+  if ap_is_pointer "$file"; then
+    echo "POINTER"; return 0
+  fi
+  while IFS= read -r line; do
+    # Markdown heading — a title carries no rule.
+    [[ "$line" =~ ^[[:space:]]*#{1,6}([[:space:]]|$) ]] && continue
+    # The bare pointer import (e.g. a pointer under a heading).
+    [[ "$line" == "$AP_POINTER_LINE" ]] && continue
+    # Any other @-import is content.
+    [[ "$line" =~ ^[[:space:]]*@ ]] && { echo "HAS_CONTENT"; return 0; }
+    # Prose that points at AGENTS.md.
+    [[ "$line" == *"AGENTS.md"* ]] && continue
+    echo "HAS_CONTENT"; return 0
+  done <<< "$lines"
+  echo "REFERENCE_ONLY"
+}

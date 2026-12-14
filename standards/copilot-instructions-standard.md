@@ -81,6 +81,26 @@ To add a new language instruction file:
 4. Add an entry to the table above in this document.
 5. Open a PR to `combsmith/.github` following the standard PR workflow.
 
+## Pointer Form (preferred)
+
+`AGENTS.md` plus `docs/` is the single source of agent instructions (Epic #1733). A repo's
+`.github/copilot-instructions.md` SHOULD therefore be a short pointer to `AGENTS.md`, under
+2 KB, rather than a copy of the stack and commands. The canonical pointer is
+[`standards/agent-pointers/copilot-instructions.md`](agent-pointers/copilot-instructions.md). Keep the
+repo's stack, project structure, local commands, environment variables and test thresholds in
+its `AGENTS.md` or `docs/`.
+
+- **Converting a repo:** run `scripts/sync-agent-pointers.sh --repo <name>` (add `--dry-run`
+  to preview). It opens one PR per repo, labeled `agent-pointers`. The PR sets `CLAUDE.md` and
+  `GEMINI.md` to the single line `@AGENTS.md` and replaces `copilot-instructions.md` with the
+  pointer. The sweep reports a `CLAUDE.md` or `GEMINI.md` that holds its own rules as
+  `NEEDS-MIGRATION` and leaves it untouched: move that content into `AGENTS.md` or `docs/`
+  first.
+- **New repos:** `repo-template` is seeded with the same three files via
+  `scripts/emit-standard-file.sh --emit-baseline <CLAUDE.md|GEMINI.md|.github/copilot-instructions.md>`.
+
+The long-form template below remains valid for a repo that has not converted yet.
+
 ## Creating a Repo-Level copilot-instructions.md
 
 Each repository SHOULD provide its own `.github/copilot-instructions.md` that adds repo-specific
@@ -208,10 +228,13 @@ automatically. Four `warning`-severity checks run against every repository in th
 
 | Check ID | Trigger | Remediation |
 |----------|---------|-------------|
-| `missing-copilot-instructions` | `.github/copilot-instructions.md` is absent | Copy the template below and fill in the repo-specific sections |
+| `missing-copilot-instructions` | `.github/copilot-instructions.md` is absent | Copy the [pointer form](#pointer-form-preferred) (or run `scripts/sync-agent-pointers.sh --repo <name>`) |
 | `copilot-instructions-missing-tech-stack` | File exists but `## Tech Stack` section is absent | Add the section — list runtimes, frameworks, and major library versions |
 | `copilot-instructions-missing-local-dev-commands` | File exists but `## Local Dev Commands` section is absent | Add the section — include exact install, dev-run, test, lint, and typecheck commands |
 | `copilot-instructions-missing-language-links` | Files exist in `.github/instructions/` but are not listed in `## Org Standards` | Ensure files in `.github/instructions/` are listed in `## Org Standards` and that each listed link resolves to the correct relative path (no broken links) |
+
+A pointer-form file (it references `AGENTS.md` and is under 2 KB) is exempt from the section
+checks: its stack and commands live in `AGENTS.md`.
 
 Findings are reported as `warning` (not `error`) because the org-level baseline in
 `combsmith/.github` ensures minimum Copilot guidance even without a repo-level file.

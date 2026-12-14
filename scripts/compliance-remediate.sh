@@ -919,7 +919,7 @@ remediate_finding() {
       ;;
     standards/missing-copilot-instructions | standards/copilot-instructions-missing-*)
       report_skip "$repo" "$check" \
-        "\`.github/copilot-instructions.md\` must be created from standards/copilot-instructions-standard.md and tailored to the repo's stack — trigger Claude agent on the finding issue"
+        "\`.github/copilot-instructions.md\` must follow standards/copilot-instructions-standard.md — the short pointer from standards/agent-pointers/copilot-instructions.md (scripts/sync-agent-pointers.sh), with repo-specific facts kept in AGENTS.md — trigger Claude agent on the finding issue"
       ;;
     settings/check-suite-prefs-unreadable)
       report_skip "$repo" "$check" \

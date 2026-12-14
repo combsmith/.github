@@ -3220,6 +3220,12 @@ sys.exit(0 if found else 1)
 #   2. Required sections present: "## Tech Stack" and "## Local Dev Commands"
 #      (warning per missing section)
 #
+# Pointer form (#1738, Epic #1733): a file that references AGENTS.md and is
+# under 2 KB is the short pointer the agent-instruction rule asks for
+# (standards/agent-pointers/copilot-instructions.md). Its stack and commands
+# live in AGENTS.md, so the section checks are skipped. Requiring the sections
+# would file remediation issues that re-bloat every converted repo.
+#
 # The .github repo itself is exempt — it holds the canonical template, not
 # a per-repo extension.
 #
@@ -3239,13 +3245,20 @@ check_copilot_instructions() {
 
   if [[ -z "$content" ]]; then
     add_finding "$repo" "standards" "missing-copilot-instructions" "error" \
-      "Missing \`.github/copilot-instructions.md\`. Every repo must have its own Copilot instructions file — Copilot instruction files are repository-scoped and do not propagate from the \`combsmith/.github\` repo. Copy the canonical template from \`standards/copilot-instructions-standard.md\` in \`combsmith/.github\`, then tailor it with this repo's specific tech stack, project structure, local dev commands, required environment variables, and testing configuration." \
+      "Missing \`.github/copilot-instructions.md\`. Every repo must have its own Copilot instructions file — Copilot instruction files are repository-scoped and do not propagate from the \`combsmith/.github\` repo. Copy the short pointer from \`standards/agent-pointers/copilot-instructions.md\` in \`combsmith/.github\` (or run \`scripts/sync-agent-pointers.sh --repo <name>\`), and keep the repo's stack, commands and testing configuration in \`AGENTS.md\`." \
       "standards/copilot-instructions-standard.md"
     return
   fi
 
   local decoded
   decoded=$(echo "$content" | base64 -d 2>/dev/null || echo "")
+
+  # Pointer form — defer to AGENTS.md; no section requirements.
+  local decoded_bytes
+  decoded_bytes=$(printf '%s' "$decoded" | wc -c)
+  if [[ "$decoded_bytes" -lt 2048 ]] && grep -q 'AGENTS\.md' <<< "$decoded"; then
+    return
+  fi
 
   # Strip fenced code blocks before checking for required section headers so
   # that ## headings inside code examples (e.g. template snippets) cannot
