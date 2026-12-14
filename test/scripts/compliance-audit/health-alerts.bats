@@ -447,6 +447,12 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
 }
 
+@test "bp_json: malformed classic body + empty rules → unknown, never 'not configured'" {
+  run _ha "health_branch_protection_json '<html>oops' '[]'"
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
 @test "bp_json: classic read error + rules present → configured but classic_unreadable" {
   run _ha "health_branch_protection_json '' '$RULES_ORG' error"
   [ "$(jq -c .configured <<< "$output")" = "true" ]

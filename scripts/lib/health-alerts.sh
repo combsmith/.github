@@ -286,7 +286,8 @@ health_branch_protection_json() {
   # failure). Default: an empty body is confirmed absence.
   [[ "$cstatus" == "error" ]] || cstatus=absent
   # A body that is not JSON (truncated, HTML) is treated as a failed read.
-  jq . >/dev/null 2>&1 <<< "$classic" || classic=null
+  # A malformed classic body is an unreadable read, not confirmed absence.
+  jq . >/dev/null 2>&1 <<< "$classic" || { classic=null; cstatus=error; }
   jq . >/dev/null 2>&1 <<< "$rules" || rules=null
   jq -cn --argjson c "$classic" --argjson r "$rules" --arg cs "$cstatus" '
     (if ($c | type) == "object" and ($c | has("message") | not) then $c else null end) as $c
