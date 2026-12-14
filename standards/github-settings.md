@@ -159,7 +159,7 @@ requires count as covered.
 **Source of truth.** All ruleset JSONs (`pr-quality`, `code-quality`,
 `code-quality-codeql-reusable`, `release-channel-tags`, `duplicate-decl-gate`) live in this repo
 at [`standards/rulesets/`](rulesets/). `.github` owns org-wide compliance policy (see
-[`AGENTS.md`](../AGENTS.md#organization-standards) for the repo-boundary rule, codified
+[`docs/agents/repo-boundaries.md`](../docs/agents/repo-boundaries.md) for the repo-boundary rule, codified
 in #576). Run `apply-rulesets.sh --org` (org owner token) to converge the org rulesets
 to the desired state documented here.
 
