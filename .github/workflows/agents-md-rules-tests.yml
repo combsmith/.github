@@ -11,6 +11,8 @@
 #   - tests/agents_md_lint.bats
 #   - tests/agents_md_cycle_log.bats
 #   - tests/fixtures/agents-md/**
+#   - AGENTS.md, docs/agents/**, tests/agents_md_split.bats,
+#     tests/fixtures/agents-md-split/** (the core/on-demand split, #1737)
 #   - .github/workflows/agents-md-rules-tests.yml
 #
 # Gate: bats validates that scripts/lib/agents-md-rules.json parses as JSON, all
@@ -26,7 +28,10 @@
 # tests/agents_md_cycle_log.bats, which exercises the Phase-4 (#647) append-only
 # cycle-log reader/validator (scripts/agents-md-cycle-log.sh): every recorded
 # determination names a maintainer, and the clean-cycle precondition is reported
-# without ever promoting.
+# without ever promoting. tests/agents_md_split.bats (#1737) keeps the canonical
+# AGENTS.md under 16 KB and checks that every pre-split heading still lives in
+# AGENTS.md or docs/agents/, is mapped in docs/agents/README.md, and that every
+# link and AGENTS.md#<anchor> reference still resolves.
 #
 # Context: reference doc docs/initiatives/agents-md-validation.md (#643 Phase 1,
 # #644 Phase 2 of epic #642). Phase 1 delivered the data file; Phase 2 adds the
@@ -47,6 +52,10 @@ on:
       - 'tests/agents_md_lint.bats'
       - 'tests/agents_md_cycle_log.bats'
       - 'tests/fixtures/agents-md/**'
+      - 'AGENTS.md'
+      - 'docs/agents/**'
+      - 'tests/agents_md_split.bats'
+      - 'tests/fixtures/agents-md-split/**'
       - '.github/workflows/agents-md-rules-tests.yml'
   push:
     branches:
@@ -60,6 +69,10 @@ on:
       - 'tests/agents_md_lint.bats'
       - 'tests/agents_md_cycle_log.bats'
       - 'tests/fixtures/agents-md/**'
+      - 'AGENTS.md'
+      - 'docs/agents/**'
+      - 'tests/agents_md_split.bats'
+      - 'tests/fixtures/agents-md-split/**'
       - '.github/workflows/agents-md-rules-tests.yml'
 
 permissions:
@@ -93,4 +106,5 @@ jobs:
           bats --print-output-on-failure \
             tests/test_agents_md_rules_config.bats \
             tests/agents_md_lint.bats \
-            tests/agents_md_cycle_log.bats
+            tests/agents_md_cycle_log.bats \
+            tests/agents_md_split.bats
