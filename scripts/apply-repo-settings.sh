@@ -301,20 +301,29 @@ apply_settings() {
 }
 
 # ---------------------------------------------------------------------------
-# apply_codeql_default_setup — enable GitHub-managed CodeQL default setup
+# apply_codeql_default_setup — keep CodeQL default setup in step with the
+# org CodeQL standard
 #
-# Per standards/ci-standards.md#2-codeql-analysis-github-managed-default-setup,
-# CodeQL is configured via the code-scanning/default-setup endpoint, not a
-# per-repo workflow file. Languages are auto-detected from the default branch.
+# Per standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow (#1690)
+# the standard is the thin caller stub standards/workflows/codeql.yml with
+# default setup `not-configured`. scripts/lib/codeql-advanced.sh sorts repos:
+#
+#   - cut over (CODEQL_ADVANCED_EXCEPTIONS): never enable default setup; warn if
+#     it is on (GitHub rejects the stub's upload while it is enabled);
+#   - pending the stub, already shipping codeql.yml: the same, and also say to
+#     list the repo — a codeql.yml there is the standard, not drift;
+#   - pending the stub, no codeql.yml yet: keep default setup on as the interim
+#     floor until the repo's rollout ring is cut over, and say how to cut over;
+#   - opted down (CODEQL_DEFAULT_SETUP_REPOS): enable default setup with the
+#     `default` suite.
+#
+# This script never turns default setup OFF: between that and merging the stub
+# the repo has no CodeQL analysis, so a maintainer does it as part of cutover.
 #
 # Idempotent: if state is already "configured", we no-op. If "not-configured",
-# we PATCH to enable. Repos listed in CODEQL_ADVANCED_EXCEPTIONS
-# (scripts/lib/codeql-advanced.sh) are skipped: they are approved to keep an
-# inline codeql.yml (see the escape hatch in ci-standards.md §2), and enabling
-# default setup there makes GitHub reject the workflow's upload. The API rejects
-# updates on repos without code scanning capability (e.g. private repos without
-# GHAS); we log a warning and continue so that --all runs are not blocked by a
-# single unsupported repo.
+# we PATCH to enable. The API rejects updates on repos without code scanning
+# capability (e.g. private repos without GHAS); we log a warning and continue
+# so that --all runs are not blocked by a single unsupported repo.
 # ---------------------------------------------------------------------------
 
 apply_codeql_default_setup() {
@@ -334,6 +343,21 @@ apply_codeql_default_setup() {
     fi
     skip "  $repo is in CODEQL_ADVANCED_EXCEPTIONS — skipping default setup"
     return 0
+  fi
+
+  # Pending the stub (#1690): neither cut over nor opted down.
+  if codeql_pending_stub "$repo"; then
+    local stub_name pending_state
+    stub_name=$(gh api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' 2>/dev/null || echo "")
+    if [[ "$stub_name" == "codeql.yml" ]]; then
+      pending_state=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || echo "")
+      if [[ "$pending_state" == "configured" ]]; then
+        warn "  $repo ships codeql.yml but default setup is ENABLED — its upload will be rejected. Disable it: gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured"
+      fi
+      warn "  $repo ships codeql.yml (the CodeQL standard) but is not in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh) — list it so the sweep and the audit manage its stub. Not enabling default setup."
+      return 0
+    fi
+    warn "  $repo has not adopted the org CodeQL stub (standards/workflows/codeql.yml); default setup stays on until its rollout ring is cut over. Remediation: list it in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh), disable default setup and merge the stub PR — or record a written opt-down in CODEQL_DEFAULT_SETUP_REPOS (standards/ci-standards.md §2)."
   fi
 
   local current_state
