@@ -11,7 +11,7 @@
 
 This directory holds the **org-wide compliance ruleset JSONs** for `combsmith`.
 `.github` owns org-wide standards and compliance policy; its canonical home is
-`standards/`. See [`AGENTS.md`](../../AGENTS.md#organization-standards) for the
+`standards/`. See [`docs/agents/repo-boundaries.md`](../../docs/agents/repo-boundaries.md) for the
 repo-boundary rule (codified in combsmith/.github#576) and
 [`standards/github-settings.md`](../github-settings.md#repository-rulesets) for how
 these rulesets are enforced.
