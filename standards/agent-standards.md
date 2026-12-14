@@ -1,7 +1,7 @@
 # Agent Configuration Standards
 
-Standards for repositories that use AI agent configurations (CLAUDE.md,
-AGENTS.md, BMAD modules, Claude plugins, MCP server configs).
+Standards for repositories that use AI agent configurations (AGENTS.md,
+CLAUDE.md, GEMINI.md, `.github/copilot-instructions.md`, BMAD modules, Claude plugins, MCP server configs).
 
 ---
 
@@ -11,8 +11,17 @@ Every repository MUST have:
 
 | File | Purpose | Compliance Check |
 |------|---------|-----------------|
-| `CLAUDE.md` | Project-level instructions for Claude Code | error if missing |
-| `AGENTS.md` | Development standards for AI agents | error if missing |
+| `AGENTS.md` | Single shared source of agent instructions for every harness | error if missing |
+| `CLAUDE.md` | One-line `@AGENTS.md` pointer for Claude Code | error if missing |
+
+`GEMINI.md` is not required. If it exists, it MUST be the same one-line pointer
+(see [Pointer Files](#claudemd-and-geminimd-one-line-pointers)).
+
+Agent instructions are **harness-agnostic** and **size-capped**. Every rule
+lives in `AGENTS.md` and `docs/`. Harness-specific files only point to them,
+so Claude Code, Gemini CLI, Copilot, and any other `AGENTS.md`-aware tool see
+the same instructions, and no rule exists only in a file that some harnesses
+never load.
 
 ## Compliance Exemptions — Files Agents Must Not Modify
 
@@ -30,18 +39,82 @@ These files must be adopted verbatim from `standards/workflows/` and updated
 only by merging a standards PR from `combsmith/.github`, which propagates
 to all repos via the `@v1` tag bump.
 
-### CLAUDE.md Requirements
+### CLAUDE.md and GEMINI.md: One-Line Pointers
 
-- MUST reference `AGENTS.md` for development standards
-- MUST NOT contain secrets, API keys, or credentials
-- MUST NOT contain overly permissive tool authorization (e.g., `dangerouslySkipPermissions`)
-- SHOULD define project-specific context (tech stack, conventions, key files)
+`CLAUDE.md` and `GEMINI.md` (when present) MUST each be exactly one non-empty
+line, and nothing else:
+
+```text
+@AGENTS.md
+```
+
+- The file content MUST be exactly `@AGENTS.md`, optionally followed by one
+  trailing newline. Leading or trailing whitespace, a byte-order mark, blank
+  lines, comments, headings, and any other content all fail the check.
+- Project context such as tech stack, conventions, and key files belongs in
+  `AGENTS.md` or a topic doc under `docs/`, never in a pointer file. Content in
+  `CLAUDE.md` or `GEMINI.md` is invisible to every other harness.
+- Secrets, credentials, and overly permissive tool authorization (for example
+  `dangerouslySkipPermissions`) are still forbidden in every agent file. A
+  one-line pointer cannot contain them.
+
+**How each harness resolves `@AGENTS.md`.** Both harnesses expand `@` imports
+when they load their memory file, so the one line loads the full `AGENTS.md`:
+
+| Harness | Mechanism | Resolution |
+|---------|-----------|------------|
+| Claude Code | `@path` imports in `CLAUDE.md` | Resolved relative to the importing file. Imports nest up to 5 levels deep. |
+| Gemini CLI | Memory import processor ([`docs/reference/memport.md`](https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/memport.md), [`memoryImportProcessor.ts`](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/utils/memoryImportProcessor.ts)) | An `@` counts as an import when it starts the file or follows whitespace, and the path starts with `.`, `/`, or a letter. A bare `@AGENTS.md` qualifies. The processor runs `path.resolve(<dir of GEMINI.md>, 'AGENTS.md')`, then `validateImportPath` checks that the result is inside the project root (the nearest `.git` ancestor). It skips imports inside code spans and blocks, detects circular imports, and stops at depth 5 by default. A missing target becomes an error comment in the loaded context, not a hard failure. |
+
+Because a missing `AGENTS.md` fails silently in Gemini CLI, the
+`required-files` rule (which requires `AGENTS.md`) is what makes the pointer
+safe. Do not use `context.fileName` in `.gemini/settings.json` to load
+`AGENTS.md` directly in place of `GEMINI.md`. That setting is per-user and
+per-machine, while the committed pointer works for everyone.
 
 ### AGENTS.md Requirements
 
+`AGENTS.md` is the **single shared source** of agent instructions. It has two
+layers:
+
+- **A short always-loaded core.** Keep only the rules that must apply in
+  every session, such as security boundaries, CI expectations, and the
+  test/lint commands. Every byte of it is paid on every model turn by every
+  harness.
+- **Topic docs under `docs/`, loaded on demand.** Detailed procedures,
+  runbooks, and topic-specific standards live in `docs/<topic>.md`. The core
+  links each one with a single "read X before Y" pointer line, for example:
+
+  ```markdown
+  - Read [docs/release-process.md](docs/release-process.md) before cutting a release.
+  ```
+
+  Do not use `@`-imports for topic docs. An `@`-import loads the file every
+  session and defeats the split.
+
+In addition, `AGENTS.md`:
+
 - MUST reference the org-level standards: `combsmith/.github/AGENTS.md`
-- MUST define project-specific development standards (testing, code style, architecture)
+- MUST define project-specific development standards (testing, code style, architecture), in the core or in pointed-to topic docs
 - MUST NOT override org-level security policies
+- MUST stay within the [size limits](#instruction-size-limits)
+
+### Instruction Size Limits
+
+Always-loaded instruction files are size-capped. Sizes are measured in bytes
+of the file on the default branch (1 KB = 1,024 bytes):
+
+| File | Warn at | Error at |
+|------|--------:|---------:|
+| `CLAUDE.md`, `GEMINI.md` | — | any content other than `@AGENTS.md` |
+| `AGENTS.md` | 16 KB (16,384 bytes) | 32 KB (32,768 bytes) |
+| `.github/copilot-instructions.md` | 2 KB (2,048 bytes) | 4 KB (4,096 bytes) |
+
+`.github/copilot-instructions.md` SHOULD be a short pointer to `AGENTS.md` plus
+any Copilot-only guidance (see
+[copilot-instructions-standard.md](copilot-instructions-standard.md)). It MUST
+NOT repeat content from `AGENTS.md`. A file at or above the warn threshold
+gets a warning. A file at or above the error threshold fails the check.
 
 ## Agent Configuration Security
 
@@ -83,9 +156,16 @@ generic AgentShield scanner:
 | Rule | Severity | Description |
 |------|----------|-------------|
 | `required-files` | error | CLAUDE.md and AGENTS.md must exist |
-| `claude-reference` | error | CLAUDE.md must reference AGENTS.md |
+| `instruction-hygiene` | warn / error | `CLAUDE.md` and `GEMINI.md` (if present) are exactly `@AGENTS.md`; `AGENTS.md` and `.github/copilot-instructions.md` are within the [size limits](#instruction-size-limits) |
 | `org-reference` | error | AGENTS.md must reference `combsmith/.github/AGENTS.md` |
 | `valid-frontmatter` | error | All SKILL.md files must have YAML frontmatter with `name` and `description` |
+
+`instruction-hygiene` replaces the old `claude-reference` rule, which only
+required `CLAUDE.md` to mention `AGENTS.md` somewhere. The new pointer rule
+is stricter: the file must contain the pointer and nothing else.
+`instruction-hygiene` rolls out as **warning-only** first, because several
+existing files are over the error line today. An org ruleset makes it a
+required check once the conversions land. See epic #1733.
 
 ## AgentShield CI Workflow
 
