@@ -13,6 +13,9 @@ ignores:
   # one line `@AGENTS.md`, so MD041 (first line is a heading) can never hold.
   - "standards/agent-pointers/CLAUDE.md"
   - "standards/agent-pointers/GEMINI.md"
+  # This repository's own pointers (#1746) are the same one line.
+  - "CLAUDE.md"
+  - "GEMINI.md"
 
 config:
   MD010:
