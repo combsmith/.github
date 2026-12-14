@@ -272,11 +272,13 @@ issue_has_generated_marker() {
 # category should carry (issue #1093, decision #1037). A `rulesets` finding routes
 # to `dev-lead:hands-off` because dev-lead cannot read or write ruleset
 # configuration — the reconciler (apply-rulesets.sh, #1045) converges it, not a
-# code-change agent. Every other category routes to `dev-lead` as before. Pure:
-# input in, label out, no side effects.
+# code-change agent. A `bootstrap` finding (#1724) is hands-off too: re-running
+# bootstrap-new-repo.sh needs an org-admin PAT dev-lead does not hold. Every other
+# category routes to `dev-lead` as before. Pure: input in, label out, no side
+# effects.
 category_actor_label() {
   case "$1" in
-    rulesets) printf '%s\n' "$DEV_LEAD_HANDS_OFF_LABEL" ;;
+    rulesets|bootstrap) printf '%s\n' "$DEV_LEAD_HANDS_OFF_LABEL" ;;
     *)        printf '%s\n' "$DEV_LEAD_LABEL" ;;
   esac
 }
@@ -1656,12 +1658,14 @@ check_codeowners() {
       continue
     fi
     local content decoded
-    content=$(printf '%s' "$raw" | jq -r '.content? // empty' 2>/dev/null || echo "")
-    [[ -n "$content" ]] || continue
+    # An empty CODEOWNERS file comes back as `"content": ""`, which is still a
+    # present file (reported as codeowners-empty, not missing). Require a string
+    # `.content` field rather than a non-empty value.
+    printf '%s' "$raw" | jq -e 'type == "object" and (.content | type) == "string"' >/dev/null 2>&1 || continue
+    content=$(printf '%s' "$raw" | jq -r '.content')
     # The contents API returns the body as base64. Reject anything that does not
     # cleanly decode so an error body can never leak in as owner lines (#370).
     decoded=$(printf '%s' "$content" | base64 -d 2>/dev/null) || continue
-    [[ -n "$decoded" ]] || continue
     found=true
     codeowners_content="$decoded"
     break
@@ -3442,6 +3446,41 @@ check_check_suite_prefs() {
 }
 
 # ---------------------------------------------------------------------------
+# Check: Repo never went through the bootstrap path (issue #1724)
+# ---------------------------------------------------------------------------
+# A repo created or moved outside repo-template + scripts/bootstrap-new-repo.sh
+# surfaces as many unrelated per-check findings with one shared cause. Name that
+# cause with a single root-cause finding when the repo carries the full signature,
+# i.e. every one of these was reported for it this run:
+#   allow_auto_merge, delete_branch_on_merge — always applied by the bootstrap
+#                                              (via apply-repo-settings.sh)
+#   missing-codeowners                       — seeded by the template, verified
+#                                              by the bootstrap
+# Requiring all three keeps a repo that only drifted on one setting from being
+# told to re-bootstrap. Pure: reads this run's findings for <repo>, no API calls.
+# Must run after check_repo_settings and check_codeowners. An unreadable CODEOWNERS
+# leaves the signature undecidable: hold an open not-bootstrapped issue open rather
+# than let the closer read "not reported" as "resolved".
+BOOTSTRAP_SIGNATURE_CHECKS=(allow_auto_merge delete_branch_on_merge missing-codeowners)
+
+check_bootstrap_signature() {
+  local repo="$1"
+  if jq -e --arg repo "$repo" 'any(.[]; .repo == $repo and .check == "codeowners-unreadable")' \
+      "$FINDINGS_FILE" >/dev/null 2>&1; then
+    mark_checks_inconclusive "$repo" "not-bootstrapped"
+    return 0
+  fi
+  if ! jq -e --arg repo "$repo" --arg sig "${BOOTSTRAP_SIGNATURE_CHECKS[*]}" \
+      '[.[] | select(.repo == $repo) | .check] as $have | all(($sig | split(" "))[]; . as $c | $have | index($c))' \
+      "$FINDINGS_FILE" >/dev/null 2>&1; then
+    return 0
+  fi
+  add_finding "$repo" "bootstrap" "not-bootstrapped" "error" \
+    "Repository appears never to have gone through the new-repo bootstrap: the settings \`bootstrap-new-repo.sh\` always applies (\`allow_auto_merge\`, \`delete_branch_on_merge\`) are unset and the template-seeded CODEOWNERS is missing. The other findings for this repo most likely share this cause. Confirm the repo is live (archive it otherwise), then have an org admin run \`DRY_RUN=true bash scripts/bootstrap-new-repo.sh $ORG/$repo\` followed by the real run, and land the baseline files through the standards sync." \
+    "AGENTS.md#creating-a-new-repository"
+}
+
+# ---------------------------------------------------------------------------
 # Issue management
 # ---------------------------------------------------------------------------
 ensure_audit_label() {
@@ -3508,8 +3547,13 @@ swap_rulesets_finding_to_hands_off() {
   # incorrectly routed with no signal. `gh issue edit` computes the label set, so
   # removing an already-absent dev-lead label (idempotent rerun) still succeeds.
   local swap_ok=true
-  gh issue edit "$issue" --repo "$ORG/$repo" --add-label "$DEV_LEAD_HANDS_OFF_LABEL" 2>/dev/null || swap_ok=false
-  gh issue edit "$issue" --repo "$ORG/$repo" --remove-label "$DEV_LEAD_LABEL" 2>/dev/null || swap_ok=false
+  # Only drop dev-lead once the add succeeded, so a failed add never leaves the
+  # issue with neither actor label; a later audit retries.
+  if gh issue edit "$issue" --repo "$ORG/$repo" --add-label "$DEV_LEAD_HANDS_OFF_LABEL" 2>/dev/null; then
+    gh issue edit "$issue" --repo "$ORG/$repo" --remove-label "$DEV_LEAD_LABEL" 2>/dev/null || swap_ok=false
+  else
+    swap_ok=false
+  fi
   if [[ "$swap_ok" != "true" ]]; then
     warn "Failed to fully route ruleset finding #$issue in $repo to \`dev-lead:hands-off\` (label add/remove failed — issue may be incorrectly routed)"
     return 1
@@ -3573,7 +3617,8 @@ This finding is still open.
     # we swap the actor label to dev-lead:hands-off. The comment update above
     # already re-reported the finding (AC3) — hands-off removes the actor without
     # resolving the finding; convergence happens via apply-rulesets.sh (#1045).
-    if [[ "$category" = "rulesets" ]]; then
+    # Any other hands-off category (bootstrap, #1724) is routed the same way.
+    if [[ "$(category_actor_label "$category")" = "$DEV_LEAD_HANDS_OFF_LABEL" ]]; then
       # Only drop the active dev-lead route once the re-report comment above
       # actually landed. If the update failed (update_ok=false), swapping to
       # hands-off would remove dev-lead without a successful re-report, leaving
@@ -3638,6 +3683,22 @@ gh api repos/${ORG}/.github/contents/standards/workflows/<template>.yml --jq '.c
 \`\`\`
 
 Available templates: \`agent-shield.yml\`, \`dev-lead.yml\`, \`dependabot-automerge.yml\`, \`dependabot-rebase.yml\`, \`dependency-audit.yml\`, \`feature-ideation.yml\`, \`nosonar-marker-gate.yml\`"
+      ;;
+    bootstrap)
+      remediation_steps="This repo skipped the new-repo path in [AGENTS.md → Creating a new repository](https://github.com/${ORG}/.github/blob/main/AGENTS.md#creating-a-new-repository). First confirm it is live; archive it instead if it is not.
+
+An org admin (classic PAT with \`repo\` + \`admin:org\`) then runs, in a checkout of \`${ORG}/.github\`:
+
+\`\`\`bash
+GH_TOKEN=<token> DRY_RUN=true bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
+GH_TOKEN=<token> bash scripts/bootstrap-new-repo.sh ${ORG}/${repo}
+\`\`\`
+
+Then the manual steps: grant the repo access to the \`INITIATIVES_APP_ID\` / \`INITIATIVES_APP_PRIVATE_KEY\` org secrets, enable Discussions with the **Ideas** and **General** categories, and set the description and topics.
+
+For missing baseline files:
+- **CODEOWNERS:** Copy \`https://raw.githubusercontent.com/combsmith/repo-template/main/.github/CODEOWNERS\` into \`.github/CODEOWNERS\` via a PR on the target repo. This baseline file is verified by bootstrap (step 5) and is the trigger for \`missing-codeowners\` findings; it cannot be repaired by a standards workflow sync.
+- **Workflow files:** Land standard workflow templates through the standards sync by running \`scripts/deploy-standard-workflows.sh --repo ${repo} --dry-run\` to preview, then without \`--dry-run\` to open the \`standards-sync\` PR (templates are copied verbatim from \`standards/workflows/\`), then merge the resulting PR."
       ;;
     labels)
       remediation_steps="Run \`scripts/apply-repo-settings.sh ${repo}\` — it applies standard labels alongside settings:
@@ -3746,6 +3807,7 @@ create_umbrella_issue() {
   # Map finding categories to remediation groups
   # Each group: category_keys|display_name|remediation_script
   local groups=(
+    "bootstrap|Never Bootstrapped (root cause)|bootstrap-new-repo.sh (org admin) — see AGENTS.md#creating-a-new-repository"
     "settings|Repository Settings|apply-repo-settings.sh"
     "push-protection|Push Protection & Secret Scanning|apply-repo-settings.sh (security_and_analysis) + per-repo ci.yml and .gitignore"
     "labels|Labels|apply_labels() in apply-repo-settings.sh"
@@ -4060,7 +4122,7 @@ HEREDOC
 
 HEREDOC
 
-  for category in ci-workflows reusable-workflows action-pinning dependabot settings push-protection labels rulesets standards; do
+  for category in bootstrap ci-workflows reusable-workflows action-pinning dependabot settings push-protection labels rulesets standards; do
     local cat_count
     cat_count=$(jq --arg cat "$category" '[.[] | select(.category == $cat)] | length' "$FINDINGS_FILE")
     if [[ "$cat_count" -gt 0 ]]; then
@@ -4388,6 +4450,8 @@ main() {
     check_check_suite_prefs "$repo"
     check_supply_chain "$repo"
     pp_run_all_checks "$repo"
+    # Root-cause roll-up over the findings above — keep it last (#1724).
+    check_bootstrap_signature "$repo"
 
     # Record that this repo's checks actually ran (AC2). Reached only past the
     # repo_json guard above — a repo whose metadata could not be fetched hits the
