@@ -322,9 +322,11 @@ health_branch_protection_json() {
 #   Read the branch's classic protection and effective rules and echo
 #   health_branch_protection_json. Always returns 0.
 health_branch_protection() {
-  local repo="$1" branch="$2" classic="" rules="" cerr cstatus=absent
+  local repo="$1" branch="$2" classic="" rules="" cerr cstatus=absent enc
+  # Percent-encode the branch so names with slashes (e.g. release/v1) form a valid path.
+  enc=$(jq -rn --arg b "$branch" '$b | @uri')
   cerr=$(mktemp)
-  if ! classic=$(gh api "repos/$repo/branches/$branch/protection" 2>"$cerr"); then
+  if ! classic=$(gh api "repos/$repo/branches/$enc/protection" 2>"$cerr"); then
     # Only a confirmed 404 ("Branch not protected") is absence; 403/5xx/other is unknown.
     if ! grep -qi 'http 404' "$cerr" && ! grep -qi '"status": *"404"' <<< "$classic"; then
       cstatus=error
@@ -333,7 +335,7 @@ health_branch_protection() {
   fi
   rm -f "$cerr"
   # --paginate prints one JSON array per page; merge them so rules past page 1 count.
-  rules=$(gh api --paginate "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || rules=""
+  rules=$(gh api --paginate "repos/$repo/rules/branches/$enc?per_page=100" 2>/dev/null) || rules=""
   if [[ -n "$rules" ]]; then
     rules=$(jq -se 'if all(.[]; type == "array") then add // [] else error("not a rules list") end' <<< "$rules" 2>/dev/null) || rules=""
   fi

@@ -483,6 +483,14 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$(jq -c .configured <<< "$output")" = "false" ]
 }
 
+@test "bp read: a slash in the branch name is percent-encoded in both endpoint paths" {
+  GH_STDOUT='[]' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha release/v1"
+  [ "$status" -eq 0 ]
+  grep -q 'repos/combsmith/alpha/branches/release%2Fv1/protection' "$GH_LOG"
+  grep -q 'repos/combsmith/alpha/rules/branches/release%2Fv1' "$GH_LOG"
+}
+
 @test "bp read: every read failing → unknown, exit 0" {
   GH_RC=1 GH_STDERR='gh: Server Error (HTTP 500)' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
     "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha main"
