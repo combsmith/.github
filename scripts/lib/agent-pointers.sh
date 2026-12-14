@@ -18,8 +18,9 @@
 #                                                           content into AGENTS.md
 #                                                           or docs/ by hand first
 #
-# A line counts as a reference only when it names AGENTS.md and is not itself
-# an `@` import of some other file. A second `@…` import is content: replacing
+# A line counts as a reference only when it names AGENTS.md, is not itself
+# an `@` import of some other file, and adds nothing else: a second file or
+# path, a conjunction, a comma/semicolon or a second sentence makes it content. A second `@…` import is content: replacing
 # it would silently drop whatever that file loaded.
 #
 # No network, no side effects — sourceable from scripts and bats tests.
@@ -51,7 +52,7 @@ ap_is_pointer() {
 
 # ap_classify <file> — print ABSENT | POINTER | REFERENCE_ONLY | HAS_CONTENT.
 ap_classify() {
-  local file="$1" lines line
+  local file="$1" lines line rest
   if [[ ! -f "$file" ]]; then
     echo "ABSENT"; return 0
   fi
@@ -69,8 +70,19 @@ ap_classify() {
     [[ "$line" == "$AP_POINTER_LINE" ]] && continue
     # Any other @-import is content.
     [[ "$line" =~ ^[[:space:]]*@ ]] && { echo "HAS_CONTENT"; return 0; }
-    # Prose that points at AGENTS.md.
-    [[ "$line" == *"AGENTS.md"* ]] && continue
+    # Prose that points at AGENTS.md — but only when it is nothing more. A line
+    # that also names another file/path, chains clauses, or holds several
+    # sentences may carry an instruction AGENTS.md lacks, so it is content.
+    if [[ "$line" == *"AGENTS.md"* ]]; then
+      rest="${line//AGENTS.md/}"
+      if [[ "$rest" =~ [A-Za-z0-9_-]+\.[A-Za-z]{2,5}([^A-Za-z]|$) \
+         || "$rest" == */* || "$rest" == *@* || "$rest" == *\;* \
+         || "$rest" == *" and "* || "$rest" == *","* \
+         || "$rest" =~ [.!?][[:space:]]+[A-Za-z] ]]; then
+        echo "HAS_CONTENT"; return 0
+      fi
+      continue
+    fi
     echo "HAS_CONTENT"; return 0
   done <<< "$lines"
   echo "REFERENCE_ONLY"

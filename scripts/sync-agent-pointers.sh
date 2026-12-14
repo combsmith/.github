@@ -43,6 +43,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/standards-deploy.sh"
 # shellcheck source=scripts/lib/agent-pointers.sh
 source "$SCRIPT_DIR/lib/agent-pointers.sh"
+# shellcheck source=scripts/lib/pr-limit-gate.sh
+source "$SCRIPT_DIR/lib/pr-limit-gate.sh"
 
 for _cmd in gh jq base64; do
   command -v "$_cmd" >/dev/null 2>&1 || { echo "::error::${_cmd} is required but not installed." >&2; exit 1; }
@@ -201,6 +203,18 @@ sync_repo() {
     return 0
   fi
 
+  # Source-side PR admission gate (AGENTS.md "Pull Request Limits"): defer, never
+  # fail, when the org-wide automation queue is at its cap.
+  local gate_rc=0
+  plg_admission_gate "$GATE_SOURCE" >/dev/null || gate_rc=$?
+  if [[ "$gate_rc" -eq 1 ]]; then
+    skip "$repo — PR admission gate deferred (automation queue at cap); re-run later"
+    return 0
+  elif [[ "$gate_rc" -ne 0 ]]; then
+    err "$repo — PR admission gate error (rc=$gate_rc); deferring to be safe"
+    return 0
+  fi
+
   local outcome
   outcome=$(sd_deploy_files_via_pr "$ORG/$repo" "$branch" "$SYNC_LABEL" "$title" "$body" "${deploy_args[@]}") || true
 
@@ -227,11 +241,21 @@ unset _f
 
 [[ "$DRY_RUN" == "true" ]] && log "DRY RUN — no PRs will be opened"
 
+GATE_SOURCE="${PR_LIMIT_SOURCE:-}"
+if [[ -z "$GATE_SOURCE" && "$DRY_RUN" != "true" ]]; then
+  GATE_SOURCE="$(gh api user -q .login 2>/dev/null || true)"
+fi
+GATE_SOURCE="${GATE_SOURCE:-agent-pointers}"
+
 declare -a REPOS
 if [[ -n "$TARGET_REPO" ]]; then
   REPOS=("$TARGET_REPO")
 else
-  mapfile -t REPOS < <(gh repo list "$ORG" --limit 500 --no-archived --json name -q '.[].name')
+  # Capture first so a `gh repo list` failure aborts instead of yielding an
+  # empty list that the sweep would report as a clean success.
+  repo_list="$(gh repo list "$ORG" --limit 500 --no-archived --json name -q '.[].name')" \
+    || { err "failed to list repos for $ORG"; exit 1; }
+  mapfile -t REPOS <<< "$repo_list"
 fi
 
 log "Checking agent pointers in ${#REPOS[@]} repo(s)"
