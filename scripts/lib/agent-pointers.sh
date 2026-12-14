@@ -43,12 +43,10 @@ _ap_normalized() {
 # Tolerates a trailing newline and a CRLF line ending; nothing else (no leading
 # whitespace, no blank lines, no second line).
 ap_is_pointer() {
-  local file="$1" body
+  local file="$1" lines
   [[ -f "$file" ]] || return 1
-  body="$(tr -d '\r' < "$file")"
-  # $(...) strips trailing newlines, so "@AGENTS.md\n" and "@AGENTS.md" match;
-  # "@AGENTS.md\n\n@AGENTS.md" does not.
-  [[ "$body" == "$AP_POINTER_LINE" ]]
+  mapfile -t lines < <(tr -d '\r' < "$file")
+  [[ "${#lines[@]}" -eq 1 && "${lines[0]}" == "$AP_POINTER_LINE" ]]
 }
 
 # ap_classify <file> — print ABSENT | POINTER | REFERENCE_ONLY | HAS_CONTENT.

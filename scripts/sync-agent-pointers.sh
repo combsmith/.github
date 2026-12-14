@@ -105,15 +105,24 @@ is_skipped_repo() {
   return 1
 }
 
-# fetch_file <repo> <path> <dest> — write the decoded file to <dest>. Returns 1
-# (and leaves <dest> absent) when the file is missing or unreadable.
+# fetch_file <repo> <path> <dest> — write the decoded file to <dest>.
+# Returns 0 on success, 1 when the file is genuinely absent (HTTP 404 / empty),
+# and 2 on any other failure (network, rate limit, decode) so callers can skip
+# the repo rather than treat the file as absent and overwrite it.
 fetch_file() {
-  local repo="$1" path="$2" dest="$3" raw encoded
+  local repo="$1" path="$2" dest="$3" raw rc=0 encoded
   rm -f "$dest"
-  raw=$(gh api "repos/$ORG/$repo/contents/$path" 2>/dev/null) || return 1
+  raw=$(gh api "repos/$ORG/$repo/contents/$path" 2>&1) || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    if [[ "$raw" == *"HTTP 404"* || "$raw" == *"Not Found"* ]]; then
+      return 1
+    fi
+    err "$repo — failed to fetch $path: $raw"
+    return 2
+  fi
   encoded=$(printf '%s' "$raw" | jq -r '.content // empty' 2>/dev/null || true)
   [[ -n "$encoded" ]] || return 1
-  printf '%s' "$encoded" | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } > "$dest" || { rm -f "$dest"; return 1; }
+  printf '%s' "$encoded" | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } > "$dest" || { rm -f "$dest"; return 2; }
 }
 
 # ---------------------------------------------------------------------------
@@ -132,8 +141,12 @@ sync_repo() {
   work="$(mktemp -d)"
   tmpdirs+=("$work")
 
-  if ! fetch_file "$repo" "AGENTS.md" "$work/AGENTS.md"; then
+  local fetch_rc=0
+  fetch_file "$repo" "AGENTS.md" "$work/AGENTS.md" || fetch_rc=$?
+  if [[ "$fetch_rc" -eq 1 ]]; then
     skip "$repo has no AGENTS.md — add one before pointing CLAUDE.md / GEMINI.md at it"
+    return 0
+  elif [[ "$fetch_rc" -eq 2 ]]; then
     return 0
   fi
 
@@ -143,7 +156,12 @@ sync_repo() {
   for path in CLAUDE.md GEMINI.md .github/copilot-instructions.md; do
     base="${path##*/}"
     canon="$POINTER_DIR/$base"
-    fetch_file "$repo" "$path" "$work/$base" || true
+    fetch_rc=0
+    fetch_file "$repo" "$path" "$work/$base" || fetch_rc=$?
+    if [[ "$fetch_rc" -eq 2 ]]; then
+      skip "$repo — transient error fetching $path; leaving repo untouched"
+      return 0
+    fi
 
     if [[ "$path" == ".github/copilot-instructions.md" ]]; then
       if [[ -f "$work/$base" ]] && cmp -s "$work/$base" "$canon"; then

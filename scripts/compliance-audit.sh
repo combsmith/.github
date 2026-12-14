@@ -3254,9 +3254,7 @@ check_copilot_instructions() {
   decoded=$(echo "$content" | base64 -d 2>/dev/null || echo "")
 
   # Pointer form — defer to AGENTS.md; no section requirements.
-  local decoded_bytes
-  decoded_bytes=$(printf '%s' "$decoded" | wc -c)
-  if [[ "$decoded_bytes" -lt 2048 ]] && grep -q 'AGENTS\.md' <<< "$decoded"; then
+  if [[ "${#decoded}" -lt 2048 ]] && [[ "$decoded" == *"AGENTS.md"* ]]; then
     return
   fi
 
