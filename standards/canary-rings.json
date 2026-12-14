@@ -1201,7 +1201,8 @@
     "codeql": {
       "host": "combsmith/.github",
       "reusable": ".github/workflows/codeql-reusable.yml",
-      "run_workflow": "CodeQL",
+      "run_workflow": "codeql.yml",
+      "_run_workflow_note": "#1744: the stub's FILE name, not its display name. Every repo that ever enabled code-scanning default setup keeps a `dynamic/github-code-scanning/codeql` workflow also named `CodeQL` (disabling default setup does not remove it), so `gh run list --workflow CodeQL` fails with 'could not resolve to a unique workflow' and the gate could read no run history. A *.yml name 404s rather than reading as 'not a consumer' on a repo without the file (see pr-review's note); that is safe here because every named codeql ring member must be a stub consumer (#1696), so such a 404 holds the gate BLOCKED instead of passing it.",
       "agent_ref_paths": [
         "scripts/codeql-languages.sh",
         "scripts/codeql-install-model-pack.sh",
