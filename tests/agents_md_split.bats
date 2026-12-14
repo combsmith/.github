@@ -101,7 +101,7 @@ _check_links() {
   local all missing="" line text
   all="$(_heading_texts "$AGENTS" "$DOCS"/*.md)"
   while IFS= read -r line; do
-    text="${line#"${line%%[![:#]*}"}"
+    text="${line#"${line%%[![:space:]#]*}"}"
     text="${text# }"
     grep -qxF -- "$text" <<<"$all" || missing+="$text"$'\n'
   done < "$HEADINGS"
@@ -115,7 +115,7 @@ _check_links() {
   local missing="" line text
   [ -f "$DOCS/README.md" ]
   while IFS= read -r line; do
-    text="${line#"${line%%[![:#]*}"}"
+    text="${line#"${line%%[![:space:]#]*}"}"
     text="${text# }"
     grep -qF -- "| $text |" "$DOCS/README.md" || missing+="$text"$'\n'
   done < "$HEADINGS"
