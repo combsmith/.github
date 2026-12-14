@@ -15,7 +15,7 @@ Every repository MUST have:
 | `CLAUDE.md` | One-line `@AGENTS.md` pointer for Claude Code | error if missing |
 
 `GEMINI.md` is not required. If it exists, it MUST be the same one-line pointer
-(see [Pointer Files](#claudemd-and-geminimd--one-line-pointers)).
+(see [Pointer Files](#claudemd-and-geminimd-one-line-pointers)).
 
 Agent instructions are **harness-agnostic** and **size-capped**. Every rule
 lives in `AGENTS.md` and `docs/`. Harness-specific files only point to them,
@@ -39,7 +39,7 @@ These files must be adopted verbatim from `standards/workflows/` and updated
 only by merging a standards PR from `combsmith/.github`, which propagates
 to all repos via the `@v1` tag bump.
 
-### CLAUDE.md and GEMINI.md — One-Line Pointers
+### CLAUDE.md and GEMINI.md: One-Line Pointers
 
 `CLAUDE.md` and `GEMINI.md` (when present) MUST each be exactly one non-empty
 line, and nothing else:
