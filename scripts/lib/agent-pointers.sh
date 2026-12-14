@@ -37,7 +37,7 @@ AP_POINTER_LINE='@AGENTS.md'
 # _ap_normalized <file> — print the file with CRs stripped and blank lines
 # (including whitespace-only lines) removed.
 _ap_normalized() {
-  tr -d '\r' < "$1" | grep -v '^[[:space:]]*$' || true
+  sed 's/\r$//' "$1" | grep -v '^[[:space:]]*$' || true
 }
 
 # ap_is_pointer <file> — exit 0 when <file> is exactly the one-line pointer.
@@ -46,13 +46,14 @@ _ap_normalized() {
 ap_is_pointer() {
   local file="$1" lines
   [[ -f "$file" ]] || return 1
-  mapfile -t lines < <(tr -d '\r' < "$file")
+  # Strip only a line-ending CR (CRLF); an interior CR is malformed content.
+  mapfile -t lines < <(sed 's/\r$//' "$file")
   [[ "${#lines[@]}" -eq 1 && "${lines[0]}" == "$AP_POINTER_LINE" ]]
 }
 
 # ap_classify <file> — print ABSENT | POINTER | REFERENCE_ONLY | HAS_CONTENT.
 ap_classify() {
-  local file="$1" lines line rest
+  local file="$1" lines line rest heading
   if [[ ! -f "$file" ]]; then
     echo "ABSENT"; return 0
   fi
@@ -67,7 +68,8 @@ ap_classify() {
     # Markdown heading — a plain title carries no rule, but a heading phrased
     # as a directive (e.g. "# Never deploy without approval") is content.
     if [[ "$line" =~ ^[[:space:]]*#{1,6}([[:space:]]|$) ]]; then
-      if [[ "${line,,}" =~ (^|[^a-z])(never|always|must|should|shall|do[[:space:]]+not|don\'t|dont|require[sd]?|without|only|avoid|ensure|forbidden|prohibited|mandatory|no|use|run|prefer|before|after)([^a-z]|$) ]]; then
+      heading="${line,,}"; heading="${heading//use of/}"
+      if [[ "$heading" =~ (^|[^a-z])(never|always|must|should|shall|do[[:space:]]+not|don\'t|dont|require[sd]?|without|only|avoid|ensure|forbidden|prohibited|mandatory|no|use|run|prefer|before|after)([^a-z]|$) ]]; then
         echo "HAS_CONTENT"; return 0
       fi
       continue
