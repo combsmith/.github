@@ -96,7 +96,9 @@ its `AGENTS.md` or `docs/`.
   pointer. The sweep reports a `CLAUDE.md` or `GEMINI.md` that holds its own rules as
   `NEEDS-MIGRATION` and leaves it untouched: move that content into `AGENTS.md` or `docs/`
   first.
-- **New repos:** `repo-template` is seeded with the same three files via
+- **New repos:** `repo-template` is converted by a sweep PR like any other repository. Seeding
+  new repos with the same three files follows once the seed script in `combsmith/.github-private`
+  (`scripts/seed-repo-template.sh`) calls
   `scripts/emit-standard-file.sh --emit-baseline <CLAUDE.md|GEMINI.md|.github/copilot-instructions.md>`.
 
 The long-form template below remains valid for a repo that has not converted yet.

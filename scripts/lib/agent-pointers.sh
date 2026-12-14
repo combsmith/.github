@@ -64,8 +64,14 @@ ap_classify() {
     echo "POINTER"; return 0
   fi
   while IFS= read -r line; do
-    # Markdown heading — a title carries no rule.
-    [[ "$line" =~ ^[[:space:]]*#{1,6}([[:space:]]|$) ]] && continue
+    # Markdown heading — a plain title carries no rule, but a heading phrased
+    # as a directive (e.g. "# Never deploy without approval") is content.
+    if [[ "$line" =~ ^[[:space:]]*#{1,6}([[:space:]]|$) ]]; then
+      if [[ "${line,,}" =~ (^|[^a-z])(never|always|must|should|shall|do[[:space:]]+not|don\'t|dont|require[sd]?|without|only|avoid|ensure|forbidden|prohibited|mandatory|no|use|run|prefer|before|after)([^a-z]|$) ]]; then
+        echo "HAS_CONTENT"; return 0
+      fi
+      continue
+    fi
     # The bare pointer import (e.g. a pointer under a heading).
     [[ "$line" == "$AP_POINTER_LINE" ]] && continue
     # Any other @-import is content.

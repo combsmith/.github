@@ -96,3 +96,9 @@ setup() {
   run ap_is_pointer "$F"
   [ "$status" -ne 0 ]
 }
+
+@test "a directive heading above the pointer → HAS_CONTENT" {
+  printf '# Never deploy to production without approval\n@AGENTS.md\n' > "$F"
+  run ap_classify "$F"
+  [ "$output" = "HAS_CONTENT" ]
+}
