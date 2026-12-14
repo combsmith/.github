@@ -62,7 +62,7 @@ setup() {
 }
 
 @test "wrapped reference sentence where every line names AGENTS.md → REFERENCE_ONLY" {
-  printf '# Suite\n\nFollow the standards in [AGENTS.md](./AGENTS.md) and the\norg-level standards at [AGENTS.md](https://github.com/combsmith/.github/blob/main/AGENTS.md).\n' > "$F"
+  printf '# Suite\n\nFollow the standards in [AGENTS.md](AGENTS.md) for\nevery rule that applies as set out in [AGENTS.md](AGENTS.md)\n' > "$F"
   run ap_classify "$F"
   [ "$output" = "REFERENCE_ONLY" ]
 }
