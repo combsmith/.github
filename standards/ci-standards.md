@@ -621,9 +621,10 @@ concurrency:
 
 <a id="2-codeql-analysis-github-managed-default-setup"></a>
 
-Static Application Security Testing (SAST) via GitHub's CodeQL. Every repo runs
-the thin caller stub [`standards/workflows/codeql.yml`](workflows/codeql.yml),
-copied verbatim. The stub calls the org reusable
+Static Application Security Testing (SAST) via GitHub's CodeQL. Cut-over repos
+(except inline meta-repos and opted-down repos) run the thin caller stub
+[`standards/workflows/codeql.yml`](workflows/codeql.yml), copied verbatim. The
+stub calls the org reusable
 [`.github/workflows/codeql-reusable.yml`](../.github/workflows/codeql-reusable.yml)
 at the `codeql/v<M>-<tier>` channel. Code-scanning **default setup is
 `not-configured`**. This replaces the earlier "default setup + `default` suite"

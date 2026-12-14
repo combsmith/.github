@@ -2289,10 +2289,14 @@ check_codeql_pending_stub() {
   case "$stub" in
     missing)
       # An error only when we know nothing scans the repo.
-      local severity="warning" scanned="Default setup still scans the repo in the meantime."
-      if [[ "$known" -eq 1 && "$state" != "configured" ]]; then
-        severity="error"
-        scanned="Default setup is \`${state:-unknown}\` too, so nothing scans the repo."
+      local severity="warning" scanned="Default setup may still scan the repo in the meantime (state unreadable)."
+      if [[ "$known" -eq 1 ]]; then
+        if [[ "$state" != "configured" ]]; then
+          severity="error"
+          scanned="Default setup is \`${state:-unknown}\` too, so nothing scans the repo."
+        else
+          scanned="Default setup still scans the repo in the meantime."
+        fi
       fi
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-stub-missing" "$severity" \
         "Repo does not run the org CodeQL stub \`standards/workflows/codeql.yml\` (calls \`codeql-reusable.yml\`, security-extended). $scanned $cutover" \
