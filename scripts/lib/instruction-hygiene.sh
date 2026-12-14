@@ -5,19 +5,22 @@
 # Standard: standards/agent-standards.md → "CLAUDE.md and GEMINI.md: One-Line
 # Pointers" and "Instruction Size Limits" (#1734).
 #
+# Deliberately no `set -euo pipefail`: a sourced library must not change the
+# caller's shell options (the entrypoint sets them).
+#
 # Functions read only the file they are given; they make no network calls, write
 # nothing, and never exit the caller. Tests: test/scripts/instruction-hygiene/.
 
 # Size limits in bytes (1 KB = 1,024 bytes). Thresholds are inclusive: a file
 # at or above a line gets that verdict.
 # shellcheck disable=SC2034 # read by check-instruction-hygiene.sh and the tests
-INSTRUCTION_HYGIENE_AGENTS_WARN=16384
+readonly INSTRUCTION_HYGIENE_AGENTS_WARN=16384
 # shellcheck disable=SC2034
-INSTRUCTION_HYGIENE_AGENTS_ERROR=32768
+readonly INSTRUCTION_HYGIENE_AGENTS_ERROR=32768
 # shellcheck disable=SC2034
-INSTRUCTION_HYGIENE_COPILOT_WARN=2048
+readonly INSTRUCTION_HYGIENE_COPILOT_WARN=2048
 # shellcheck disable=SC2034
-INSTRUCTION_HYGIENE_COPILOT_ERROR=4096
+readonly INSTRUCTION_HYGIENE_COPILOT_ERROR=4096
 
 # _instruction_hygiene_equals FILE ESCAPED — true when FILE's bytes equal
 # ESCAPED with its backslash escapes expanded (printf %b). Compared with cmp so
@@ -31,7 +34,7 @@ _instruction_hygiene_equals() {
 _instruction_hygiene_inner_newlines() {
   local n
   n="$(tr -cd '\n' < "$1" | wc -c | tr -d '[:space:]')"
-  if [ "$n" -gt 0 ] && [ "$(tail -c 1 -- "$1" | od -An -tx1 | tr -d ' \n')" = "0a" ]; then
+  if [[ "$n" -gt 0 ]] && [[ "$(tail -c 1 -- "$1" | od -An -tx1 | tr -d ' \n')" = "0a" ]]; then
     n=$((n - 1))
   fi
   echo "$n"
@@ -44,7 +47,7 @@ _instruction_hygiene_inner_newlines() {
 # standard requires. Returns 2 when FILE is not a readable regular file.
 instruction_hygiene_pointer_verdict() {
   local file="$1" size
-  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+  if [[ ! -f "$file" ]] || [[ ! -r "$file" ]]; then
     echo "not a readable file"
     return 2
   fi
@@ -55,15 +58,15 @@ instruction_hygiene_pointer_verdict() {
   fi
 
   size="$(wc -c < "$file" | tr -d '[:space:]')"
-  if [ "$size" -eq 0 ]; then
+  if [[ "$size" -eq 0 ]]; then
     echo "file is empty; it must be exactly '@AGENTS.md'"
   elif _instruction_hygiene_equals "$file" '@AGENTS.md\r\n'; then
     echo "has a CRLF line ending; it must be exactly '@AGENTS.md' with an optional LF"
   elif _instruction_hygiene_equals "$file" '@AGENTS.md\r'; then
     echo "has a trailing CR; it must be exactly '@AGENTS.md' with an optional LF"
-  elif [ "$(head -c 3 -- "$file" | od -An -tx1 | tr -d ' \n')" = "efbbbf" ]; then
+  elif [[ "$(head -c 3 -- "$file" | od -An -tx1 | tr -d ' \n')" = "efbbbf" ]]; then
     echo "starts with a byte-order mark; it must be exactly '@AGENTS.md'"
-  elif [ "$(_instruction_hygiene_inner_newlines "$file")" -gt 0 ]; then
+  elif [[ "$(_instruction_hygiene_inner_newlines "$file")" -gt 0 ]]; then
     echo "must be one line, exactly '@AGENTS.md'; move other content to AGENTS.md or docs/"
   else
     echo "must be exactly '@AGENTS.md' on one line"
@@ -84,9 +87,9 @@ instruction_hygiene_size_verdict() {
         ;;
     esac
   done
-  if [ "$bytes" -ge "$error_at" ]; then
+  if [[ "$bytes" -ge "$error_at" ]]; then
     echo "error"
-  elif [ "$bytes" -ge "$warn_at" ]; then
+  elif [[ "$bytes" -ge "$warn_at" ]]; then
     echo "warn"
   else
     echo "ok"
