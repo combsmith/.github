@@ -360,7 +360,10 @@ apply_codeql_default_setup() {
       fi
     fi
     if [[ "$stub_name" == "codeql.yml" ]]; then
-      pending_state=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null || echo "")
+      if ! pending_state=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" --jq '.state' 2>/dev/null); then
+        pending_state=""
+        warn "  Could not read the default-setup state of $repo — an upload conflict with its codeql.yml cannot be ruled out."
+      fi
       if [[ "$pending_state" == "configured" ]]; then
         warn "  $repo ships codeql.yml but default setup is ENABLED — its upload will be rejected. Disable it: gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured"
       fi
