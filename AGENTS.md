@@ -45,6 +45,16 @@ diverging silently.
 
 **On demand:** read [`docs/agents/creating-a-new-repository.md`](docs/agents/creating-a-new-repository.md) when creating or bootstrapping a repository.
 
+## This repository (`combsmith/.github`)
+
+Applies only when working in `combsmith/.github` itself. It holds this file, `standards/` (canonical standards and
+templates), `docs/agents/`, `profile/` (org profile README) and `scripts/` (used by CI). Stack: Bash, YAML, Markdown, Python.
+
+- Read the relevant standard in `standards/` before fixing a compliance finding.
+- Copy templates in `standards/workflows/` verbatim; never regenerate them.
+- Look up action-pinning SHAs via the GitHub API; never guess them.
+- Read `standards/ci-standards.md` before changing any file in `.github/workflows/`.
+
 ---
 
 ## Project Context

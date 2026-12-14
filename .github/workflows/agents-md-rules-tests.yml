@@ -13,6 +13,9 @@
 #   - tests/fixtures/agents-md/**
 #   - AGENTS.md, docs/agents/**, tests/agents_md_split.bats,
 #     tests/fixtures/agents-md-split/** (the core/on-demand split, #1737)
+#   - CLAUDE.md, GEMINI.md, .github/copilot-instructions.md,
+#     standards/agent-pointers/**, the instruction-hygiene check, and
+#     tests/repo_own_agent_pointers.bats (this repo's own pointers, #1746)
 #   - .github/workflows/agents-md-rules-tests.yml
 #
 # Gate: bats validates that scripts/lib/agents-md-rules.json parses as JSON, all
@@ -32,6 +35,9 @@
 # AGENTS.md under 16 KB and checks that every pre-split heading still lives in
 # AGENTS.md or docs/agents/, is mapped in docs/agents/README.md, and that every
 # link and AGENTS.md#<anchor> reference still resolves.
+# tests/repo_own_agent_pointers.bats (#1746) checks that this repo's own
+# CLAUDE.md, GEMINI.md and copilot-instructions.md are the canonical pointers
+# and that the instruction-hygiene check passes here in enforce mode.
 #
 # Context: reference doc docs/initiatives/agents-md-validation.md (#643 Phase 1,
 # #644 Phase 2 of epic #642). Phase 1 delivered the data file; Phase 2 adds the
@@ -56,6 +62,13 @@ on:
       - 'docs/agents/**'
       - 'tests/agents_md_split.bats'
       - 'tests/fixtures/agents-md-split/**'
+      - 'CLAUDE.md'
+      - 'GEMINI.md'
+      - '.github/copilot-instructions.md'
+      - 'standards/agent-pointers/**'
+      - 'scripts/check-instruction-hygiene.sh'
+      - 'scripts/lib/instruction-hygiene.sh'
+      - 'tests/repo_own_agent_pointers.bats'
       - '.github/workflows/agents-md-rules-tests.yml'
   push:
     branches:
@@ -73,6 +86,13 @@ on:
       - 'docs/agents/**'
       - 'tests/agents_md_split.bats'
       - 'tests/fixtures/agents-md-split/**'
+      - 'CLAUDE.md'
+      - 'GEMINI.md'
+      - '.github/copilot-instructions.md'
+      - 'standards/agent-pointers/**'
+      - 'scripts/check-instruction-hygiene.sh'
+      - 'scripts/lib/instruction-hygiene.sh'
+      - 'tests/repo_own_agent_pointers.bats'
       - '.github/workflows/agents-md-rules-tests.yml'
 
 permissions:
@@ -107,4 +127,5 @@ jobs:
             tests/test_agents_md_rules_config.bats \
             tests/agents_md_lint.bats \
             tests/agents_md_cycle_log.bats \
-            tests/agents_md_split.bats
+            tests/agents_md_split.bats \
+            tests/repo_own_agent_pointers.bats
