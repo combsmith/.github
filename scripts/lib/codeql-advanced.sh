@@ -110,6 +110,10 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 # every merge there: nothing reports `CodeQL / CodeQL`.
 #   broodminder-data — the pilot (broodminder-data#272, closed 2026-12-14); its
 #                      stub already reports `CodeQL / CodeQL` (#1690).
+# The other ring-1 repos (worldchest, incubator, empower-personal-dashboard,
+# repo-template) are not listed yet. On 2026-12-15 their default-branch stubs
+# had no `name: CodeQL` on the caller job and reported `codeql / CodeQL`
+# (#1752). List each one once the sweep's named stub has merged there.
 CODEQL_REUSABLE_RULESET_REPOS=("broodminder-data")
 
 # The ruleset name those repos get, in place of code-quality. Read by the

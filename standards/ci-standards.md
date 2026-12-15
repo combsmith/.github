@@ -695,7 +695,7 @@ setup on as the interim floor until its ring is cut over.
 
 | Ring | Repos | Status |
 |---|---|---|
-| 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there |
+| 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there. On 2026-12-15 none of the other four had passed this check: their default-branch stubs had no `name: CodeQL` on the caller job and reported `codeql / CodeQL`, so they stay on `code-quality` until the standards sweep lands the named stub (#1752) |
 | 2 | The `default` repos with JS/TS: `broodly`, `TalkTerm`, `google-app-scripts` | Next. Expect new `security-extended` alerts (see above) |
 | 3 | Every other repo | After ring 2 |
 
