@@ -477,18 +477,26 @@ stub_set_job_names() {
         want[k] = 1; wname[k] = v
       }
     }
-    # Track the current job (cur) while inside the top-level jobs: block.
-    function track(line) {
-      if (line ~ /^[[:space:]]*(#.*)?$/) return 0
-      if (line ~ /^jobs:/) { injobs = 1; jind = -1; cur = ""; return 0 }
+    # Track the current job (cur) while inside the top-level jobs: block. Returns
+    # 1 job id, 2 the job own name: line, 3 other child line, 4 continuation of
+    # a name scalar, 5 blank line inside a name scalar, 0 blank/comment/other.
+    function track(line,   blank, cmt, v) {
+      blank = (line ~ /^[[:space:]]*$/)
+      cmt = (line ~ /^[[:space:]]*#/)
+      # A name scalar owns every deeper-indented line: blank and `#`-looking lines
+      # inside a block scalar, deeper non-comment lines of a plain/quoted one.
+      if (injobs && sc) {
+        if (blank) return 5
+        ind = indent(line)
+        if (ind > nind && (blk || !cmt)) return 4
+        sc = 0
+      }
+      if (blank || cmt) return 0
+      if (line ~ /^jobs:/) { injobs = 1; jind = -1; cur = ""; sc = 0; return 0 }
       if (!injobs) return 0
-      if (indent(line) == 0) { injobs = 0; cur = ""; return 0 }
+      if (indent(line) == 0) { injobs = 0; cur = ""; sc = 0; return 0 }
       ind = indent(line)
       if (jind < 0) jind = ind
-      if (blk) {
-        if (ind > nind) return 4   # continuation of a block-scalar name
-        blk = 0
-      }
       if (ind <= jind) {
         cur = line; sub(/^[[:space:]]*/, "", cur); sub(/:.*$/, "", cur)
         cind = -1; return 1
@@ -497,7 +505,7 @@ stub_set_job_names() {
       if (ind == cind && line ~ /^[[:space:]]*name:/) {
         v = line; sub(/^[[:space:]]*name:[[:space:]]*/, "", v)
         sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
-        if (v ~ /^[|>][-+0-9]*$/) { blk = 1; nind = ind }
+        sc = 1; nind = ind; blk = (v ~ /^[|>][-+0-9]*$/)
         return 2
       }
       return 3
@@ -509,13 +517,17 @@ stub_set_job_names() {
       else if (t == 3 && !(cur in childind)) childind[cur] = cind
       next
     }
-    FNR == 1 { injobs = 0; cur = ""; blk = 0; drop = 0 }
+    FNR == 1 { injobs = 0; cur = ""; sc = 0; blk = 0; drop = 0; held = "" }
     {
       t = track($0)
-      if (t == 4 && drop) next
+      # Blank lines inside a dropped scalar are held: they belong to it if more
+      # content follows, and are emitted if the scalar ended.
+      if (drop && t == 5) { held = held $0 "\n"; next }
+      if (drop && t == 4) { held = ""; next }
+      if (held != "") { printf "%s", held; held = "" }
       drop = 0
       if (t == 2 && (cur in want)) {
-        drop = blk
+        drop = 1
         if (wname[cur] != "") printf "%sname: %s\n", substr($0, 1, cind), wname[cur]
         next
       }
@@ -525,6 +537,7 @@ stub_set_job_names() {
         printf "%" ci "sname: %s\n", "", wname[cur]
       }
     }
+    END { if (held != "") printf "%s", held }
   ' <(printf '%s\n' "$existing_content") <(printf '%s\n' "$existing_content")
 }
 

@@ -169,25 +169,33 @@ stub_job_names() {
   printf '%s\n' "$1" | tr -d '\r' | awk '
     function indent(s,   n) { n = match(s, /[^ ]/); return n == 0 ? 0 : n - 1 }
     function flush() { if (have) print id ": " name; have = 0 }
-    /^[[:space:]]*(#.*)?$/ { next }
-    /^jobs:/ { injobs = 1; jind = -1; next }
-    injobs && indent($0) == 0 { flush(); injobs = 0; next }
-    injobs {
-      ind = indent($0)
-      if (jind < 0) jind = ind
-      if (blk) {
-        # Block-scalar name: fold the indented continuation into one value.
-        if (ind > nind) {
+    {
+      blank = ($0 ~ /^[[:space:]]*$/)
+      cmt = ($0 ~ /^[[:space:]]*#/)
+      # Inside a name scalar: every deeper-indented line is part of its value. A
+      # block scalar keeps blank and `#`-looking lines; a plain or quoted scalar
+      # continues over deeper non-comment lines. Checked before comment skipping.
+      if (injobs && sc) {
+        if (blank) next
+        ind = indent($0)
+        if (ind > nind && (blk || !cmt)) {
           c = $0; sub(/^[[:space:]]*/, "", c); sub(/[[:space:]]+$/, "", c)
           name = (name == "" ? c : name " " c)
           next
         }
-        blk = 0
+        sc = 0
       }
+      if (blank || cmt) next
+    }
+    /^jobs:/ { injobs = 1; jind = -1; sc = 0; next }
+    injobs && indent($0) == 0 { flush(); injobs = 0; sc = 0; next }
+    injobs {
+      ind = indent($0)
+      if (jind < 0) jind = ind
       if (ind <= jind) {
         flush()
         id = $0; sub(/^[[:space:]]*/, "", id); sub(/:.*$/, "", id)
-        name = ""; cind = -1; have = 1; blk = 0; next
+        name = ""; cind = -1; have = 1; sc = 0; next
       }
       if (cind < 0) cind = ind
       if (ind == cind && $0 ~ /^[[:space:]]*name:/) {
@@ -196,7 +204,8 @@ stub_job_names() {
         sub(/[[:space:]]+#.*$/, "", v)
         sub(/[[:space:]]+$/, "", v)
         if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
-        if (v ~ /^[|>][-+0-9]*$/) { blk = 1; nind = ind; v = "" }
+        sc = 1; nind = ind; blk = 0
+        if (v ~ /^[|>][-+0-9]*$/) { blk = 1; v = "" }
         name = v
       }
     }
