@@ -1,7 +1,9 @@
 # Tests for the instruction-hygiene check (#1735): the rule in
 # scripts/lib/instruction-hygiene.sh, the check scripts/check-instruction-hygiene.sh,
-# and the reusable instruction-hygiene-reusable.yml that runs it.
-# Gates: shellcheck + bats (rule, check modes, the reusable's real check step and contract).
+# the reusable instruction-hygiene-reusable.yml that runs it, and the caller +
+# org ruleset that require it (#1736).
+# Gates: shellcheck + bats (rule, check modes, the reusable's real check step and contract,
+# the caller's contract and standards/rulesets/instruction-hygiene.json).
 name: Instruction Hygiene Tests
 
 on:
@@ -13,6 +15,8 @@ on:
       - 'test/workflows/instruction-hygiene/**'
       - '.github/workflows/instruction-hygiene-reusable.yml'
       - '.github/workflows/instruction-hygiene-tests.yml'
+      - '.github/workflows/instruction-hygiene.yml'
+      - 'standards/rulesets/instruction-hygiene.json'
   push:
     branches: [main]
     paths:
@@ -22,6 +26,8 @@ on:
       - 'test/workflows/instruction-hygiene/**'
       - '.github/workflows/instruction-hygiene-reusable.yml'
       - '.github/workflows/instruction-hygiene-tests.yml'
+      - '.github/workflows/instruction-hygiene.yml'
+      - 'standards/rulesets/instruction-hygiene.json'
 
 permissions: {}
 

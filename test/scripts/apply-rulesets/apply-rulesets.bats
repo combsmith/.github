@@ -677,14 +677,15 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
 @test "apply --org: creates each absent ruleset with one POST to orgs/<org>/rulesets" {
   _stub_gh
   export RULESETS_LIST='[]'
-  # Pinned to an empty CodeQL-reusable list: with one, the variant is a fifth
-  # org ruleset (covered by the #1706 tests below).
+  # Pinned to an empty CodeQL-reusable list: with one, the variant is a sixth
+  # org ruleset (covered by the #1706 tests below). The five: pr-quality,
+  # code-quality, release-channel-tags, duplicate-decl-gate, instruction-hygiene (#1736).
   run _apply_listed "" --org
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 4 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 5 ]
   ! grep -q 'method PUT' "$CALLS"
   ! grep -q 'repos/' "$GH_LOG"
-  [[ "$output" == *"done (4 org ruleset(s))"* ]]
+  [[ "$output" == *"done (5 org ruleset(s))"* ]]
 }
 
 @test "apply --org: POST payload carries the JSON's targeting" {
@@ -1258,7 +1259,9 @@ _bodies() { grep '^{' "$CALLS"; }
   export RULESETS_LIST='[]'
   run _apply_listed "" --org
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 4 ]
+  # Every JSON but the variant: pr-quality, code-quality, release-channel-tags,
+  # duplicate-decl-gate, instruction-hygiene.
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 5 ]
   [ -z "$(_bodies | jq -c --arg v "$_VARIANT" 'select(.name == $v)')" ]
   [ "$(_bodies | jq -cS 'select(.name == "code-quality")')" = "$(jq -cS . "$RULESETS_DIR/code-quality.json")" ]
   [[ "$output" == *"skip org ruleset '$_VARIANT'"* ]]
