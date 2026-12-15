@@ -677,7 +677,9 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
 @test "apply --org: creates each absent ruleset with one POST to orgs/<org>/rulesets" {
   _stub_gh
   export RULESETS_LIST='[]'
-  run bash "$APPLY" --org
+  # Pinned to an empty CodeQL-reusable list: with one, the variant is a fifth
+  # org ruleset (covered by the #1706 tests below).
+  run _apply_listed "" --org
   [ "$status" -eq 0 ]
   [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 4 ]
   ! grep -q 'method PUT' "$CALLS"
@@ -788,7 +790,8 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
   _stub_gh
   export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Organization"}]'
   RULESET_DETAIL="$(_live_cq all errors)"; export RULESET_DETAIL
-  run bash "$APPLY" --org code-quality
+  # Empty CodeQL-reusable list, so code-quality is applied alone (#1706 pair below).
+  run _apply_listed "" --org code-quality
   [ "$status" -eq 0 ]
   run jq -c '.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[0]' < <(_put_body)
   [ "$output" = '{"tool":"CodeQL","security_alerts_threshold":"all","alerts_threshold":"errors"}' ]
@@ -798,7 +801,7 @@ _META_TARGET='{"include":[".github",".github-private"],"exclude":[]}'
 @test "apply --org: an unreadable live org ruleset is not updated" {
   _stub_gh
   export RULESETS_LIST='[{"id":7,"name":"code-quality","source_type":"Organization"}]' RULESET_DETAIL='FAIL'
-  run bash "$APPLY" --org code-quality
+  run _apply_listed "" --org code-quality
   [ "$status" -ne 0 ]
   [[ "$output" == *"not updating it"* ]]
   [ ! -f "$CALLS" ]
