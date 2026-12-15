@@ -1055,6 +1055,19 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$status" -eq 0 ] || { echo "not a stub consumer: $output"; return 1; }
 }
 
+# Pins the list. A repo may join only once its default-branch stub names the
+# caller job `CodeQL`, so runs report `CodeQL / CodeQL`; otherwise the variant
+# blocks every PR there. On 2026-12-15 the other ring-1 repos (worldchest,
+# incubator, empower-personal-dashboard, repo-template) still reported
+# `codeql / CodeQL` (#1752). Add each here once its named stub has landed on the
+# default branch and CodeQL / CodeQL is confirmed on a live PR (the variant may
+# need to be applied to the repo before the stub-landing PR if checks block it).
+@test "CODEQL_REUSABLE_RULESET_REPOS: pinned to the repos confirmed to report CodeQL / CodeQL" {
+  run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = "broodminder-data" ] || { echo "unexpected list: $output"; return 1; }
+}
+
 @test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {
   run bash -c 'source "$1"; CODEQL_REUSABLE_RULESET_REPOS=(worldchest)
     codeql_reusable_ruleset worldchest           || { echo bare; exit 1; }
