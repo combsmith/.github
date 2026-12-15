@@ -1,56 +1,69 @@
 # shellcheck shell=bash
-# scripts/lib/codeql-advanced.sh — repos approved for advanced CodeQL setup
+# scripts/lib/codeql-advanced.sh — which repos run the org CodeQL stub
 #
-# The org standard is GitHub-managed CodeQL default setup, with no per-repo
-# workflow file (standards/ci-standards.md §2). This library holds the list of
-# repos approved to run a `.github/workflows/codeql.yml` instead, and the
-# predicates its consumers use to read it:
+# The org standard is the thin caller stub standards/workflows/codeql.yml, which
+# calls .github/workflows/codeql-reusable.yml (security-extended, the owner-wide
+# `combsmith` model-pack exception to `actions/unpinned-tag`, merge_group), with
+# code-scanning default setup `not-configured` (standards/ci-standards.md §2,
+# #1690). This library holds three lists and the predicates that read them:
 #
-#   scripts/apply-repo-settings.sh       — must NOT re-enable default setup on a
-#                                          listed repo (GitHub rejects the advanced
-#                                          upload while default setup is enabled).
-#   scripts/compliance-audit.sh          — must NOT flag a listed repo's codeql.yml
-#                                          as drift, and instead checks the workflow
-#                                          is present and, for a stub consumer,
-#                                          that it pins the org stub's channel.
-#   scripts/deploy-standard-workflows.sh — deploys the org-standard stub
-#                                          (standards/workflows/codeql.yml) to the
-#                                          stub consumers only (#1696).
+#   CODEQL_ADVANCED_EXCEPTIONS — repos CUT OVER to a codeql.yml (the stub, or
+#       an inline workflow for the merge-queue meta-repos). The name dates from
+#       when advanced setup was the exception; it is kept because
+#       bootstrap-new-repo.sh edits this array by name. Repos are added ring by
+#       ring as they are cut over (ci-standards.md §2, "Rollout rings").
+#   CODEQL_DEFAULT_SETUP_REPOS — the documented opt-down: repos that keep
+#       default setup with the `default` suite, each with a written reason in
+#       ci-standards.md §2.
+#   Any other repo is PENDING the stub (codeql_pending_stub): off the standard
+#       until its ring is cut over.
+#
+# Consumers:
+#   scripts/apply-repo-settings.sh       — never enables default setup on a
+#                                          cut-over repo, nor on a pending repo
+#                                          that already ships codeql.yml (GitHub
+#                                          rejects the stub's upload while default
+#                                          setup is enabled); keeps it as the
+#                                          interim floor on a pending repo without
+#                                          one and says how to cut over.
+#   scripts/compliance-audit.sh          — cut-over repo: codeql.yml present,
+#                                          default setup off, stub pinned to its
+#                                          ring channel. Pending repo: a missing
+#                                          stub and default setup still on are
+#                                          findings; a codeql.yml is not drift.
+#                                          Opt-down: default setup on, no codeql.yml.
+#   scripts/deploy-standard-workflows.sh — deploys the stub to cut-over stub
+#                                          consumers only (#1696).
 #   scripts/bootstrap-new-repo.sh        — opens a PR adding a new repo that
 #                                          inherits the stub from repo-template to
-#                                          this list, and switches its CodeQL
-#                                          default setup off (#1701).
+#                                          CODEQL_ADVANCED_EXCEPTIONS, and switches
+#                                          its default setup off (#1701).
 #   scripts/apply-rulesets.sh            — applies code-quality-codeql-reusable
 #                                          instead of code-quality to the repos in
 #                                          CODEQL_REUSABLE_RULESET_REPOS (#1706).
 #
-# One list, so the applier, the sweep and the audit cannot disagree about a repo.
+# One set of lists, so the applier, the sweep and the audit cannot disagree
+# about a repo.
 #
-# Two kinds of listed repo:
-#   - stub consumers run the org-standard caller stub, which calls
-#     .github/workflows/codeql-reusable.yml (security-extended, with the
-#     first-party `actions/unpinned-tag` exception);
+# Two kinds of cut-over repo:
+#   - stub consumers run the org-standard caller stub;
 #   - CODEQL_INLINE_WORKFLOW_REPOS keep a workflow of their own (the merge-queue
 #     meta-repos), and are never sent the stub.
 #
-# Adding a repo: each entry needs a reason default setup cannot serve, recorded
-# in the "Escape hatch" table of standards/ci-standards.md §2 (and, for an
-# inline repo, in the header of its codeql.yml). A stub consumer is cut over in
-# this order: list it here, disable its default setup, then let the sweep open
-# the stub PR (standards/ci-standards.md §2, "Cutover order matters").
+# Cutting a repo over: list it here and in the "Cut-over repos" table of
+# standards/ci-standards.md §2, then disable its default setup, then let the
+# sweep open the stub PR (ci-standards.md §2, "Cutover order matters").
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
 
 # Bare repo names (no org prefix), matching how the consumers name repos.
-#   .github          — adopting a merge queue; `CodeQL` is a required check and
-#                      default setup cannot report on `merge_group`.
+#   .github          — merge queue; inline codeql.yml (reports on merge_group).
 #   .github-private  — merge queue enabled 2026-10-09, same reason.
 #   worldchest, broodminder-data, repo-template, incubator,
 #   empower-personal-dashboard
-#                    — security-extended suite (#1696). Default setup cannot
-#                      take the first-party `actions/unpinned-tag` exception,
-#                      so every PR that adds or changes a channel-pinned stub
-#                      is blocked by the code_scanning rule.
+#                    — ring 1 of the rollout: the repos already on the
+#                      security-extended suite (#1696). broodminder-data ran
+#                      the pilot (broodminder-data#272).
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -64,6 +77,13 @@ CODEQL_ADVANCED_EXCEPTIONS=(
 # Listed repos that keep their own inline codeql.yml (the merge-queue
 # meta-repos: they self-manage their workflows and are skipped by the sweep).
 CODEQL_INLINE_WORKFLOW_REPOS=(".github" ".github-private")
+
+# The documented opt-down (#1690): repos that keep GitHub-managed default setup
+# with the `default` suite instead of the stub. Every entry needs a row in the
+# "Opt-down" table of standards/ci-standards.md §2 whose reason starts with
+# "Opt-down:" (the bats suite checks it), and must not also be in
+# CODEQL_ADVANCED_EXCEPTIONS. Empty: no repo has opted down.
+CODEQL_DEFAULT_SETUP_REPOS=()
 
 # The org-standard stub, as named in standards/workflows/.
 CODEQL_STUB_WORKFLOW="codeql.yml"
@@ -88,7 +108,9 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 # here, apply the rulesets, then set its default setup to `not-configured` and
 # merge the stub PR. Listing a repo that does not run the stub would block
 # every merge there: nothing reports `CodeQL / CodeQL`.
-CODEQL_REUSABLE_RULESET_REPOS=()
+#   broodminder-data — the pilot (broodminder-data#272, closed 2026-12-14); its
+#                      stub already reports `CodeQL / CodeQL` (#1690).
+CODEQL_REUSABLE_RULESET_REPOS=("broodminder-data")
 
 # The ruleset name those repos get, in place of code-quality. Read by the
 # sourcing scripts (apply-rulesets.sh, compliance-audit.sh).
@@ -114,6 +136,30 @@ codeql_uses_org_stub() {
   for inline in "${CODEQL_INLINE_WORKFLOW_REPOS[@]}"; do
     [[ "$repo" == "$inline" ]] && return 1
   done
+  return 0
+}
+
+# codeql_default_setup_opt_down <repo>
+#   Returns 0 when <repo> (bare or org-qualified) is in CODEQL_DEFAULT_SETUP_REPOS,
+#   the documented opt-down to default setup; 1 otherwise.
+codeql_default_setup_opt_down() {
+  local repo="${1##*/}" listed
+  [[ -n "$repo" ]] || return 1
+  for listed in "${CODEQL_DEFAULT_SETUP_REPOS[@]}"; do
+    [[ "$repo" == "$listed" ]] && return 0
+  done
+  return 1
+}
+
+# codeql_pending_stub <repo>
+#   Returns 0 when <repo> (bare or org-qualified) is neither cut over
+#   (CODEQL_ADVANCED_EXCEPTIONS) nor opted down (CODEQL_DEFAULT_SETUP_REPOS):
+#   the standard says it runs the stub, and it is waiting for its ring.
+codeql_pending_stub() {
+  local repo="${1##*/}"
+  [[ -n "$repo" ]] || return 1
+  codeql_advanced_exception "$repo" && return 1
+  codeql_default_setup_opt_down "$repo" && return 1
   return 0
 }
 

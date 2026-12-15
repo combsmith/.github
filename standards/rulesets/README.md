@@ -118,7 +118,7 @@ entry must be a CodeQL stub consumer. The applier keeps the two rulesets apart:
   `repo-required-checks` add-on work the same for both.
 
 The adopt order (list, apply, switch default setup off, merge the stub) is in
-[`ci-standards.md` §2](../ci-standards.md#2-codeql-analysis-github-managed-default-setup).
+[`ci-standards.md` §2](../ci-standards.md#2-codeql-analysis-org-reusable-workflow).
 
 ## Cutover to org rulesets (#1668)
 

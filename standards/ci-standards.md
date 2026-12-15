@@ -503,10 +503,11 @@ two buckets it lands in. (Manual-only required workflows — `ci.yml`, `sonarclo
 Every repository MUST have these 11 workflows. Reusable templates for Dependabot
 and AgentShield workflows are in [`standards/workflows/`](workflows/). The CI,
 SonarCloud, and Dev-Lead Agent workflows are documented as patterns
-below — copy and adapt the examples to each repo's tech stack. CodeQL is
-**not** a workflow file: it is configured via GitHub-managed default setup
-(see [§2](#2-codeql-analysis-github-managed-default-setup), which also records
-the merge-queue exception).
+below — copy and adapt the examples to each repo's tech stack. CodeQL is the
+thin caller stub [`standards/workflows/codeql.yml`](workflows/codeql.yml), which
+calls the org reusable, with default setup turned off. It is rolled out in rings,
+and a repo may opt down to default setup only with a written reason (see
+[§2](#2-codeql-analysis-org-reusable-workflow)).
 
 | # | Workflow | Notes |
 |---|----------|-------|
@@ -619,112 +620,141 @@ concurrency:
 > to a per-ref pattern, the cancellation behaviour they expect is already
 > declared and will take effect immediately without a separate edit.
 
-### 2. CodeQL Analysis (GitHub-managed default setup)
+### 2. CodeQL Analysis (org reusable workflow)
 
-Static Application Security Testing (SAST) via GitHub's CodeQL, configured
-through **default setup** (Settings → Code security → Code scanning), not via
-a per-repo workflow file.
+<a id="2-codeql-analysis-github-managed-default-setup"></a>
 
-**Why default setup, not a `codeql.yml` workflow:**
-
-Every prior version of this standard required each repo to carry an
-`advanced` CodeQL workflow file. In practice the workflow we copied across
-the fleet did nothing that default setup doesn't already do — no custom
-query packs, no path filters, no build steps, no language matrix beyond a
-single auto-detected ecosystem. The advanced setup gave us SHA-pinned
-`github/codeql-action` references and an explicit `permissions: {}` block,
-but `github/codeql-action` is a first-party GitHub action and the
-permissions are managed by GitHub when default setup is enabled. The cost
-of maintaining N copies of a workflow that re-derives what GitHub already
-detects automatically outweighed the marginal supply-chain benefit.
-
-**Default setup also gives us behavior the workflow file did not:**
-
-- **Automatic language re-detection.** When a repo gains a new supported
-  language (e.g. a Python utility lands in a TypeScript repo), default
-  setup picks it up on the next scan. The static workflow file would
-  silently miss it until somebody edited the YAML.
-- **Managed analyzer versions.** No Dependabot bumps, no SHA churn, no
-  drift between repos.
-- **Lower CI surface area.** One fewer workflow file per repo to lint,
-  audit, and centralize.
+Static Application Security Testing (SAST) via GitHub's CodeQL. Cut-over repos
+(except inline meta-repos and opted-down repos) run the thin caller stub
+[`standards/workflows/codeql.yml`](workflows/codeql.yml), copied verbatim. The
+stub calls the org reusable
+[`.github/workflows/codeql-reusable.yml`](../.github/workflows/codeql-reusable.yml)
+at the `codeql/v<M>-<tier>` channel. Code-scanning **default setup is
+`not-configured`**. This replaces the earlier "default setup + `default` suite"
+standard (#1690). The decision is recorded in
+[`docs/initiatives/codeql-reusable-default-adr.md`](../docs/initiatives/codeql-reusable-default-adr.md).
 
 **Standard configuration (per repo):**
 
 | Setting | Required value |
 |---|---|
-| Code scanning → Default setup | **Configured** (state = `"configured"`) |
-| Languages | All CodeQL-supported languages auto-detected from the default branch |
-| Query suite | `default` (use `extended` only when a documented threat model justifies the noise; a repo on `extended` moves to the [org-standard advanced setup](#org-standard-advanced-setup-the-codeqlyml-stub) so the first-party `actions/unpinned-tag` exception applies) |
-| Schedule | Weekly (managed by GitHub; not configurable) |
-| Triggers | Push to default branch and PRs targeting it (managed by GitHub) |
+| `.github/workflows/codeql.yml` | The org stub, verbatim, pinned to the repo's `codeql` ring channel (only the cron minute may change) |
+| Code scanning → Default setup | **`not-configured`** (GitHub rejects the stub's upload while it is on) |
+| Query suite | `security-extended`, from the central [`standards/codeql/codeql-config.yml`](codeql/codeql-config.yml) |
+| First-party exception | The owner-wide `combsmith` model pack (below), installed by the reusable |
+| Triggers | `push` to `main`, `pull_request`, `merge_group`, weekly `schedule` |
+| Required check | `CodeQL / CodeQL`, via the [`code-quality-codeql-reusable`](rulesets/code-quality-codeql-reusable.json) ruleset (#1706) |
+| Merge protection | The ruleset's `code_scanning` rule (tool `CodeQL`, security alerts `medium_or_higher`, alerts `errors`) |
 
-**Enabling default setup:**
+**The exception is owner-wide.** The reusable installs a CodeQL model pack that
+adds the owner `combsmith` to `actions/unpinned-tag`'s trusted-owner list. So
+**every** `combsmith/*` ref is exempt from that query, whatever its form: a
+channel tag (`@<name>/v1-stable`), a plain tag (`@v1`) or a branch (`@main`).
+It is **not** limited to channel tags. Limiting it that way would need a
+different mechanism (a SARIF filter or a forked query) and a new ADR. Every
+third-party action or reusable workflow pinned by tag is still reported. The
+broodminder-data pilot (broodminder-data#272, evidence in
+[broodminder-data#279](https://github.com/combsmith/broodminder-data/pull/279#issuecomment-7687710171))
+showed this: its `combsmith/*` `actions/unpinned-tag` alerts went from 10 to 0,
+no other alert changed, and the third-party `docker/setup-buildx-action@v3` tag
+pin is still reported. Whether a first-party ref uses the right form (a channel
+tag, not `@main` or a bare tier) is a matter for the
+[action pinning policy](#action-pinning-policy) and the audit's stub pin checks
+(`non-stub-<workflow>`), not for CodeQL.
+
+**Why the reusable, not default setup.** The earlier standard chose default setup
+for three reasons. The reusable now meets each of them:
+
+| Old reason for default setup | How the org reusable meets it |
+|---|---|
+| **Managed analyzer versions**: no Dependabot bumps, SHA churn or drift between repos | `github/codeql-action` is SHA-pinned in **one** file, the reusable (annotated with its release tag so Dependabot bumps it, #1689). Every repo picks up the bump through its channel tag, promoted through the canary rings. Repos carry no pin of their own, so they cannot drift. |
+| **Automatic language re-detection** | The reusable detects languages on every run from GitHub's language breakdown, as default setup does ([`scripts/codeql-languages.sh`](../scripts/codeql-languages.sh)), and always includes `actions`. A new language is analyzed on the next run without any YAML edit. Swift is not analyzed (it needs a macOS runner). |
+| **Lower CI surface area** | Each repo carries one thin stub with no inputs, which the sweep keeps verbatim and the audit pin-checks. The config, the model pack and the scripts live once, in this repo, at the reusable's own commit (`job.workflow_sha`). |
+
+Default setup cannot do three things the reusable does. It cannot take the
+first-party exception, so `security-extended` blocks every PR that changes a
+channel-pinned stub. It cannot report on `merge_group`
+([github/codeql-action#1537](https://github.com/github/codeql-action/issues/1537)).
+And it cannot run the org's central config.
+
+**What `security-extended` changes for a repo moving off the `default` suite.**
+The suite runs more queries, so a repo's first stub run may surface **new
+alerts**. The `code_scanning` merge rule blocks a pull request **only on alerts in
+that PR's own diff lines**. An alert newly found in code the PR does not touch is
+filed on the default branch, where the weekly [CodeQL Audit](#codeql-audit-codeql-audityml)
+files an issue for it. It does not block unrelated PRs.
+
+**Status check name.** The stub's caller job and the reusable's gate job are both
+named `CodeQL`, so the gate reports **`CodeQL / CodeQL`**. A cut-over repo moves
+from `code-quality` (which requires the bare `CodeQL`) to
+`code-quality-codeql-reusable` (which requires `CodeQL / CodeQL`). See
+[Adopting the reusable](#org-standard-advanced-setup-the-codeqlyml-stub) below.
+
+#### Rollout rings
+
+Repos are cut over ring by ring. A repo not yet cut over is **pending**: the
+compliance audit reports it (below), and `apply-repo-settings.sh` leaves default
+setup on as the interim floor until its ring is cut over.
+
+| Ring | Repos | Status |
+|---|---|---|
+| 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there |
+| 2 | The `default` repos with JS/TS: `broodly`, `TalkTerm`, `google-app-scripts` | Next. Expect new `security-extended` alerts (see above) |
+| 3 | Every other repo | After ring 2 |
+
+New repos start cut over: they inherit the stub from `repo-template`, and
+`bootstrap-new-repo.sh` lists them and switches default setup off (#1701).
+
+#### Opt-down to default setup
+
+A repo MAY keep GitHub-managed default setup with the **`default`** suite instead
+of the stub only with a **written reason**: for example, a repo where
+`security-extended` noise has no owner to triage it. Record the reason in the
+table below and list the repo in `CODEQL_DEFAULT_SETUP_REPOS` in
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh), in the same
+PR. The bats suite fails if a listed repo has no `Opt-down:` row here. An
+opted-down repo has:
+
+| Setting | Required value |
+|---|---|
+| Code scanning → Default setup | **Configured** (state = `"configured"`) |
+| Query suite | `default` |
+| `.github/workflows/codeql.yml` | Absent: a workflow next to default setup runs a second analysis (`stray-codeql-workflow`) |
+| Required check | `CodeQL` via `code-quality` (default setup cannot report on `merge_group`, so an opted-down repo cannot use a merge queue) |
 
 ```bash
-# State the desired configuration. Languages may be omitted to let
-# GitHub auto-detect, or enumerated explicitly.
 gh api -X PATCH "repos/combsmith/<repo>/code-scanning/default-setup" \
   -F state=configured \
   -F query_suite=default
 ```
 
-> **Required token scope:** `repo` (classic) or `Administration: write` +
-> `Code scanning alerts: write` (fine-grained). The org `apply-repo-settings.sh`
-> script will run this automatically when onboarding new repos.
+| Repo | Reason |
+|---|---|
+| _(none)_ | |
 
-**`.github/workflows/codeql.yml` is now drift, not a requirement.** The
-weekly compliance audit (`check_codeql_default_setup`) flags any repo whose
-default setup is not in the `configured` state, **and** flags any repo that
-still ships an inline `codeql.yml` workflow file as a remediation: delete
-the file and enable default setup. The two configurations are mutually
-exclusive at the GitHub level — leaving the workflow file behind after
-flipping default setup on causes both to run and double-bills CI minutes.
+#### What enforces the standard
 
-**Status check name:** GitHub publishes default setup results under the
-required-status-check context name **`CodeQL`** (single context, regardless
-of how many languages are detected). The codified `code-quality` ruleset
-([`standards/rulesets/code-quality.json`](rulesets/code-quality.json)) carries
-the `CodeQL` context, applied to each repo by `apply-rulesets.sh`.
+`apply-repo-settings.sh` and the compliance audit read the lists in
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh):
 
-**Merge protection:** the same ruleset carries a `code_scanning` rule (CodeQL,
-security alerts `medium_or_higher`, alerts `errors`), so an alert below `high`
-blocks the merge instead of passing the `CodeQL` check silently. Default setup
-(or the advanced workflow below) is what feeds it; see
-[github-settings.md § Code scanning merge protection](github-settings.md#code-scanning-merge-protection-all-repositories).
-Alerts already open on the default branch are filed as issues weekly by the
-[CodeQL Audit](#codeql-audit-codeql-audityml).
+| | Cut over (`CODEQL_ADVANCED_EXCEPTIONS`) | Pending (on neither list) | Opted down (`CODEQL_DEFAULT_SETUP_REPOS`) |
+|---|---|---|---|
+| `apply-repo-settings.sh` | never enables default setup; warns if it is on | ships `codeql.yml`: never enables default setup, warns to list it (and if default setup is on). No `codeql.yml`: keeps default setup on as the floor and warns with the cutover remediation | enables default setup (`default` suite) |
+| Compliance audit | `codeql-advanced-workflow-missing`, `codeql-default-setup-conflicts-advanced`, `codeql-advanced-config-disallows-advanced`; for a stub consumer also `non-stub-codeql.yml` (ring pin) and stub surface drift | `codeql-stub-missing` (warning while default setup scans, error when nothing does), `codeql-default-setup-enabled` (warning), `codeql-stub-unlisted` (warning). A `codeql.yml` is never drift | `codeql-default-setup-not-configured`, `stray-codeql-workflow` |
+| Standards sweep | deploys the stub to stub consumers; never touches an inline repo | does not deploy (the upload would be rejected while default setup is on) | never deploys |
+| `bootstrap-new-repo.sh` | the default for a new repo: lists it and switches default setup off (#1701) | n/a | `--codeql default`: PR removing the inherited stub. Record the opt-down (`CODEQL_DEFAULT_SETUP_REPOS` and a reason row) by hand; until then the audit reports the repo as pending |
 
-**Escape hatch — when advanced setup is justified:** A repo MAY revert to
-an inline `codeql.yml` workflow only when it has a concrete need that
-default setup cannot serve: a custom query pack, path filters to exclude
-generated code, a build mode for a compiled language that needs a
-non-default toolchain, or a language CodeQL supports only via manual
-build. **Document the reason in the workflow file's header and open a
-standards PR against this document** so the exception is recorded
-alongside the rule.
+Each finding's detail carries the remediation: cut over (list the repo, disable
+default setup, merge the stub PR), or record an opt-down.
 
-**A merge queue is such a need.** Default setup analyzes `push` and
-`pull_request` only and cannot be given extra triggers, so it never reports on a
-merge queue's `gh-readonly-queue/*` ref
-([github/codeql-action#1537](https://github.com/github/codeql-action/issues/1537)).
-`CodeQL` is a required status check, so a repo with a merge queue and default
-setup can never merge through the queue. Such a repo runs an inline `codeql.yml`
-that triggers on `push`, `pull_request` and `merge_group`, keeps the language
-set, query suite and weekly `schedule` default setup had, and ends in a job
-named `CodeQL` so the required context is unchanged.
-
-**The `security-extended` suite is such a need (#1696).** That suite runs
-`actions/unpinned-tag`, which flags every org-standard caller stub, because each
-one pins a first-party channel tag on purpose
-([exception for internal reusable workflow references](#exception-internal-reusable-workflow-references)).
-The `code_scanning` rule then blocks every pull request that adds or changes a
-stub. Default setup cannot take the exception, so a repo on that suite runs the
-org-standard stub below.
+**Merge-queue meta-repos.** `.github` and `.github-private` run an **inline**
+`codeql.yml` (`CODEQL_INLINE_WORKFLOW_REPOS`) that triggers on `push`,
+`pull_request` and `merge_group` and ends in a job named `CodeQL`. They are cut
+over but self-manage their workflows, so the sweep never sends them the stub.
 
 #### Org-standard advanced setup: the `codeql.yml` stub
 
-A repo on advanced setup that is not an inline meta-repo runs the thin caller stub
+Every cut-over repo except the inline meta-repos runs the thin caller stub
 [`standards/workflows/codeql.yml`](workflows/codeql.yml). It calls
 [`.github/workflows/codeql-reusable.yml`](../.github/workflows/codeql-reusable.yml)
 at the `codeql/v<M>-<tier>` channel. The reusable:
@@ -757,7 +787,7 @@ proves it with real CodeQL on a fixture, run with and without the pack.
 
 The standards sweep deploys the stub **only** to repos listed as stub consumers in
 [`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)
-(`codeql_uses_org_stub`), never to a repo still on default setup. The compliance
+(`codeql_uses_org_stub`), never to a pending repo still on default setup. The compliance
 audit pin-checks it as a ring reusable (`non-stub-codeql.yml`), guards its
 `on:`/`permissions:`/`concurrency:` surfaces, and checks the cut-over state below.
 
@@ -777,17 +807,13 @@ this query, and the CodeQL audit files no issue for these alerts. (The inline
 meta-repos keep this SARIF filter; the org-standard stub above uses the model
 pack instead, which drops the result inside CodeQL rather than after it.)
 
-**Recording an exception.** The approved repos are listed once, in
+**Cut-over repos.** The repos cut over are listed once, in
 `CODEQL_ADVANCED_EXCEPTIONS` in
-[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). Both
-`apply-repo-settings.sh` and the compliance audit read that list:
-
-| | Repo not listed (the standard) | Repo listed (exception) |
-|---|---|---|
-| `apply-repo-settings.sh` | enables default setup | never enables it; warns if it is on, and does not turn it off |
-| Compliance audit | flags default setup not configured and any `codeql.yml` | flags a **missing** `codeql.yml` (`codeql-advanced-workflow-missing`), default setup left **on** (`codeql-default-setup-conflicts-advanced`) and an attached code-security configuration that does not allow advanced setup (`codeql-advanced-config-disallows-advanced`); for a stub consumer, also a `codeql.yml` that is not the stub at the repo's ring channel (`non-stub-codeql.yml`) and stub surface drift |
-| `bootstrap-new-repo.sh` | `--codeql default` (opt-out): PR removing the `codeql.yml` inherited from `repo-template` | the default for a repo with the inherited stub: PR adding it to this list and table, then switches default setup off after checking the attached configuration allows advanced setup (#1701) |
-| Standards sweep | never deploys `codeql.yml` | deploys the stub to stub consumers; never touches an inline repo (`CODEQL_INLINE_WORKFLOW_REPOS`) |
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). The name
+dates from when advanced setup was the exception; `bootstrap-new-repo.sh` edits
+the array by name, so it is kept. What each tool does with the list is in
+[What enforces the standard](#what-enforces-the-standard). Each listed repo has a
+row here:
 
 | Repo | Reason | Runs |
 |---|---|---|
@@ -826,8 +852,9 @@ requires. A repo that adopts the stub therefore gets
 instead of `code-quality`. The variant is identical to `code-quality.json` except for
 its name and that one required context. Its `code_scanning` rule (tool `CodeQL`) is
 the same. The adopting repos are listed once, in `CODEQL_REUSABLE_RULESET_REPOS` in
-[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). The list starts
-empty, and every entry must also be a stub consumer. `scripts/apply-rulesets.sh`
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). Its first
+entry is `broodminder-data`, the pilot (#1690). Every entry must also be a stub
+consumer. `scripts/apply-rulesets.sh`
 reads it, so no repo gets both rulesets:
 
 | Mode | Listed repo | Any other repo |
@@ -860,7 +887,13 @@ Adopt a repo in this order:
    reports `CodeQL / CodeQL`, so it can pass the variant's required check.
 
 Between steps 2 and 3 the repo requires `CodeQL / CodeQL` and nothing reports it,
-so do them together. To back a repo out, keep a merge path and the scanning gate
+so do them together. After step 3, **confirm on a live PR** that `CodeQL / CodeQL`
+is reported and is listed as required. Only then move the next repo in the ring.
+
+`broodminder-data` already ran step 3 in the pilot (default setup
+`not-configured`, stub merged), so it needs only steps 1 and 2 and the live-PR
+check. Its stub pins `@codeql/v1-next` for the pilot. Move it back to
+`@codeql/v1-stable` once `codeql/v1-stable` carries v1.1.0 or later. To back a repo out, keep a merge path and the scanning gate
 the whole way (removing the stub first would leave the removal PR without the
 `CodeQL / CodeQL` check the variant still requires):
 
@@ -873,16 +906,19 @@ the whole way (removing the stub first would leave the removal PR without the
    `apply-rulesets.sh --repo combsmith/<repo>` explicitly to delete a leftover
    repo-level `code-quality-codeql-reusable`.
 3. Turn default setup back on, then open two PRs and merge them together: one in the
-   consumer repo that removes the stub, and one in `combsmith/.github` that removes
-   the repo from `CODEQL_ADVANCED_EXCEPTIONS` (otherwise the audit still validates
-   advanced setup and reports the missing stub). It merges normally against
-   `CodeQL`, which default setup reports.
+   consumer repo that removes the stub, and one in `combsmith/.github` that moves
+   the repo from `CODEQL_ADVANCED_EXCEPTIONS` to `CODEQL_DEFAULT_SETUP_REPOS`, with
+   its written reason in the [opt-down table](#opt-down-to-default-setup). Otherwise
+   the audit still validates advanced setup and reports the missing stub, or reports
+   the repo as pending. It merges normally against `CodeQL`, which default setup
+   reports.
 
 If the variant is still active when the stub must go, the removal PR cannot merge
 without an organization-administrator bypass; prefer the order above.
 
 Every instruction elsewhere in this document to enable default setup or to
-delete `codeql.yml` applies to repos **not** on this list.
+delete `codeql.yml` applies only to an [opted-down](#opt-down-to-default-setup)
+repo.
 
 ### 3. SonarCloud Analysis (`sonarcloud.yml`)
 
