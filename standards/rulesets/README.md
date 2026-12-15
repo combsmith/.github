@@ -23,6 +23,7 @@ these rulesets are enforced.
 | [`code-quality-codeql-reusable.json`](code-quality-codeql-reusable.json) | `code-quality-codeql-reusable` | `~DEFAULT_BRANCH` | `code-quality` with `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow. **Replaces** `code-quality` on the repos in `CODEQL_REUSABLE_RULESET_REPOS` (see [below](#codeql-reusable-variant-1706)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
+| [`instruction-hygiene.json`](instruction-hygiene.json) | `instruction-hygiene` | `~DEFAULT_BRANCH` | Required **workflow** `combsmith/.github` `.github/workflows/instruction-hygiene.yml` (the agent instruction-file check, #1736). Ships with `enforcement: evaluate` (see [below](#instruction-hygiene-ruleset-1736)) |
 
 The one repo-level ruleset the applier still manages is **`repo-required-checks`**. It
 is not a file here, because it is built per repo from that repo's
@@ -56,6 +57,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` (`code-quality` also excludes the repos in `CODEQL_REUSABLE_RULESET_REPOS`, added by the applier) |
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
+| `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-control-room`, `software-factory-canary`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -119,6 +121,45 @@ entry must be a CodeQL stub consumer. The applier keeps the two rulesets apart:
 
 The adopt order (list, apply, switch default setup off, merge the stub) is in
 [`ci-standards.md` §2](../ci-standards.md#2-codeql-analysis-org-reusable-workflow).
+
+## Instruction-hygiene ruleset (#1736)
+
+`instruction-hygiene` requires a **workflow**, not a status check: a `workflows` rule
+runs `.github/workflows/instruction-hygiene.yml` from `combsmith/.github` (repository
+id `1193782397`, ref `refs/heads/main`) on every pull request to a covered
+repository's default branch. No repository carries a copy, so none can opt out. That
+caller calls `instruction-hygiene-reusable.yml` with `mode: warn`. A ruleset can only
+require a workflow with a `pull_request`, `pull_request_target` or `merge_queue`
+trigger, so the `workflow_call` reusable cannot be required directly. The standard is
+in [`agent-standards.md`](../agent-standards.md#instruction-hygiene-ruleset).
+
+Apply it with an **org owner token** (`admin:org`), once, after the caller is on
+`main`. This is the one command:
+
+```bash
+GH_TOKEN=<org-owner> gh api --method POST orgs/combsmith/rulesets --input standards/rulesets/instruction-hygiene.json
+```
+
+`scripts/apply-rulesets.sh --org` also manages it (with no name it applies every JSON
+here, this one included), and converges a live copy with a PUT by id:
+`GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org instruction-hygiene`
+(add `--dry-run` first to preview without writing).
+
+It ships with `enforcement: evaluate`. The API accepted `evaluate` on this Team org
+when checked on 2026-12-14. After applying it, open a pull request in another covered
+repository. Then check that the evaluate results show up in the
+org's rule insights before relying on them. Switching to `active` (and the
+caller to `mode: enforce`) is a separate maintainer decision.
+
+Coverage on 2026-12-15 (16 public and 6 private repositories):
+
+- **Covered:** the public repositories other than those excluded below.
+- **Excluded:** `software-factory` (outside the standard, like the other org
+  rulesets), `software-factory-control-room` and `software-factory-canary` (the
+  software-factory orchestrator owns them and converts them),
+  `software-factory-canary-moved` (empty), and the 5 private `*-ghsa-*`
+  security-advisory forks (temporary, with the pre-split files). So no private
+  repository is covered today.
 
 ## Cutover to org rulesets (#1668)
 
