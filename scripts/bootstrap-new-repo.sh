@@ -614,6 +614,27 @@ _codeql_disable_default_setup() {
   echo "  [codeql] CodeQL default setup is off on ${repo} (advanced setup)"
 }
 
+# _codeql_enable_default_setup <repo> — opt-out: turn default setup on (default
+# suite) before the inherited stub is removed. apply-repo-settings.sh no longer
+# enables it on a repo that ships the stub, so without this the opted-down repo
+# would have no CodeQL and the required CodeQL check would never report. A
+# failure returns non-zero (naming the manual command) so the caller stops
+# before the stub is removed.
+_codeql_enable_default_setup() {
+  local repo="$1"
+  if _is_dry; then
+    echo "  [dry-run] would enable CodeQL default setup (query_suite=default) on ${repo} before removing the inherited stub"
+    return 0
+  fi
+  if gh api --method PATCH "repos/${repo}/code-scanning/default-setup" \
+    -f state=configured -f query_suite=default --silent 2>/dev/null; then
+    echo "  [codeql] CodeQL default setup enabled on ${repo} (opted out of advanced setup)"
+  else
+    echo "::error::cannot enable CodeQL default setup on ${repo}; not removing the inherited stub (that would leave no CodeQL analysis). Enable it manually: gh api -X PATCH repos/${repo}/code-scanning/default-setup -f state=configured -f query_suite=default" >&2
+    return 1
+  fi
+}
+
 # _codeql_remove_stub <repo> — open a PR deleting the inherited stub (opt-out).
 _codeql_remove_stub() {
   local repo="$1" path=".github/workflows/codeql.yml" default_branch base_sha branch branch_sha existing_pr
@@ -658,7 +679,8 @@ _codeql_remove_stub() {
 #   - no stub                   → default setup, nothing to do;
 #   - CODEQL_SETUP=advanced     → PR listing the repo in STANDARDS_REPO, then
 #                                 switch default setup off;
-#   - CODEQL_SETUP=default      → opt out: PR removing the stub.
+#   - CODEQL_SETUP=default      → opt out: enable default setup, then PR
+#                                 removing the stub.
 step_codeql_stub() {
   local repo="${1:-}" path=".github/workflows/codeql.yml" sha listed=0
   echo "  [codeql] setup=${CODEQL_SETUP}: checking ${repo} for an inherited ${path}"
@@ -700,6 +722,7 @@ step_codeql_stub() {
     [[ "$CODEQL_LIST_PR_PENDING" -eq 1 ]] && _codeql_pending_notice "$repo"
     return 0
   fi
+  _codeql_enable_default_setup "$repo" || return 1
   if _is_dry; then
     echo "  [dry-run] would open a PR removing the inherited ${path} from ${repo} (opted out: default setup)"
     return 0

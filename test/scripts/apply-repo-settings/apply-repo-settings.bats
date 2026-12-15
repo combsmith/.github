@@ -739,6 +739,20 @@ _only_real_step() {
   [ "$status" -eq 1 ]
 }
 
+@test "apply_codeql_default_setup returns non-zero and does not PATCH when the codeql.yml lookup fails with a non-404 (#1690)" {
+  gh() {
+    if [[ "$*" == *"-X PATCH"* ]]; then echo "PATCH called" >&2; return 0; fi
+    if [[ "$*" == *"contents/.github/workflows/codeql.yml"* ]]; then
+      printf 'gh: Bad Gateway (HTTP 502)\n'
+      return 1
+    fi
+    printf 'not-configured\n'
+  }
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"PATCH called"* ]]
+}
+
 @test "apply_codeql_default_setup returns 0 on a benign not-supported response (AC6c)" {
   # GHAS unavailable for the repo — GitHub rejects the PATCH but the repo genuinely
   # cannot support CodeQL default setup. A legitimate skip, not a failure.
@@ -789,6 +803,56 @@ _only_real_step() {
   run apply_codeql_default_setup acme
   [ "$status" -eq 0 ]
   grep -q -- '-X PATCH repos/.*/acme/code-scanning/default-setup' "$CALLS"
+}
+
+# ── the stub is the standard (#1690) ────────────────────────────────────────────
+@test "apply_codeql_default_setup: an unlisted repo without the stub keeps default setup and is told to cut over" {
+  # Pending its rollout ring: default setup stays on as the interim floor, and
+  # the run says what is off-standard and how to fix it.
+  gh() { printf 'gh %s\n' "$*" >> "$CALLS"; printf 'not-configured\n'; }
+  : > "$CALLS"
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"standards/workflows/codeql.yml"* ]]
+  [[ "$output" == *"CODEQL_ADVANCED_EXCEPTIONS"* ]]
+  [[ "$output" == *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+}
+
+@test "apply_codeql_default_setup never enables default setup on an unlisted repo that ships codeql.yml" {
+  # Enabling it would make GitHub reject the stub's upload and fail CodeQL.
+  gh() {
+    printf 'gh %s\n' "$*" >> "$CALLS"
+    if [[ "$*" == *"contents/.github/workflows/codeql.yml"* ]]; then printf 'codeql.yml\n'; return 0; fi
+    printf 'not-configured\n'
+  }
+  : > "$CALLS"
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 0 ]
+  ! grep -q -- 'PATCH' "$CALLS"
+  [[ "$output" == *"CODEQL_ADVANCED_EXCEPTIONS"* ]]
+}
+
+@test "apply_codeql_default_setup warns when an unlisted repo ships codeql.yml and default setup is on" {
+  gh() {
+    printf 'gh %s\n' "$*" >> "$CALLS"
+    if [[ "$*" == *"contents/.github/workflows/codeql.yml"* ]]; then printf 'codeql.yml\n'; return 0; fi
+    printf 'configured\n'
+  }
+  : > "$CALLS"
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 0 ]
+  ! grep -q -- 'PATCH' "$CALLS"
+  [[ "$output" == *"state=not-configured"* ]]
+}
+
+@test "apply_codeql_default_setup enables default setup (default suite) on an opted-down repo, without a cutover warning" {
+  CODEQL_DEFAULT_SETUP_REPOS=(acme)
+  gh() { printf 'gh %s\n' "$*" >> "$CALLS"; printf 'not-configured\n'; }
+  : > "$CALLS"
+  run apply_codeql_default_setup acme
+  [ "$status" -eq 0 ]
+  grep -q -- '-X PATCH repos/.*/acme/code-scanning/default-setup.*query_suite=default' "$CALLS"
+  [[ "$output" != *"standards/workflows/codeql.yml"* ]]
 }
 
 @test "a failing apply_codeql_default_setup propagates its name into FAILED_STEPS (AC6c/AC6d)" {
