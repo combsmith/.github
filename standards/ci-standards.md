@@ -695,7 +695,7 @@ setup on as the interim floor until its ring is cut over.
 
 | Ring | Repos | Status |
 |---|---|---|
-| 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there. **Sequencing note:** If a required check blocks the PR landing the named stub, the variant must be applied to the repo **before** that PR, so the PR can pass checks; then `CodeQL / CodeQL` will be confirmed on that (or a subsequent) PR. On 2026-12-15 all four others passed the stub check: their default-branch stubs name the caller job `CodeQL` and report `CodeQL / CodeQL`. All five are in `CODEQL_REUSABLE_RULESET_REPOS` (#1752). Each repo moves onto the variant once an org owner applies the rulesets (step 2 of "Adopting the reusable" below) and `CodeQL / CodeQL` is confirmed required on a live PR there |
+| 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there. **Sequencing note:** Land the named stub on the default branch first (the standards sweep opens it). Only then add the repo here and apply the rulesets. Applying the variant earlier blocks every other open PR in the repo (broodminder-data on 2026-12-15: #283 sat BLOCKED until the stub sync #281 merged). On 2026-12-15 all four others passed the stub check: their default-branch stubs name the caller job `CodeQL` and report `CodeQL / CodeQL`. All five are in `CODEQL_REUSABLE_RULESET_REPOS` (#1752). Each repo moves onto the variant once an org owner applies the rulesets (step 2 of "Adopting the reusable" below) and `CodeQL / CodeQL` is confirmed required on a live PR there |
 | 2 | The `default` repos with JS/TS: `broodly`, `TalkTerm`, `google-app-scripts` | Next. Expect new `security-extended` alerts (see above) |
 | 3 | Every other repo | After ring 2 |
 
@@ -893,8 +893,8 @@ is reported and is listed as required. Only then move the next repo in the ring.
 check. The same holds for the rest of ring 1 (`worldchest`, `incubator`,
 `empower-personal-dashboard`, `repo-template`). On 2026-12-15 each had default
 setup `not-configured` and a merged named stub (#1752). The `broodminder-data`
-stub pins `@codeql/v1-next` for the pilot. Move it back to
-`@codeql/v1-stable` once `codeql/v1-stable` carries v1.1.0 or later. To back a repo out, keep a merge path and the scanning gate
+stub was moved to `@codeql/v1-stable` on 2026-12-15 (broodminder-data#281), and
+`codeql/v1-stable` is v1.1.0. To back a repo out, keep a merge path and the scanning gate
 the whole way (removing the stub first would leave the removal PR without the
 `CodeQL / CodeQL` check the variant still requires):
 
