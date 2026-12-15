@@ -21,7 +21,7 @@ setup() {
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
-  *"--method PATCH"*"code-scanning/default-setup"*) exit 0 ;;
+  *"--method PATCH"*"code-scanning/default-setup"*) [ "${PATCH_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
   *"code-scanning/default-setup"*) echo "${DS_STATE:-not-configured}" ;;
   *"code-security-configuration"*)
     echo "{\"status\":\"enforced\",\"configuration\":{\"id\":280881,\"name\":\"Org Custom Config\",\"code_scanning_options\":{\"allow_advanced\":${ALLOW_ADV:-true}}}}" ;;
@@ -293,12 +293,25 @@ _put_content() {
 
 # ── default path (opt-out) ────────────────────────────────────────────────────
 
-@test "opt-out: a repo with an inherited stub gets a removal PR and default setup is left on" {
+@test "opt-out: a repo with an inherited stub gets default setup enabled and a removal PR" {
   CODEQL_SETUP=default run_step combsmith/new-thing
   [ "$status" -eq 0 ]
+  [ "$(grep -c -- "--method PATCH" "$GH_LOG")" -eq 1 ]
+  grep -q -- "--method PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=configured -f query_suite=default" "$GH_LOG"
   grep -q -- "--method DELETE" "$GH_LOG"
   grep -q "pr create --repo combsmith/new-thing" "$GH_LOG"
-  ! grep -q -- "--method PATCH\|--method PUT\|code-security-configuration" "$GH_LOG"
+  ! grep -q -- "--method PUT\|code-security-configuration" "$GH_LOG"
+  # Default setup is enabled before the stub is removed.
+  [ "$(grep -n -- "--method PATCH" "$GH_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n -- "--method DELETE" "$GH_LOG" | head -1 | cut -d: -f1)" ]
+}
+
+@test "opt-out: a failed default-setup PATCH warns with the manual command and still opens the removal PR" {
+  PATCH_FAIL=1 CODEQL_SETUP=default run_step combsmith/new-thing
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::cannot enable CodeQL default setup on combsmith/new-thing"* ]]
+  [[ "$output" == *"gh api -X PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=configured -f query_suite=default"* ]]
+  grep -q -- "--method DELETE" "$GH_LOG"
+  grep -q "pr create --repo combsmith/new-thing" "$GH_LOG"
 }
 
 @test "opt-out: a repo without a stub is left alone" {
@@ -332,6 +345,8 @@ _put_content() {
 @test "opt-out: dry run makes no write" {
   CODEQL_SETUP=default DRY_RUN=true run_step combsmith/new-thing
   [ "$status" -eq 0 ]
+  [[ "$output" == *"would enable CodeQL default setup"* ]]
+  ! grep -q -- "--method PATCH" "$GH_LOG"
   ! grep -q -- "DELETE\|pr create" "$GH_LOG"
 }
 
