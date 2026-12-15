@@ -28,14 +28,17 @@ teardown() { rm -rf "$TEST_TMP"; }
 _run_check() {
   printf '#!/usr/bin/env bash\nargs="$*"\n%s\n' "$2" > "$MOCK_BIN/gh"
   chmod +x "$MOCK_BIN/gh"
-  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" REPO="$1" bash -c '
+  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" REPO="$1" OPT_DOWN="${OPT_DOWN:-}" bash -c '
     set -uo pipefail
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
+    # OPT_DOWN="<repo>…" stands in for a documented opt-down (#1690).
+    [[ -n "$OPT_DOWN" ]] && read -ra CODEQL_DEFAULT_SETUP_REPOS <<< "$OPT_DOWN"
     check_codeql_default_setup "$REPO"
     cat "$REPORT_DIR/findings.json"
     if repo_has_inconclusive_checks "$REPO"; then echo "INCONCLUSIVE=yes"; else echo "INCONCLUSIVE=no"; fi
+    if check_is_inconclusive "$REPO" codeql-default-setup-enabled; then echo "SETUP_CHECK_INCONCLUSIVE=yes"; else echo "SETUP_CHECK_INCONCLUSIVE=no"; fi
     if check_is_inconclusive "$REPO" codeql-advanced-config-disallows-advanced; then echo "CONFIG_CHECK_INCONCLUSIVE=yes"; else echo "CONFIG_CHECK_INCONCLUSIVE=no"; fi
   '
 }
@@ -92,11 +95,131 @@ exit 0'
   [[ "$output" != *"codeql-advanced-workflow-missing"* ]]
 }
 
-@test "the same state on an unlisted repo still files both standard findings" {
-  run _run_check "demo-repo" "$ADVANCED_STATE"
+@test "the same state on an opted-down repo still files both default-setup findings" {
+  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$ADVANCED_STATE"
   [ "$status" -eq 0 ]
   [[ "$output" == *"stray-codeql-workflow"* ]]
   [[ "$output" == *"codeql-default-setup-not-configured"* ]]
+}
+
+# ── the stub is the standard: an unlisted repo is pending cutover (#1690) ─────
+# A repo neither cut over (CODEQL_ADVANCED_EXCEPTIONS) nor opted down
+# (CODEQL_DEFAULT_SETUP_REPOS) is off the standard until its ring is cut over.
+# A missing stub and default setup still on are each a finding with a
+# remediation, and a codeql.yml it already ships is not drift.
+
+PENDING_ON_DEFAULT_SETUP='case "$args" in
+  *code-scanning/default-setup*) echo "{\"state\":\"configured\"}"; exit 0 ;;
+  *workflows/codeql.yml*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+exit 0'
+
+PENDING_WITH_STUB='case "$args" in
+  *code-scanning/default-setup*) echo "{\"state\":\"not-configured\"}"; exit 0 ;;
+  *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;
+esac
+exit 0'
+
+@test "unlisted repo still on default setup → codeql-stub-missing and codeql-default-setup-enabled, with remediations" {
+  run _run_check "demo-repo" "$PENDING_ON_DEFAULT_SETUP"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-stub-missing"* ]]
+  [[ "$output" == *"codeql-default-setup-enabled"* ]]
+  [[ "$output" == *"standards/workflows/codeql.yml"* ]]
+  [[ "$output" == *"state=not-configured"* ]]
+  [[ "$output" == *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+  [[ "$output" != *"stray-codeql-workflow"* ]]
+  [[ "$output" != *"codeql-default-setup-not-configured"* ]]
+  # Still scanned by default setup: a rollout gap, not an outage.
+  [ "$(jq -r '.[] | select(.check == "codeql-stub-missing") | .severity' <<< "$(sed '/^[A-Z_]*=/d' <<< "$output")")" = "warning" ]
+}
+
+@test "unlisted repo with neither the stub nor default setup → codeql-stub-missing error" {
+  run _run_check "demo-repo" "$NOTHING_CONFIGURED"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"codeql-stub-missing"* ]]
+  [[ "$output" != *"codeql-default-setup-enabled"* ]]
+  [[ "$output" != *"codeql-default-setup-not-configured"* ]]
+  [ "$(jq -r '.[] | select(.check == "codeql-stub-missing") | .severity' <<< "$(sed '/^[A-Z_]*=/d' <<< "$output")")" = "error" ]
+}
+
+@test "unlisted repo that already ships codeql.yml → not drift; told to list it" {
+  run _run_check "demo-repo" "$PENDING_WITH_STUB"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"stray-codeql-workflow"* ]]
+  [[ "$output" != *"codeql-stub-missing"* ]]
+  [[ "$output" != *"codeql-default-setup-not-configured"* ]]
+  [[ "$output" == *"codeql-stub-unlisted"* ]]
+  [[ "$output" == *"CODEQL_ADVANCED_EXCEPTIONS"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "unlisted repo whose codeql.yml cannot be read (403) → no stub finding, repo inconclusive" {
+  run _run_check "demo-repo" "$UNREADABLE_WORKFLOW"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-stub-missing"* ]]
+  [[ "$output" != *"codeql-stub-unlisted"* ]]
+  [[ "$output" == *"INCONCLUSIVE=yes"* ]]
+}
+
+@test "unlisted repo, default-setup state forbidden (403) → only the stub is judged" {
+  run _run_check "demo-repo" "$DEFAULT_SETUP_FORBIDDEN"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-default-setup-enabled"* ]]
+  [[ "$output" == *"codeql-stub-unlisted"* ]]
+}
+
+@test "unlisted repo, default-setup state forbidden (403) → the setup check is held inconclusive, the repo is not" {
+  run _run_check "demo-repo" "$DEFAULT_SETUP_FORBIDDEN"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SETUP_CHECK_INCONCLUSIVE=yes"* ]]
+  [[ "$output" == *"INCONCLUSIVE=no"* ]]
+}
+
+@test "opted-down repo on default setup with no codeql.yml → no finding" {
+  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$PENDING_ON_DEFAULT_SETUP"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"codeql-stub-missing"* ]]
+  [[ "$output" != *"codeql-default-setup-enabled"* ]]
+  [[ "$output" != *"codeql-default-setup-not-configured"* ]]
+  [[ "$output" != *"stray-codeql-workflow"* ]]
+}
+
+@test "the opt-down list and the cutover list do not overlap, and every opt-down has a written reason" {
+  run bash -c '
+    source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"
+    declare -p CODEQL_DEFAULT_SETUP_REPOS > /dev/null || { echo "no opt-down list"; exit 1; }
+    for r in "${CODEQL_DEFAULT_SETUP_REPOS[@]}"; do
+      codeql_advanced_exception "$r" && { echo "$r is on both lists"; exit 1; }
+      grep -Eq "^\| \`${r//./\\.}\` \| Opt-down:" "'"$REPO_ROOT"'/standards/ci-standards.md" \
+        || { echo "$r has no opt-down reason in ci-standards.md §2"; exit 1; }
+    done
+    exit 0
+  '
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "codeql_pending_stub: unlisted and not opted down only" {
+  run bash -c '
+    source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"
+    codeql_pending_stub "demo-repo"            || { echo "unlisted not pending"; exit 1; }
+    codeql_pending_stub "combsmith/demo-repo"  || { echo "qualified unlisted not pending"; exit 1; }
+    codeql_pending_stub "worldchest"           && { echo "cut-over repo pending"; exit 1; }
+    codeql_pending_stub ".github"              && { echo "inline repo pending"; exit 1; }
+    CODEQL_DEFAULT_SETUP_REPOS=(demo-repo)
+    codeql_pending_stub "demo-repo"            && { echo "opted-down repo pending"; exit 1; }
+    codeql_default_setup_opt_down "demo-repo"  || { echo "opt-down not matched"; exit 1; }
+    codeql_default_setup_opt_down "demo"       && { echo "prefix matched"; exit 1; }
+    exit 0
+  '
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the pilot repo broodminder-data is on the code-quality-codeql-reusable ruleset (#1690 AC4)" {
+  run bash -c 'source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"; codeql_reusable_ruleset broodminder-data'
+  [ "$status" -eq 0 ]
 }
 
 @test "listed repo with no codeql.yml → codeql-advanced-workflow-missing error" {
@@ -218,8 +341,8 @@ exit 0'
   [[ "$output" == *"INCONCLUSIVE=no"* ]]
 }
 
-@test "unlisted repo: the configuration is not checked (default setup off is codeql-default-setup-not-configured)" {
-  run _run_check "demo-repo" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":{\"allow_advanced\":false}}}"; exit 0')"
+@test "opted-down repo: the configuration is not checked (default setup off is codeql-default-setup-not-configured)" {
+  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":{\"allow_advanced\":false}}}"; exit 0')"
   [ "$status" -eq 0 ]
   [[ "$output" != *"codeql-advanced-config"* ]]
   [[ "$output" == *"codeql-default-setup-not-configured"* ]]

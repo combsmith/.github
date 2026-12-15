@@ -173,7 +173,7 @@ can therefore add to an org ruleset but never loosen it.
 | Org ruleset | Repos it covers (`conditions.repository_name`) |
 |-------------|-----------------------------------------------|
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
-| `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup), #1706) |
+| `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1706) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
@@ -348,7 +348,7 @@ the reclassification table and sequencing note that follow.
 | Check | Status | Check Name(s) | Notes |
 |-------|--------|---------------|-------|
 | **SonarCloud** | ✅ Required (codified) | `SonarCloud` | Code quality, maintainability, security hotspots. The context is exactly as codified in `code-quality.json`; verify with `gh pr checks <PR>` if a repo's SonarCloud workflow reports under a different name |
-| **CodeQL** | ✅ Required (codified) | `CodeQL` | SAST via GitHub-managed default setup — auto-detects all supported languages (see [ci-standards.md §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup)) |
+| **CodeQL** | ✅ Required (codified) | `CodeQL` (`CodeQL / CodeQL` on a repo in `CODEQL_REUSABLE_RULESET_REPOS`) | SAST via the org `codeql.yml` stub and reusable (`security-extended`), or default setup on a repo pending cutover or opted down; languages detected per run (see [ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow)) |
 | **AgentShield** | ✅ Required (codified) | `agent-shield / AgentShield` | Deep agent-config security scan on every PR |
 | **Dependency Audit** | ✅ Required (codified) | `dependency-audit / Audit gate` | The reusable's aggregate job: it runs on every run (`if: always()`) and fails when detection or any per-ecosystem audit job failed or was cancelled; an audit skipped because its ecosystem was not detected passes (npm and pnpm are detected by lockfile; Go, Cargo and Python by manifest: `go.mod`, `Cargo.toml`, `pyproject.toml` or `requirements.txt`). Bound to the GitHub Actions app (`integration_id` 15368), so a status posted by any other app or token cannot satisfy it. It replaced `dependency-audit / Detect ecosystems`, which passed once discovery finished whatever the scanners found, so a vulnerable dependency never blocked a merge (#1406). Do not require the per-ecosystem audit jobs themselves: GitHub treats a job skipped by its `if:` as passing, so a required scanner that never ran would still satisfy its check |
 | **NOSONAR gate** | ✅ Required (codified) | `nosonar-marker-gate / nosonar-marker-gate` | Rejects added SonarCloud suppression markers without a named rule or a reason, and added `sonar.issue.ignore.*` keys ([policy](ci-standards.md#sonarcloud-suppression-policy)). Produced by the `nosonar-marker-gate.yml` stub on every PR, push and merge-queue run, and bound to the GitHub Actions app (`integration_id` 15368). Required fleet-wide since #1671, which retired the targeted `nosonar-marker-gate` ruleset that required it on `.github` only |
@@ -497,9 +497,10 @@ applies to the branch, not `code-quality` alone. `combsmith/software-factory`
 does both — its own `main` ruleset gates at `security_alerts_threshold` `all`,
 a departure that repo records in its decision 0014.
 
-**What feeds it.** CodeQL default setup
-([ci-standards.md §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup)),
-or, for a repo in `CODEQL_ADVANCED_EXCEPTIONS`, its inline `codeql.yml`. GitHub
+**What feeds it.** The repo's `codeql.yml` (the org stub, or the inline workflow
+of a merge-queue meta-repo) for a repo in `CODEQL_ADVANCED_EXCEPTIONS`, and
+CodeQL default setup for a repo pending cutover or opted down
+([ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow)). GitHub
 blocks the merge when CodeQL finds an alert at or above a threshold, when its
 analysis is still in progress, and **when CodeQL is not configured for the
 repository**.

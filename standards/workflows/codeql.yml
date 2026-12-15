@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # SOURCE OF TRUTH: combsmith/.github/standards/workflows/codeql.yml
-# Standard:        combsmith/.github/standards/ci-standards.md#2-codeql-analysis-github-managed-default-setup
+# Standard:        combsmith/.github/standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow
 # Reusable:        combsmith/.github/.github/workflows/codeql-reusable.yml
 #
 # AGENTS — READ BEFORE EDITING:
@@ -8,9 +8,10 @@
 #     (#1696). The analysis, its config (security-extended) and the first-party
 #     `actions/unpinned-tag` exception live in the reusable above, which fetches
 #     them from combsmith/.github at the pinned channel. Do not copy them here.
-#   • Only repos listed in combsmith/.github scripts/lib/codeql-advanced.sh run
-#     this stub, and only with code-scanning DEFAULT SETUP DISABLED. While default
-#     setup is on, GitHub rejects this workflow's upload and the check fails:
+#   • This stub is the org CodeQL standard (#1690). Repos are cut over ring by
+#     ring: listed in combsmith/.github scripts/lib/codeql-advanced.sh, then run
+#     with code-scanning DEFAULT SETUP DISABLED. While default setup is on,
+#     GitHub rejects this workflow's upload and the check fails:
 #       gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup \
 #         -f state=not-configured
 #   • You MUST NOT change: trigger events, the `uses:` line, the job id, or the
@@ -21,7 +22,8 @@
 #   • The caller job is NAMED `CodeQL` and the reusable's final gate job is named
 #     `CodeQL`, so the gate reports the check context `CodeQL / CodeQL`. This is
 #     deliberate (maintainer decision 2026-12-10, combsmith/.github#1689): an
-#     adopting repo's ruleset requires `CodeQL / CodeQL` (tracked separately).
+#     adopting repo's ruleset (code-quality-codeql-reusable, #1706) requires
+#     `CodeQL / CodeQL`.
 #     Do not rename the job; a rename changes the context and strands the rule.
 #   • There is deliberately NO paths filter: CodeQL feeds a required check.
 #   • Do not add a `.github/codeql/extensions/combsmith-actions-trusted-owner`
