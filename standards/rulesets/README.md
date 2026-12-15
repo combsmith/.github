@@ -146,8 +146,7 @@ here, this one included), and converges a live copy with a PUT by id:
 
 It ships with `enforcement: evaluate`. The API accepted `evaluate` on this Team org
 when checked on 2026-12-14. After applying it, open a pull request in another covered
-repository. Check that the run calls the reusable from `combsmith/.github`, because the
-caller uses a local `./` ref. Then check that the evaluate results show up in the
+repository. Then check that the evaluate results show up in the
 org's rule insights before relying on them. Switching to `active` (and the
 caller to `mode: enforce`) is a separate maintainer decision.
 

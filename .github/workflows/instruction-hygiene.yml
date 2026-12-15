@@ -7,9 +7,12 @@ name: instruction-hygiene
 # pull_request, pull_request_target or merge_queue trigger, which is why the
 # workflow_call reusable cannot be required directly.
 #
-# The reusable is called by a local ref, so the caller and the reusable always
-# come from the same combsmith/.github commit (the one the ruleset pins). The
-# reusable checks out the repository the pull request is in, not this one.
+# The reusable is called by its absolute reference on @main, not a `./` ref: the
+# org ruleset runs this caller inside other repositories, where a `./` ref can
+# resolve against the pull request's own repository, which has no such reusable.
+# @main matches the `ref: refs/heads/main` the ruleset pins, so the caller and
+# the reusable come from the same branch. The reusable checks out the repository
+# the pull request is in, not this one.
 # Standard: standards/agent-standards.md → "Instruction hygiene ruleset".
 #
 # Runs on EVERY pull request — no paths filter — because a required workflow
@@ -35,6 +38,6 @@ jobs:
   instruction-hygiene:
     permissions:
       contents: read
-    uses: ./.github/workflows/instruction-hygiene-reusable.yml  # local ref — same commit as this caller
+    uses: combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main  # absolute ref — the ruleset runs this in other repos
     with:
       mode: warn
