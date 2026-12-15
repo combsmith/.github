@@ -453,3 +453,30 @@ jobs:
   '
   [ "$status" -eq 0 ]
 }
+
+@test "#1753: a block-scalar job name equal to the template's is not drift" {
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    template="$(< "$2")"
+    existing="$(printf "%s\n" "$template" | awk "/^[[:space:]]+name:[[:space:]]*CodeQL\$/ { match(\$0, /[^ ]/); pad = substr(\$0, 1, RSTART - 1); print pad \"name: >-\"; print pad \"  CodeQL\"; next } { print }")"
+    printf "%s\n" "$existing" | grep -q ">-" || { echo "fixture lacks block scalar"; exit 1; }
+    stub_surface_drift "$template" "$existing" job-name && { echo "block scalar flagged"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "#1753: repairing a drifted block-scalar job name drops its continuation" {
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    template="$(< "$2")"
+    existing="$(printf "%s\n" "$template" | awk "/^[[:space:]]+name:[[:space:]]*CodeQL\$/ { match(\$0, /[^ ]/); pad = substr(\$0, 1, RSTART - 1); print pad \"name: >-\"; print pad \"  Other\"; next } { print }")"
+    stub_surface_drift "$template" "$existing" job-name || { echo "drift not detected"; exit 1; }
+    merged="$(stub_set_job_names "$template" "$existing")"
+    printf "%s\n" "$merged" | grep -q "Other" && { echo "continuation left behind"; exit 1; }
+    printf "%s\n" "$merged" | grep -q ">-" && { echo "header left behind"; exit 1; }
+    stub_surface_drift "$template" "$merged" job-name && { echo "still drifted"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

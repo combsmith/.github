@@ -175,10 +175,19 @@ stub_job_names() {
     injobs {
       ind = indent($0)
       if (jind < 0) jind = ind
+      if (blk) {
+        # Block-scalar name: fold the indented continuation into one value.
+        if (ind > nind) {
+          c = $0; sub(/^[[:space:]]*/, "", c); sub(/[[:space:]]+$/, "", c)
+          name = (name == "" ? c : name " " c)
+          next
+        }
+        blk = 0
+      }
       if (ind <= jind) {
         flush()
         id = $0; sub(/^[[:space:]]*/, "", id); sub(/:.*$/, "", id)
-        name = ""; cind = -1; have = 1; next
+        name = ""; cind = -1; have = 1; blk = 0; next
       }
       if (cind < 0) cind = ind
       if (ind == cind && $0 ~ /^[[:space:]]*name:/) {
@@ -187,6 +196,7 @@ stub_job_names() {
         sub(/[[:space:]]+#.*$/, "", v)
         sub(/[[:space:]]+$/, "", v)
         if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+        if (v ~ /^[|>][-+0-9]*$/) { blk = 1; nind = ind; v = "" }
         name = v
       }
     }

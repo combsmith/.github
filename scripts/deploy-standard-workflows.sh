@@ -485,12 +485,21 @@ stub_set_job_names() {
       if (indent(line) == 0) { injobs = 0; cur = ""; return 0 }
       ind = indent(line)
       if (jind < 0) jind = ind
+      if (blk) {
+        if (ind > nind) return 4   # continuation of a block-scalar name
+        blk = 0
+      }
       if (ind <= jind) {
         cur = line; sub(/^[[:space:]]*/, "", cur); sub(/:.*$/, "", cur)
         cind = -1; return 1
       }
       if (cind < 0) cind = ind
-      if (ind == cind && line ~ /^[[:space:]]*name:/) return 2
+      if (ind == cind && line ~ /^[[:space:]]*name:/) {
+        v = line; sub(/^[[:space:]]*name:[[:space:]]*/, "", v)
+        sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
+        if (v ~ /^[|>][-+0-9]*$/) { blk = 1; nind = ind }
+        return 2
+      }
       return 3
     }
     FNR == NR {
@@ -500,10 +509,13 @@ stub_set_job_names() {
       else if (t == 3 && !(cur in childind)) childind[cur] = cind
       next
     }
-    FNR == 1 { injobs = 0; cur = "" }
+    FNR == 1 { injobs = 0; cur = ""; blk = 0; drop = 0 }
     {
       t = track($0)
+      if (t == 4 && drop) next
+      drop = 0
       if (t == 2 && (cur in want)) {
+        drop = blk
         if (wname[cur] != "") printf "%sname: %s\n", substr($0, 1, cind), wname[cur]
         next
       }
