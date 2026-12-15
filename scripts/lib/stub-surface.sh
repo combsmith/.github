@@ -24,6 +24,14 @@
 # test/scripts/compliance-audit/stub-surface-drift.bats.
 # ---------------------------------------------------------------------------
 
+# Besides the three YAML-key surfaces, a stub may enrol the pseudo-surface
+# `job-name`: the `name:` of each caller job (stub_job_names). It is guarded where
+# the job name is part of a required check context — codeql.yml's caller job is
+# named `CodeQL` so the gate reports `CodeQL / CodeQL`, the context
+# code-quality-codeql-reusable requires (#1706). Without the name it reports
+# `codeql / CodeQL` (the job id), so a stub missing it is drift whatever its pin
+# (#1753). Like the other surfaces it carries no pin, so it is tier-invariant.
+#
 # Enrolled caller stubs and their guarded surfaces, as
 # "workflow.yml:comma-separated-surfaces". Keep in lockstep with the RING list in
 # compliance-audit.sh's check_centralized_workflow_stubs() and RING_REUSABLES in
@@ -36,7 +44,7 @@ readonly STUB_SURFACE_SHIMS=(
   "auto-rebase.yml:on,permissions,concurrency"
   "dependency-audit.yml:on,permissions,concurrency"
   "nosonar-marker-gate.yml:on,permissions,concurrency"
-  "codeql.yml:on,permissions,concurrency"
+  "codeql.yml:on,permissions,concurrency,job-name"
   "dependabot-automerge.yml:on,permissions,concurrency"
   "dependabot-rebase.yml:on,permissions,concurrency"
   "pr-review-mention.yml:on,permissions,concurrency"
@@ -153,12 +161,51 @@ stub_normalize_surface() {
     | grep -vE '^[[:space:]]*$' || true
 }
 
+# stub_job_names <content> — print one `<job-id>: <name>` line per job under the
+# top-level `jobs:` block, in file order. <name> is the job's own `name:` (a direct
+# child of the job id, not a step's), with inline comments and surrounding quotes
+# stripped; it is empty when the job has no name. Pure: args in, stdout out.
+stub_job_names() {
+  printf '%s\n' "$1" | tr -d '\r' | awk '
+    function indent(s,   n) { n = match(s, /[^ ]/); return n == 0 ? 0 : n - 1 }
+    function flush() { if (have) print id ": " name; have = 0 }
+    /^[[:space:]]*(#.*)?$/ { next }
+    /^jobs:/ { injobs = 1; jind = -1; next }
+    injobs && indent($0) == 0 { flush(); injobs = 0; next }
+    injobs {
+      ind = indent($0)
+      if (jind < 0) jind = ind
+      if (ind <= jind) {
+        flush()
+        id = $0; sub(/^[[:space:]]*/, "", id); sub(/:.*$/, "", id)
+        name = ""; cind = -1; have = 1; next
+      }
+      if (cind < 0) cind = ind
+      if (ind == cind && $0 ~ /^[[:space:]]*name:/) {
+        v = $0
+        sub(/^[[:space:]]*name:[[:space:]]*/, "", v)
+        sub(/[[:space:]]+#.*$/, "", v)
+        sub(/[[:space:]]+$/, "", v)
+        if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+        name = v
+      }
+    }
+    END { flush() }
+  '
+}
+
 # stub_surface_drift <canonical> <deployed> <key> — return 0 (success) when the
 # given surface has DRIFTED between the canonical template and the deployed stub,
 # 1 when it is clean. Success-means-drift so `if stub_surface_drift …; then
-# add_finding …; fi` reads naturally.
+# add_finding …; fi` reads naturally. <key> is a YAML key (`on`, `permissions`,
+# `concurrency`) or the `job-name` pseudo-surface (stub_job_names).
 stub_surface_drift() {
   local canonical="$1" deployed="$2" key="$3" c d
+  if [[ "$key" = "job-name" ]]; then
+    c="$(stub_job_names "$canonical")"
+    d="$(stub_job_names "$deployed")"
+    [[ "$c" = "$d" ]] && return 1 || return 0
+  fi
   c="$(stub_extract_blocks "$canonical" "$key" | stub_normalize_surface)"
   d="$(stub_extract_blocks "$deployed" "$key" | stub_normalize_surface)"
   [[ "$c" = "$d" ]] && return 1 || return 0

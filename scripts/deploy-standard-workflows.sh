@@ -454,6 +454,68 @@ stub_has_only_surface_drift() {
   stub_any_surface_drift "$workflow" "$(< "$template")" "$existing_content"
 }
 
+# stub_set_job_names <template> <existing_content> — print <existing_content> with
+# each caller job's `name:` set to the template's (#1753). A job the template names
+# gets its existing `name:` line rewritten in place, or a new one inserted right
+# after the job id line; a job the template leaves unnamed loses its `name:`. Jobs
+# the template does not have, and every other line (the pin included), are left
+# untouched, so a ring-pinned stub keeps its channel. Pure.
+stub_set_job_names() {
+  local template="$1" existing_content="$2"
+  local wanted; wanted="$(stub_job_names "$template")"
+  # Two passes over the stub: the first records, per job id, whether it already
+  # has a direct-child `name:` and the indent of its children; the second edits.
+  # shellcheck disable=SC2016  # awk program, no shell expansion intended
+  WANTED="$wanted" awk '
+    function indent(s,   n) { n = match(s, /[^ ]/); return n == 0 ? 0 : n - 1 }
+    BEGIN {
+      n = split(ENVIRON["WANTED"], w, "\n")
+      for (i = 1; i <= n; i++) {
+        if (w[i] == "") continue
+        k = w[i]; sub(/: .*$/, "", k); sub(/:$/, "", k)
+        v = w[i]; if (!sub(/^[^:]*: /, "", v)) v = ""
+        want[k] = 1; wname[k] = v
+      }
+    }
+    # Track the current job (cur) while inside the top-level jobs: block.
+    function track(line) {
+      if (line ~ /^[[:space:]]*(#.*)?$/) return 0
+      if (line ~ /^jobs:/) { injobs = 1; jind = -1; cur = ""; return 0 }
+      if (!injobs) return 0
+      if (indent(line) == 0) { injobs = 0; cur = ""; return 0 }
+      ind = indent(line)
+      if (jind < 0) jind = ind
+      if (ind <= jind) {
+        cur = line; sub(/^[[:space:]]*/, "", cur); sub(/:.*$/, "", cur)
+        cind = -1; return 1
+      }
+      if (cind < 0) cind = ind
+      if (ind == cind && line ~ /^[[:space:]]*name:/) return 2
+      return 3
+    }
+    FNR == NR {
+      t = track($0)
+      if (t == 1) jobind[cur] = jind
+      else if (t == 2) hasname[cur] = 1
+      else if (t == 3 && !(cur in childind)) childind[cur] = cind
+      next
+    }
+    FNR == 1 { injobs = 0; cur = "" }
+    {
+      t = track($0)
+      if (t == 2 && (cur in want)) {
+        if (wname[cur] != "") printf "%sname: %s\n", substr($0, 1, cind), wname[cur]
+        next
+      }
+      print
+      if (t == 1 && (cur in want) && wname[cur] != "" && !(cur in hasname)) {
+        ci = (cur in childind) ? childind[cur] : jobind[cur] + 2
+        printf "%" ci "sname: %s\n", "", wname[cur]
+      }
+    }
+  ' <(printf '%s\n' "$existing_content") <(printf '%s\n' "$existing_content")
+}
+
 # merge_guarded_surfaces <workflow> <template> <existing_content> — merge the
 # template's guarded surfaces (on:/permissions/concurrency) into the existing stub
 # while preserving repo-specific customizations. Ensures missing surfaces are added
@@ -498,6 +560,16 @@ merge_guarded_surfaces() {
   local existing_surface merged_surface candidate preserved existing_line
   for surface in "${surface_list[@]}"; do
     stub_surface_drift "$template" "$result" "$surface" || continue
+    if [[ "$surface" = "job-name" ]]; then
+      # Not a top-level block: set each caller job's `name:` in place (#1753).
+      candidate="$(stub_set_job_names "$template" "$result")"
+      if stub_surface_drift "$template" "$candidate" "$surface"; then
+        echo "Skipping '$surface': job-name repair does not clear drift (job ids differ from the template)" >&2
+        continue
+      fi
+      result="$candidate"
+      continue
+    fi
     extracted_surface=$(printf '%s\n' "$template" | awk -v key="$surface" "$extract_prog")
     if [[ -z "$extracted_surface" ]]; then
       # No top-level block in the template, so a top-level repair cannot clear

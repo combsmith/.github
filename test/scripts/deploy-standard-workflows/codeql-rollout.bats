@@ -212,6 +212,92 @@ codeql/v1-ring1"
   echo "$output" | grep -qE "Would open PR for broodminder-data .* $WF"
 }
 
+# #1753: the caller job's `name: CodeQL` makes the check report `CodeQL / CodeQL`,
+# the context code-quality-codeql-reusable requires. A stub without it reports
+# `codeql / CodeQL`, so it is drift whatever its pin, and the re-sync keeps the
+# repo's ring channel pin.
+unnamed() {  # <ref> — the deployed stub without the caller job's name: line
+  deployed "$1" | grep -vE '^[[:space:]]+name:[[:space:]]*CodeQL'
+}
+
+@test "#1753: a ring-pinned stub without the job name is re-synced on its own ring channel" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  install_gh_stub
+  local pair repo tier
+  for pair in incubator:next worldchest:ring0 empower-personal-dashboard:ring1; do
+    repo="${pair%%:*}" tier="${pair#*:}"
+    GH_CONTENT_B64="$(unnamed "codeql/v1-$tier" | b64)"; export GH_CONTENT_B64
+    run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
+    [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
+    if grep -q 'already compliant' <<< "$output"; then echo "$repo reported compliant: $output"; return 1; fi
+    echo "$output" | grep -qE "Would open PR for $repo .* $WF" || { echo "$repo: no PR: $output"; return 1; }
+    echo "$output" | grep -qF "$repo/codeql.yml would pin @codeql/v1-$tier" \
+      || { echo "$repo: expected @codeql/v1-$tier: $output"; return 1; }
+    echo "$output" | grep -qF "$repo/codeql.yml surface drift detected" \
+      || { echo "$repo: expected an in-place re-sync: $output"; return 1; }
+  done
+}
+
+@test "#1753: a ring-pinned stub that has the job name is skipped as compliant" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  install_gh_stub
+  local pair repo tier
+  for pair in incubator:next worldchest:ring0 empower-personal-dashboard:ring1; do
+    repo="${pair%%:*}" tier="${pair#*:}"
+    GH_CONTENT_B64="$(deployed "codeql/v1-$tier" | b64)"; export GH_CONTENT_B64
+    run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
+    [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
+    echo "$output" | grep -qF "SKIP  $repo/.github/workflows/codeql.yml already compliant" \
+      || { echo "$repo: not compliant: $output"; return 1; }
+    run grep -qi 'Would open PR' <<< "$output"
+    [ "$status" -eq 1 ] || { echo "$repo was targeted"; return 1; }
+  done
+}
+
+@test "#1753: the re-synced stub gains name: CodeQL and keeps its ring pin" {
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    template="$(< "$2")"
+    existing="$(printf "%s\n" "$template" | grep -vE "^[[:space:]]+name:[[:space:]]*CodeQL" \
+      | sed -E "s|(codeql-reusable\.yml)@[^[:space:]]+|\1@codeql/v1-ring0|")"
+    stub_surface_drift "$template" "$existing" job-name || { echo "unnamed stub not drift"; exit 1; }
+    merged="$(merge_guarded_surfaces codeql.yml "$template" "$existing")"
+    final="$(printf "%s\n" "$merged" | ring_repin_uses codeql codeql/v1-ring0)"
+    stub_any_surface_drift codeql.yml "$template" "$final" && { echo "still drifted"; printf "%s\n" "$final"; exit 1; }
+    printf "%s\n" "$final" | grep -qE "^  codeql:$" || exit 1
+    printf "%s\n" "$final" | grep -A1 -E "^  codeql:$" | grep -qxE "    name: CodeQL" || { echo "name not under the job"; printf "%s\n" "$final"; exit 1; }
+    printf "%s\n" "$final" | grep -qF "codeql-reusable.yml@codeql/v1-ring0" || { echo "ring pin lost"; exit 1; }
+    printf "%s\n" "$final" | grep -qF "@codeql/v1-stable" && { echo "moved to stable"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "#1753: a renamed caller job is drift; the repair replaces the name in place" {
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    template="$(< "$2")"
+    existing="$(printf "%s\n" "$template" | sed -E "s/^([[:space:]]+name:[[:space:]]*)CodeQL\$/\1Analyze/")"
+    stub_surface_drift "$template" "$existing" job-name || { echo "renamed job not drift"; exit 1; }
+    merged="$(merge_guarded_surfaces codeql.yml "$template" "$existing")"
+    stub_surface_drift "$template" "$merged" job-name && { echo "still drifted"; exit 1; }
+    [ "$(printf "%s\n" "$merged" | grep -cE "^[[:space:]]+name:")" -eq 1 ] || { echo "duplicate name"; printf "%s\n" "$merged"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "#1753: the job name is compared without inline comments or quotes" {
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    template="$(< "$2")"
+    existing="$(printf "%s\n" "$template" | sed -E "s/^([[:space:]]+name:[[:space:]]*)CodeQL\$/\1\"CodeQL\"  # required context/")"
+    stub_surface_drift "$template" "$existing" job-name && { echo "quoted name flagged"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 # ---------------------------------------------------------------------------
 # Compliance audit
 # ---------------------------------------------------------------------------
@@ -300,7 +386,25 @@ jobs:
 @test "audit: the stub's on/permissions/concurrency surfaces are guarded" {
   run bash -c 'source "$1" >/dev/null 2>&1; stub_guarded_surfaces "$2"' _ "$AUDIT" "$WF"
   [ "$status" -eq 0 ]
-  [ "$output" = "on,permissions,concurrency" ]
+  [ "$output" = "on,permissions,concurrency,job-name" ]
+}
+
+@test "#1753 audit: a listed repo's stub without the job name is flagged job-name drift" {
+  FIXTURE_B64=$(unnamed codeql/v1-next | base64 | tr -d '\n'); export FIXTURE_B64
+  run bash -c '
+    source "$1" >/dev/null 2>&1
+    ORG=combsmith
+    gh_api() {
+      case "$1" in
+        */contents/.github/workflows/codeql.yml) printf "%s" "$FIXTURE_B64" ;;
+        *) return 1 ;;
+      esac
+    }
+    add_finding() { printf "FLAGGED:%s\n" "$3"; }
+    check_stub_surface_drift incubator
+  ' _ "$AUDIT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "FLAGGED:stub-surface-drift-codeql.yml-job-name" ] || { echo "$output"; return 1; }
 }
 
 @test "audit: the template is pin-managed, so the verbatim-stub check does not apply" {
