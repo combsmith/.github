@@ -482,11 +482,11 @@ jobs:
 }
 
 # Builds a stub whose caller job name is replaced by the given scalar lines
-# (printed verbatim, after a `name:` key at the job's indent).
+# (split on ~, printed verbatim, after a `name:` key at the job's indent).
 _scalar_fixture='
     source "$1" >/dev/null 2>&1
     template="$(< "$2")"
-    existing="$(printf "%s\n" "$template" | awk -v body="$3" "/^[[:space:]]+name:[[:space:]]*CodeQL\$/ { match(\$0, /[^ ]/); pad = substr(\$0, 1, RSTART - 1); n = split(body, l, \"|\"); for (i = 1; i <= n; i++) print pad l[i]; next } { print }")"
+    existing="$(printf "%s\n" "$template" | awk -v body="$3" "/^[[:space:]]+name:[[:space:]]*CodeQL\$/ { match(\$0, /[^ ]/); pad = substr(\$0, 1, RSTART - 1); n = split(body, l, \"~\"); for (i = 1; i <= n; i++) print pad l[i]; next } { print }")"
 '
 
 @test "#1753: a multiline plain job name is drift and its continuation is removed" {
@@ -498,7 +498,7 @@ _scalar_fixture='
     printf "%s\n" "$merged" | grep -qE "Other|continued" && { echo "left behind"; exit 1; }
     stub_surface_drift "$template" "$merged" job-name && { echo "still drifted"; exit 1; }
     exit 0
-  ' _ "$SCRIPT" "$TEMPLATE" "name: Other|  continued"
+  ' _ "$SCRIPT" "$TEMPLATE" "name: Other~  continued"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
@@ -510,6 +510,6 @@ _scalar_fixture='
     stub_surface_drift "$template" "$merged" job-name && { echo "still drifted"; exit 1; }
     printf "%s\n" "$merged" | grep -qF "codeql-reusable.yml@" || { echo "pin lost"; exit 1; }
     exit 0
-  ' _ "$SCRIPT" "$TEMPLATE" "name: |-|  CodeQL|  # extra||  tail: value"
+  ' _ "$SCRIPT" "$TEMPLATE" "name: |-~  CodeQL~  # extra~~  tail: value"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
