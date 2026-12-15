@@ -177,7 +177,7 @@ repository, so no repository can opt out (#1736):
   and `merge_group` and calls `instruction-hygiene-reusable.yml` with
   `mode: warn`. The ruleset needs the caller because a required workflow must
   have a `pull_request`, `pull_request_target` or `merge_queue` trigger.
-- **Where:** every repository's default branch, except
+- **Where:** every repository's default branch, except `software-factory`,
   `software-factory-control-room` and `software-factory-canary` (converted by
   the software-factory orchestrator), empty repositories such as
   `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.

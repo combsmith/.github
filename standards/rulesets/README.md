@@ -57,7 +57,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` (`code-quality` also excludes the repos in `CODEQL_REUSABLE_RULESET_REPOS`, added by the applier) |
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
-| `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory-control-room`, `software-factory-canary`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
+| `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-control-room`, `software-factory-canary`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -142,7 +142,8 @@ GH_TOKEN=<org-owner> gh api --method POST orgs/combsmith/rulesets --input standa
 
 `scripts/apply-rulesets.sh --org` also manages it (with no name it applies every JSON
 here, this one included), and converges a live copy with a PUT by id:
-`GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run instruction-hygiene`.
+`GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org instruction-hygiene`
+(add `--dry-run` first to preview without writing).
 
 It ships with `enforcement: evaluate`. The API accepted `evaluate` on this Team org
 when checked on 2026-12-14. After applying it, open a pull request in another covered
@@ -152,8 +153,9 @@ caller to `mode: enforce`) is a separate maintainer decision.
 
 Coverage on 2026-12-15 (16 public and 6 private repositories):
 
-- **Covered:** the 14 public repositories other than the two below.
-- **Excluded:** `software-factory-control-room` and `software-factory-canary` (the
+- **Covered:** the public repositories other than those excluded below.
+- **Excluded:** `software-factory` (outside the standard, like the other org
+  rulesets), `software-factory-control-room` and `software-factory-canary` (the
   software-factory orchestrator owns them and converts them),
   `software-factory-canary-moved` (empty), and the 5 private `*-ghsa-*`
   security-advisory forks (temporary, with the pre-split files). So no private

@@ -75,7 +75,7 @@ DOTGITHUB_REPO_ID=1193782397
 
 @test "ruleset: excludes the GHSA forks, the software-factory-owned repos and the empty repo" {
   run jq -c '.conditions.repository_name.exclude | sort' "$RULESET"
-  [ "$output" = '["*-ghsa-????-????-????","software-factory-canary","software-factory-canary-moved","software-factory-control-room"]' ]
+  [ "$output" = '["*-ghsa-????-????-????","software-factory","software-factory-canary","software-factory-canary-moved","software-factory-control-room"]' ]
 }
 
 @test "ruleset: the GHSA exclusion uses the same pattern as the fleet rulesets" {
