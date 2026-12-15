@@ -83,18 +83,26 @@ Code scanning default setup auto-detects supported languages per repo
 (`actions`, `javascript-typescript`, `python`, `go`, etc.). Repos with no
 CodeQL-supported language still receive `actions` scanning.
 
+The configuration keeps `code_scanning_default_setup: enabled` while the CodeQL
+standard rolls out. The org standard is now the `codeql.yml` stub with default
+setup switched off per repo
+([ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1690).
+Until a repo's ring is cut over, default setup is its interim floor, and
+`allow_advanced: true` (below) lets the per-repo switch stick.
+
 ---
 
 ## CodeQL advanced-setup repos
 
-A few repos run CodeQL **advanced setup** instead of default setup. They are
-listed in [`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh),
-and the reasons are recorded in
-[ci-standards.md §2](ci-standards.md#2-codeql-analysis-github-managed-default-setup):
+The CodeQL standard is **advanced setup** through the org reusable workflow, not
+default setup ([ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1690).
+It is rolled out in rings. The repos cut over so far are listed in
+`CODEQL_ADVANCED_EXCEPTIONS` in
+[`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh):
 
 - the merge-queue meta-repos (`.github`, `.github-private`), which keep an
   inline `codeql.yml`;
-- the repos on the `security-extended` suite, which run the org-standard stub
+- every other cut-over repo, which runs the org-standard stub
   [`standards/workflows/codeql.yml`](workflows/codeql.yml) (#1696). The stub
   analyzes with `security-extended` and installs the first-party exception to
   `actions/unpinned-tag`, a CodeQL model pack kept in git
@@ -138,13 +146,14 @@ runs the three steps above and fails visibly if step 1 or step 3 does not pass
 [new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
 The compliance audit flags a listed repo whose attached configuration does not
 allow advanced setup (`codeql-advanced-config-disallows-advanced`) and a listed
-repo with default setup on (`codeql-default-setup-conflicts-advanced`); an
-unlisted repo with default setup off is already
-`codeql-default-setup-not-configured`.
+repo with default setup on (`codeql-default-setup-conflicts-advanced`). An
+unlisted repo that has not opted down is pending: `codeql-stub-missing`,
+`codeql-default-setup-enabled` or `codeql-stub-unlisted`
+([ci-standards.md § What enforces the standard](ci-standards.md#what-enforces-the-standard)).
 
 The cutover order (list the repo, cut the channel tag, disable default setup,
 merge the stub) is in
-[ci-standards.md § Recording an exception](ci-standards.md#2-codeql-analysis-github-managed-default-setup).
+[ci-standards.md § Cut-over repos](ci-standards.md#2-codeql-analysis-org-reusable-workflow).
 
 ---
 
