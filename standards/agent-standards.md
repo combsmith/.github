@@ -167,6 +167,34 @@ is stricter: the file must contain the pointer and nothing else.
 existing files are over the error line today. An org ruleset makes it a
 required check once the conversions land. See epic #1733.
 
+### Instruction hygiene ruleset
+
+The org ruleset **`instruction-hygiene`** requires the check on every
+repository, so no repository can opt out (#1736):
+
+- **What it requires:** the workflow `.github/workflows/instruction-hygiene.yml`
+  in `combsmith/.github` at `main`. That thin caller runs on `pull_request`
+  and `merge_group` and calls `instruction-hygiene-reusable.yml` with
+  `mode: warn`. The ruleset needs the caller because a required workflow must
+  have a `pull_request`, `pull_request_target` or `merge_queue` trigger.
+- **Where:** every repository's default branch, except
+  `software-factory-control-room` and `software-factory-canary` (converted by
+  the software-factory orchestrator), empty repositories such as
+  `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.
+- **Enforcement:** `evaluate`. It reports results without blocking merges.
+
+**How to change it.** The source of truth is
+[`rulesets/instruction-hygiene.json`](rulesets/instruction-hygiene.json).
+Edit the JSON in a pull request. After it merges, an org owner applies it
+with `bash scripts/apply-rulesets.sh --org instruction-hygiene`. The first
+apply, the `gh api` command, and the coverage list are in the
+[rulesets README](rulesets/README.md#instruction-hygiene-ruleset-1736). Two
+steps are separate maintainer decisions, made after the evaluate results
+are clean: switching `enforcement` to `active`, and switching the caller to
+`mode: enforce`. To add or remove an exclusion, edit
+`conditions.repository_name.exclude`. A new exclusion needs a reason in the
+pull request.
+
 ## AgentShield CI Workflow
 
 Every repository MUST include `.github/workflows/agent-shield.yml`.

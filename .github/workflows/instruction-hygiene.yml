@@ -1,0 +1,40 @@
+name: instruction-hygiene
+
+# Thin caller for the instruction-hygiene reusable (#1736, epic #1733). The org
+# ruleset `instruction-hygiene` (standards/rulesets/instruction-hygiene.json)
+# requires THIS file on every repository's default branch, so no repository
+# copies or opts out of it. A ruleset can only require a workflow with a
+# pull_request, pull_request_target or merge_queue trigger, which is why the
+# workflow_call reusable cannot be required directly.
+#
+# The reusable is called by a local ref, so the caller and the reusable always
+# come from the same combsmith/.github commit (the one the ruleset pins). The
+# reusable checks out the repository the pull request is in, not this one.
+# Standard: standards/agent-standards.md → "Instruction hygiene ruleset".
+#
+# Runs on EVERY pull request — no paths filter — because a required workflow
+# that is path-skipped never reports and blocks the merge forever; the check
+# itself costs seconds.
+#
+# `mode: warn` reports the size limits as warnings during the rollout; pointer
+# and missing-AGENTS.md findings fail in both modes. Switching to `enforce` is a
+# separate maintainer decision.
+
+on:
+  pull_request:
+  # A required workflow must also report on a merge queue's gh-readonly-queue/* ref.
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: instruction-hygiene-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instruction-hygiene:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/instruction-hygiene-reusable.yml  # local ref — same commit as this caller
+    with:
+      mode: warn
