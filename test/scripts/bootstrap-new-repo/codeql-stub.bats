@@ -305,13 +305,13 @@ _put_content() {
   [ "$(grep -n -- "--method PATCH" "$GH_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n -- "--method DELETE" "$GH_LOG" | head -1 | cut -d: -f1)" ]
 }
 
-@test "opt-out: a failed default-setup PATCH warns with the manual command and still opens the removal PR" {
+@test "opt-out: a failed default-setup PATCH fails with the manual command and does not remove the stub" {
   PATCH_FAIL=1 CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::cannot enable CodeQL default setup on combsmith/new-thing"* ]]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::error::cannot enable CodeQL default setup on combsmith/new-thing"* ]]
   [[ "$output" == *"gh api -X PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=configured -f query_suite=default"* ]]
-  grep -q -- "--method DELETE" "$GH_LOG"
-  grep -q "pr create --repo combsmith/new-thing" "$GH_LOG"
+  ! grep -q -- "--method DELETE" "$GH_LOG"
+  ! grep -q "pr create" "$GH_LOG"
 }
 
 @test "opt-out: a repo without a stub is left alone" {

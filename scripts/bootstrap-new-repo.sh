@@ -618,7 +618,8 @@ _codeql_disable_default_setup() {
 # suite) before the inherited stub is removed. apply-repo-settings.sh no longer
 # enables it on a repo that ships the stub, so without this the opted-down repo
 # would have no CodeQL and the required CodeQL check would never report. A
-# failure warns (naming the manual command) and does not stop the removal PR.
+# failure returns non-zero (naming the manual command) so the caller stops
+# before the stub is removed.
 _codeql_enable_default_setup() {
   local repo="$1"
   if _is_dry; then
@@ -629,7 +630,8 @@ _codeql_enable_default_setup() {
     -f state=configured -f query_suite=default --silent 2>/dev/null; then
     echo "  [codeql] CodeQL default setup enabled on ${repo} (opted out of advanced setup)"
   else
-    echo "::warning::cannot enable CodeQL default setup on ${repo}; still opening the stub-removal PR. Enable it manually: gh api -X PATCH repos/${repo}/code-scanning/default-setup -f state=configured -f query_suite=default" >&2
+    echo "::error::cannot enable CodeQL default setup on ${repo}; not removing the inherited stub (that would leave no CodeQL analysis). Enable it manually: gh api -X PATCH repos/${repo}/code-scanning/default-setup -f state=configured -f query_suite=default" >&2
+    return 1
   fi
 }
 
@@ -720,7 +722,7 @@ step_codeql_stub() {
     [[ "$CODEQL_LIST_PR_PENDING" -eq 1 ]] && _codeql_pending_notice "$repo"
     return 0
   fi
-  _codeql_enable_default_setup "$repo"
+  _codeql_enable_default_setup "$repo" || return 1
   if _is_dry; then
     echo "  [dry-run] would open a PR removing the inherited ${path} from ${repo} (opted out: default setup)"
     return 0
