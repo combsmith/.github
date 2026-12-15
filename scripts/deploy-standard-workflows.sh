@@ -506,6 +506,9 @@ stub_set_job_names() {
         v = line; sub(/^[[:space:]]*name:[[:space:]]*/, "", v)
         sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
         sc = 1; nind = ind; blk = (v ~ /^[|>][-+0-9]*$/)
+        # An unterminated multiline quoted scalar also owns deeper `#` lines.
+        if (v ~ /^"/ && v !~ /^".*[^\\]"$/ && v != "\"\"") blk = 1
+        if (v ~ /^\047/ && v !~ /^\047.*\047$/) blk = 1
         return 2
       }
       return 3

@@ -513,3 +513,14 @@ _scalar_fixture='
   ' _ "$SCRIPT" "$TEMPLATE" "name: |-~  CodeQL~  # extra~~  tail: value"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "#1753: a multiline quoted name keeps a deeper comment-looking line as content" {
+  run bash -c "$_scalar_fixture"'
+    stub_surface_drift "$template" "$existing" job-name || { echo "not drift"; exit 1; }
+    merged="$(stub_set_job_names "$template" "$existing")"
+    printf "%s\n" "$merged" | grep -qE "# extra|tail" && { echo "left behind"; printf "%s\n" "$merged"; exit 1; }
+    stub_surface_drift "$template" "$merged" job-name && { echo "still drifted"; exit 1; }
+    exit 0
+  ' _ "$SCRIPT" "$TEMPLATE" "name: \"Other~  # extra~  tail\""
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
