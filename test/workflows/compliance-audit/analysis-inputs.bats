@@ -182,3 +182,16 @@ print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["health-survey
   grep -q '`partial`' <<< "$prompt"
   grep -q '`errors`' <<< "$prompt"
 }
+
+# ── branch protection: rulesets count, default branch (#1720) ────────────────
+
+@test "branch protection: collect reads effective rules on the default branch, not classic main only" {
+  step health-survey "Collect runtime health telemetry" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local script
+  script="$(jq -r . <<< "$output")"
+  grep -q 'health_branch_protection "' <<< "$script"
+  grep -q 'health_branch_protection_missing ' <<< "$script"
+  grep -q 'default_branch' <<< "$script"
+  [[ "$script" != *'branches/main/protection'* ]]
+}
