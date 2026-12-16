@@ -68,6 +68,11 @@
 #                    — ring 2: the `default`-suite repos with JS/TS (#1758).
 #                      Listed so the sweep deploys the stub; not yet in
 #                      CODEQL_REUSABLE_RULESET_REPOS (see below).
+#   bmad-bgreat-suite, ContentTwin, markets
+#                    — ring 3 (final): the remaining repos (#1766). Listed so
+#                      the sweep deploys the stub; not yet in
+#                      CODEQL_REUSABLE_RULESET_REPOS. The `*-ghsa-*` advisory
+#                      forks and the `software-factory*` repos are out of scope.
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -79,6 +84,9 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "broodly"
   "TalkTerm"
   "google-app-scripts"
+  "bmad-bgreat-suite"
+  "ContentTwin"
+  "markets"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
@@ -121,12 +129,20 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 #                      of ring 1 (#1752). On 2026-12-15 their default-branch
 #                      stubs named the caller job `CodeQL` and their runs
 #                      reported `CodeQL / CodeQL`.
+#   broodly, TalkTerm, google-app-scripts — ring 2 (#1762). On 2026-12-16
+#                      default setup was `not-configured`, their named stubs
+#                      were merged (broodly#724, TalkTerm#622,
+#                      google-app-scripts#753) and their default-branch runs
+#                      reported `CodeQL / CodeQL`.
 CODEQL_REUSABLE_RULESET_REPOS=(
   "broodminder-data"
   "worldchest"
   "incubator"
   "empower-personal-dashboard"
   "repo-template"
+  "broodly"
+  "TalkTerm"
+  "google-app-scripts"
 )
 
 # The ruleset name those repos get, in place of code-quality. Read by the
