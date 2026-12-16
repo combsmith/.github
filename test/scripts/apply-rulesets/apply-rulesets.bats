@@ -1056,16 +1056,20 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$status" -eq 0 ] || { echo "not a stub consumer: $output"; return 1; }
 }
 
-# Pins the list. A repo may join only once its default-branch stub names the
-# caller job `CodeQL`, so runs report `CodeQL / CodeQL`; otherwise the variant
-# blocks every PR there. All of ring 1 is listed: on 2026-12-15 the default-branch
+# Pins the list (C-locale sort, so the order does not depend on the runner's
+# locale: `TalkTerm` sorts first). A repo may join only once its default-branch
+# stub names the caller job `CodeQL`, so runs report `CodeQL / CodeQL`;
+# otherwise the variant blocks every PR there. All of ring 1 is listed: on 2026-12-15 the default-branch
 # stubs of worldchest, incubator, empower-personal-dashboard and repo-template
 # carried `name: CodeQL` and their runs reported `CodeQL / CodeQL` (#1752).
-# Later rings join the same way, once their named stub has landed.
+# Ring 2 joined the same way: on 2026-12-16 broodly, TalkTerm and
+# google-app-scripts had default setup off, their named stubs merged
+# (broodly#724, TalkTerm#622, google-app-scripts#753) and their default-branch
+# runs reported `CodeQL / CodeQL` (#1762). Later rings join the same way.
 @test "CODEQL_REUSABLE_RULESET_REPOS: pinned to the repos confirmed to report CodeQL / CodeQL" {
-  run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
+  run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | LC_ALL=C sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "broodminder-data,empower-personal-dashboard,incubator,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
+  [ "$output" = "TalkTerm,broodly,broodminder-data,empower-personal-dashboard,google-app-scripts,incubator,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
 }
 
 @test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {
