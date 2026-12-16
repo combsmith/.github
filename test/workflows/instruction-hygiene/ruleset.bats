@@ -61,9 +61,10 @@ DOTGITHUB_REPO_ID=1193782397
   [ "$output" = "instruction-hygiene branch" ]
 }
 
-@test "ruleset: ships in evaluate mode (switching to active is a maintainer decision)" {
+@test "ruleset: is active (evaluate never runs a workflows rule on this Team org, #1765)" {
   run jq -r '.enforcement' "$RULESET"
-  [ "$output" = "evaluate" ]
+  [ "$status" -eq 0 ]
+  [ "$output" = "active" ]
 }
 
 @test "ruleset: targets every repository's default branch" {
