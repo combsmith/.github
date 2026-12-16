@@ -38,6 +38,6 @@ jobs:
   instruction-hygiene:
     permissions:
       contents: read
-    uses: combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main  # absolute ref — the ruleset runs this in other repos
+    uses: combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main  # NOSONAR(githubactions:S7637) first-party ref; absolute because the ruleset runs this in other repos
     with:
       mode: warn
