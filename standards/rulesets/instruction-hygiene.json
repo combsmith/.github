@@ -1,7 +1,7 @@
 {
   "name": "instruction-hygiene",
   "target": "branch",
-  "enforcement": "evaluate",
+  "enforcement": "active",
   "bypass_actors": [
     {
       "actor_type": "OrganizationAdmin",
