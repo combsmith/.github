@@ -373,3 +373,133 @@ _report() {
   [ "$(jq -c '.errors[0].repos' <<< "$output")" = '[{"repo":"combsmith/alpha","unknown":["code_scanning"]}]' ]
   [ "$(jq -r '.errors[0].fails_job' <<< "$output")" = "false" ]
 }
+
+# ── Branch protection: classic + effective rules (#1720) ────────────────────
+# The survey read classic protection only, so a branch protected by an org
+# ruleset (e.g. .github main) was reported "not configured" and scored +5.
+# Effective rules come from GET /repos/{repo}/rules/branches/{branch}.
+
+RULES_ORG='[{"type":"deletion","ruleset_source_type":"Organization","ruleset_id":1},
+{"type":"non_fast_forward","ruleset_source_type":"Organization","ruleset_id":1},
+{"type":"pull_request","parameters":{"required_approving_review_count":1},"ruleset_id":1},
+{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"CI"},{"context":"CodeQL / CodeQL"}]},"ruleset_id":1},
+{"type":"code_scanning","ruleset_id":1}]'
+CLASSIC='{"required_status_checks":{"contexts":["CI","lint"]},"enforce_admins":{"url":"u","enabled":true},"required_pull_request_reviews":{"required_approving_review_count":1}}'
+
+_bp() { _ha "health_branch_protection_json '$1' '$2'"; }
+
+@test "bp_json: a ruleset-only branch is configured, not 'not configured'" {
+  run _bp "" "$RULES_ORG"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .sources <<< "$output")" = '["ruleset"]' ]
+  [ "$(jq -c .required_status_checks <<< "$output")" = '["CI","CodeQL / CodeQL"]' ]
+  [ "$(jq -c .required_reviews <<< "$output")" = "true" ]
+  [ "$(jq -c .rule_types <<< "$output")" = '["code_scanning","deletion","non_fast_forward","pull_request","required_status_checks"]' ]
+  [ "$(jq -c 'has("error")' <<< "$output")" = "false" ]
+}
+
+@test "bp_json: classic-only keeps its checks, admins flag and reviews" {
+  run _bp "$CLASSIC" "[]"
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .sources <<< "$output")" = '["classic"]' ]
+  [ "$(jq -c .required_status_checks <<< "$output")" = '["CI","lint"]' ]
+  [ "$(jq -c .enforce_admins <<< "$output")" = "true" ]
+  [ "$(jq -c .required_reviews <<< "$output")" = "true" ]
+  [ "$(jq -c .rule_types <<< "$output")" = '[]' ]
+}
+
+@test "bp_json: classic with enforce_admins false preserves false (not null)" {
+  CLASSIC_NO_ADMIN='{"enforce_admins":{"enabled":false},"required_pull_request_reviews":{"required_approving_review_count":1}}'
+  run _bp "$CLASSIC_NO_ADMIN" "[]"
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .enforce_admins <<< "$output")" = "false" ]
+}
+
+@test "bp_json: classic + ruleset merges the required checks without duplicates" {
+  run _bp "$CLASSIC" "$RULES_ORG"
+  [ "$(jq -c .sources <<< "$output")" = '["classic","ruleset"]' ]
+  [ "$(jq -c .required_status_checks <<< "$output")" = '["CI","CodeQL / CodeQL","lint"]' ]
+}
+
+@test "bp_json: neither classic nor rules → configured false with the 'not configured' error" {
+  run _bp "" "[]"
+  [ "$(jq -c .configured <<< "$output")" = "false" ]
+  [ "$(jq -r .error <<< "$output")" = "not configured" ]
+}
+
+@test "bp_json: rules unreadable and no classic → unknown (null), never 'not configured'" {
+  run _bp "" ""
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+  [ "$(jq -r .error <<< "$output")" = "unreadable" ]
+}
+
+@test "bp_json: rules unreadable but classic present → configured from classic" {
+  run _bp "$CLASSIC" ""
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .sources <<< "$output")" = '["classic"]' ]
+  [ "$(jq -c .rules_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp_json: classic read error + no rules → unknown, never 'not configured'" {
+  run _ha "health_branch_protection_json '' '[]' error"
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp_json: malformed classic body + empty rules → unknown, never 'not configured'" {
+  run _ha "health_branch_protection_json '<html>oops' '[]'"
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp_json: classic read error + rules present → configured but classic_unreadable" {
+  run _ha "health_branch_protection_json '' '$RULES_ORG' error"
+  [ "$(jq -c .configured <<< "$output")" = "true" ]
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+}
+
+@test "bp read: a classic 403 is unreadable, not 'not configured'" {
+  GH_RC=1 GH_STDOUT='[]' GH_STDERR='gh: Forbidden (HTTP 403)' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha main"
+  [ "$(jq -c .classic_unreadable <<< "$output")" = "true" ]
+  [ "$(jq -c .configured <<< "$output")" != "false" ]
+}
+
+@test "bp_json: a non-array rules body is treated as unreadable" {
+  run _bp "" '{"message":"Not Found"}'
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+}
+
+@test "bp_missing: only a confirmed-absent protection scores as missing" {
+  run _ha "health_branch_protection_missing '{\"configured\":false,\"error\":\"not configured\"}'"
+  [ "$output" = "true" ]
+  run _ha "health_branch_protection_missing '{\"configured\":null,\"error\":\"unreadable\"}'"
+  [ "$output" = "false" ]
+  run _ha "health_branch_protection_missing '{\"configured\":true}'"
+  [ "$output" = "false" ]
+}
+
+@test "bp read: reads classic protection and effective rules of the named branch" {
+  GH_STDOUT='[]' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha trunk"
+  [ "$status" -eq 0 ]
+  grep -q 'repos/combsmith/alpha/branches/trunk/protection' "$GH_LOG"
+  grep -q 'repos/combsmith/alpha/rules/branches/trunk' "$GH_LOG"
+  [ "$(jq -c .configured <<< "$output")" = "false" ]
+}
+
+@test "bp read: a slash in the branch name is percent-encoded in both endpoint paths" {
+  GH_STDOUT='[]' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha release/v1"
+  [ "$status" -eq 0 ]
+  grep -q 'repos/combsmith/alpha/branches/release%2Fv1/protection' "$GH_LOG"
+  grep -q 'repos/combsmith/alpha/rules/branches/release%2Fv1' "$GH_LOG"
+}
+
+@test "bp read: every read failing → unknown, exit 0" {
+  GH_RC=1 GH_STDERR='gh: Server Error (HTTP 500)' run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_branch_protection combsmith/alpha main"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .configured <<< "$output")" = "null" ]
+}

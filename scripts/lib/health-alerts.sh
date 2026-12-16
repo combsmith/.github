@@ -21,6 +21,9 @@
 #   health_dependabot_read_summary   — pure: fleet Dependabot read figures from the report
 #   health_preflight_failure_message — pure: the survey's failure line after a 403 probe
 #   health_survey_status             — pure: the report's `partial` / `errors` fields
+#   health_branch_protection_json    — pure: classic protection + effective rules
+#   health_branch_protection         — two gh calls: read both for one branch
+#   health_branch_protection_missing — pure: `true` only for confirmed-absent protection
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
 
@@ -246,4 +249,103 @@ health_survey_status() {
             repos: $reads}
          else empty end ]) as $errors
     | {partial: (($errors | length) > 0), errors: $errors}'
+}
+
+# ── Branch protection: classic + effective rules (#1720) ────────────────────
+# The survey read classic protection on `main` only, so a default branch
+# protected by an org or repo ruleset was reported "not configured" and scored
+# +5. It now also reads the branch's effective rules
+# (GET /repos/{repo}/rules/branches/{branch}). A rules read that fails while no
+# classic protection is found is UNKNOWN, never "not configured".
+
+# health_branch_protection_json <classic_json> <rules_json>
+#   <classic_json> — the classic protection object, or "" when the read failed
+#                    (404 "Branch not protected" included).
+#   <rules_json>   — the effective-rules array, or "" when the read failed.
+#   <classic_status> — optional: `error` when the classic read failed for any
+#                    reason other than 404; anything else means absent/ok.
+#   Echo (compact) one object:
+#     configured             — true | false | null (unknown)
+#     sources                — subset of ["classic","ruleset"]
+#     required_status_checks — union of classic contexts and ruleset checks
+#     required_reviews       — classic PR reviews or a `pull_request` rule
+#     enforce_admins         — classic `enforce_admins.enabled` (false kept),
+#                              or null when classic is absent
+#     rules_unreadable       — true when the effective-rules read failed, so the
+#                              ruleset requirements shown are incomplete
+#     classic_unreadable     — true when the classic read failed with anything
+#                              other than a confirmed 404 (<classic_status>
+#                              `error`); only confirmed absence may yield
+#                              configured:false
+#     rule_types             — sorted unique ruleset rule types
+#   plus `error` — "not configured" when configured is false, "unreadable"
+#   when it is null.
+health_branch_protection_json() {
+  local classic="${1:-null}" rules="${2:-null}" cstatus="${3:-}"
+  # Classic read outcome: absent (confirmed 404 or no body), error (any other
+  # failure). Default: an empty body is confirmed absence.
+  [[ "$cstatus" == "error" ]] || cstatus=absent
+  # A body that is not JSON (truncated, HTML) is treated as a failed read.
+  # A malformed classic body is an unreadable read, not confirmed absence.
+  jq . >/dev/null 2>&1 <<< "$classic" || { classic=null; cstatus=error; }
+  jq . >/dev/null 2>&1 <<< "$rules" || rules=null
+  jq -cn --argjson c "$classic" --argjson r "$rules" --arg cs "$cstatus" '
+    (if ($c | type) == "object" and ($c | has("message") | not) then $c else null end) as $c
+    | (if ($r | type) == "array" then $r else null end) as $r
+    | (($r // []) | length > 0) as $has_rules
+    | ($c == null and $cs == "error") as $classic_unreadable
+    | ([if $c != null then "classic" else empty end,
+        if $has_rules then "ruleset" else empty end]) as $sources
+    | if ($sources | length) > 0 then
+        {configured: true, sources: $sources,
+         required_status_checks: ((($c.required_status_checks.contexts // [])
+            + [($r // [])[] | select(.type == "required_status_checks")
+               | .parameters.required_status_checks[]?.context])
+            | unique),
+         required_reviews: (($c.required_pull_request_reviews != null)
+            or any(($r // [])[]; .type == "pull_request")),
+         enforce_admins: (($c.enforce_admins) as $e
+            | if ($e | type) == "object" then
+                (if ($e.enabled | type) == "boolean" then $e.enabled else null end)
+              elif ($e | type) == "boolean" then $e
+              else null end),
+         rules_unreadable: ($r == null),
+         classic_unreadable: $classic_unreadable,
+         rule_types: ([($r // [])[].type] | unique)}
+      elif $classic_unreadable then {configured: null, error: "unreadable", classic_unreadable: true}
+      elif ($c == null and $r == null) then {configured: null, error: "unreadable"}
+      elif ($c != null and $r == null) then {configured: null, error: "unreadable"}
+      else {configured: false, error: "not configured"}
+      end'
+}
+
+# health_branch_protection <owner/repo> <branch>
+#   Read the branch's classic protection and effective rules and echo
+#   health_branch_protection_json. Always returns 0.
+health_branch_protection() {
+  local repo="$1" branch="$2" classic="" rules="" cerr cstatus=absent enc
+  # Percent-encode the branch so names with slashes (e.g. release/v1) form a valid path.
+  enc=$(jq -rn --arg b "$branch" '$b | @uri')
+  cerr=$(mktemp)
+  if ! classic=$(gh api "repos/$repo/branches/$enc/protection" 2>"$cerr"); then
+    # Only a confirmed 404 ("Branch not protected") is absence; 403/5xx/other is unknown.
+    if ! grep -qi 'http 404' "$cerr" && ! grep -qi '"status": *"404"' <<< "$classic"; then
+      cstatus=error
+    fi
+    classic=""
+  fi
+  rm -f "$cerr"
+  # --paginate prints one JSON array per page; merge them so rules past page 1 count.
+  rules=$(gh api --paginate "repos/$repo/rules/branches/$enc?per_page=100" 2>/dev/null) || rules=""
+  if [[ -n "$rules" ]]; then
+    rules=$(jq -se 'if all(.[]; type == "array") then add // [] else error("not a rules list") end' <<< "$rules" 2>/dev/null) || rules=""
+  fi
+  health_branch_protection_json "$classic" "$rules" "$cstatus"
+}
+
+# health_branch_protection_missing <bp_json>
+#   Echo `true` only when protection is confirmed absent (configured == false);
+#   an unknown (null) result is not scored as missing.
+health_branch_protection_missing() {
+  printf '%s' "$1" | jq -r '.configured == false'
 }
