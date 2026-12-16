@@ -1065,11 +1065,14 @@ _bodies() { grep '^{' "$CALLS"; }
 # Ring 2 joined the same way: on 2026-12-16 broodly, TalkTerm and
 # google-app-scripts had default setup off, their named stubs merged
 # (broodly#724, TalkTerm#622, google-app-scripts#753) and their default-branch
-# runs reported `CodeQL / CodeQL` (#1762). Later rings join the same way.
+# runs reported `CodeQL / CodeQL` (#1762). Ring 3 (final) joined the same way:
+# on 2026-12-16 bmad-bgreat-suite, ContentTwin and markets had default setup
+# off, their named stubs merged (bmad-bgreat-suite#553, ContentTwin#546,
+# markets#579) and their default-branch runs reported `CodeQL / CodeQL` (#1769).
 @test "CODEQL_REUSABLE_RULESET_REPOS: pinned to the repos confirmed to report CodeQL / CodeQL" {
   run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | LC_ALL=C sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "TalkTerm,broodly,broodminder-data,empower-personal-dashboard,google-app-scripts,incubator,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
+  [ "$output" = "ContentTwin,TalkTerm,bmad-bgreat-suite,broodly,broodminder-data,empower-personal-dashboard,google-app-scripts,incubator,markets,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
 }
 
 @test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {

@@ -114,17 +114,19 @@ deployed() {  # <ref>
 }
 
 # #1766 — ring 3, step 1: bmad-bgreat-suite, ContentTwin and markets become stub
-# consumers so the sweep deploys the stub. Not yet on the reusable ruleset: that
-# is step 2, once their named stubs are merged and report `CodeQL / CodeQL`.
-@test "lib: the ring-3 repos are stub consumers, not yet on the reusable ruleset (#1766)" {
+# consumers so the sweep deploys the stub. #1769 — step 2: on 2026-12-16 their
+# named stubs were merged (bmad-bgreat-suite#553, ContentTwin#546, markets#579)
+# and reported `CodeQL / CodeQL`, so they joined CODEQL_REUSABLE_RULESET_REPOS
+# (ci-standards.md §2), bare or org-qualified.
+@test "lib: the ring-3 repos are stub consumers on the reusable ruleset (#1766, #1769)" {
   run bash -c '
     source "$1"
     for r in bmad-bgreat-suite ContentTwin markets; do
       codeql_uses_org_stub "$r"           || { echo "not a stub consumer: $r"; exit 1; }
       codeql_uses_org_stub "combsmith/$r" || { echo "org-qualified not a stub consumer: $r"; exit 1; }
       codeql_pending_stub "$r"            && { echo "still pending: $r"; exit 1; }
-      codeql_reusable_ruleset "$r"        && { echo "on the reusable ruleset too early: $r"; exit 1; }
-      codeql_reusable_ruleset "combsmith/$r" && { echo "org-qualified on the reusable ruleset too early: $r"; exit 1; }
+      codeql_reusable_ruleset "$r"        || { echo "not on the reusable ruleset: $r"; exit 1; }
+      codeql_reusable_ruleset "combsmith/$r" || { echo "org-qualified not on the reusable ruleset: $r"; exit 1; }
     done
     exit 0
   ' _ "$LIB"
