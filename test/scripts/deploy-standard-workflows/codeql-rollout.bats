@@ -113,6 +113,24 @@ deployed() {  # <ref>
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+# #1766 — ring 3, step 1: bmad-bgreat-suite, ContentTwin and markets become stub
+# consumers so the sweep deploys the stub. Not yet on the reusable ruleset: that
+# is step 2, once their named stubs are merged and report `CodeQL / CodeQL`.
+@test "lib: the ring-3 repos are stub consumers, not yet on the reusable ruleset (#1766)" {
+  run bash -c '
+    source "$1"
+    for r in bmad-bgreat-suite ContentTwin markets; do
+      codeql_uses_org_stub "$r"           || { echo "not a stub consumer: $r"; exit 1; }
+      codeql_uses_org_stub "combsmith/$r" || { echo "org-qualified not a stub consumer: $r"; exit 1; }
+      codeql_pending_stub "$r"            && { echo "still pending: $r"; exit 1; }
+      codeql_reusable_ruleset "$r"        && { echo "on the reusable ruleset too early: $r"; exit 1; }
+      codeql_reusable_ruleset "combsmith/$r" && { echo "org-qualified on the reusable ruleset too early: $r"; exit 1; }
+    done
+    exit 0
+  ' _ "$LIB"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "lib: codeql_uses_org_stub is the list minus the inline meta-repos" {
   run bash -c '
     source "$1"
@@ -120,7 +138,7 @@ deployed() {  # <ref>
     codeql_uses_org_stub incubator       || { echo "incubator"; exit 1; }
     codeql_uses_org_stub .github         && { echo ".github"; exit 1; }
     codeql_uses_org_stub .github-private && { echo ".github-private"; exit 1; }
-    codeql_uses_org_stub markets         && { echo "markets (unlisted)"; exit 1; }
+    codeql_uses_org_stub some-unlisted-repo && { echo "some-unlisted-repo (unlisted)"; exit 1; }
     codeql_uses_org_stub ""              && { echo "empty"; exit 1; }
     codeql_uses_org_stub combsmith/worldchest || { echo "org-qualified"; exit 1; }
     exit 0
@@ -173,6 +191,20 @@ deployed() {  # <ref>
   done
 }
 
+@test "deploy: each ring-3 repo is sent the stub on @codeql/v1-stable (#1766)" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  install_gh_stub
+  local repo
+  for repo in bmad-bgreat-suite ContentTwin markets; do
+    run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
+    [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
+    echo "$output" | grep -qF "$repo/codeql.yml would pin @codeql/v1-stable" \
+      || { echo "$repo: expected @codeql/v1-stable: $output"; return 1; }
+    echo "$output" | grep -qE "Would open PR for $repo .* $WF" \
+      || { echo "$repo: no stub PR: $output"; return 1; }
+  done
+}
+
 @test "deploy: each canary-ring repo gets its own ring channel" {
   GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
   install_gh_stub
@@ -189,9 +221,9 @@ deployed() {  # <ref>
 @test "deploy: an unlisted repo (still on default setup) never gets the stub" {
   GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
   install_gh_stub
-  run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo markets --workflow "$WF"
+  run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo some-unlisted-repo --workflow "$WF"
   [ "$status" -eq 0 ]
-  echo "$output" | grep -qF 'SKIP  markets/codeql.yml'
+  echo "$output" | grep -qF 'SKIP  some-unlisted-repo/codeql.yml'
   run grep -qi 'Would open PR' <<< "$output"
   [ "$status" -eq 1 ]
 }
@@ -407,7 +439,7 @@ jobs:
 }
 
 @test "audit: an unlisted repo's codeql.yml is left to the stray-codeql-workflow check" {
-  audit_stub_pin markets "jobs:
+  audit_stub_pin some-unlisted-repo "jobs:
   codeql:
     uses: combsmith/.github/.github/workflows/codeql-reusable.yml@main"
   [ "$status" -eq 0 ]
@@ -449,7 +481,7 @@ jobs:
   drifted="$(deployed codeql/v1-stable | grep -vE '^[[:space:]]+merge_group:')"
   FIXTURE_B64=$(printf '%s' "$drifted" | base64 | tr -d '\n'); export FIXTURE_B64
   local r want
-  for r in broodminder-data markets; do
+  for r in broodminder-data some-unlisted-repo; do
     run bash -c '
       source "$1" >/dev/null 2>&1
       ORG=combsmith
