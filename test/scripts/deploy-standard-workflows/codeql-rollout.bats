@@ -96,15 +96,17 @@ deployed() {  # <ref>
 }
 
 # #1758 — ring 2, step 1: the default-suite JS/TS repos become stub consumers so
-# the sweep deploys the stub. They join CODEQL_REUSABLE_RULESET_REPOS only after
-# their default-branch stub reports `CodeQL / CodeQL` (ci-standards.md §2).
-@test "lib: the ring-2 repos are stub consumers, not yet on the reusable ruleset (#1758)" {
+# the sweep deploys the stub. #1762 — step 2: on 2026-12-16 their default-branch
+# stubs reported `CodeQL / CodeQL`, so they joined CODEQL_REUSABLE_RULESET_REPOS
+# (ci-standards.md §2), bare or org-qualified.
+@test "lib: the ring-2 repos are stub consumers on the reusable ruleset (#1758, #1762)" {
   run bash -c '
     source "$1"
     for r in broodly TalkTerm google-app-scripts; do
       codeql_uses_org_stub "$r"    || { echo "not a stub consumer: $r"; exit 1; }
       codeql_pending_stub "$r"     && { echo "still pending: $r"; exit 1; }
-      codeql_reusable_ruleset "$r" && { echo "on the reusable ruleset too early: $r"; exit 1; }
+      codeql_reusable_ruleset "$r" || { echo "not on the reusable ruleset: $r"; exit 1; }
+      codeql_reusable_ruleset "combsmith/$r" || { echo "org-qualified not on the reusable ruleset: $r"; exit 1; }
     done
     exit 0
   ' _ "$LIB"
