@@ -235,23 +235,34 @@ jobs:
               UNKNOWN_REPOS=$((UNKNOWN_REPOS + 1))
             fi
 
-            # ── Branch protection status ──
-            BP_ERR_FILE=$(mktemp)
-            if BP_RAW=$(gh api "repos/$FULL_REPO/branches/main/protection" 2>"$BP_ERR_FILE"); then
-              BRANCH_PROTECTION=$(echo "$BP_RAW" | jq -c '{
-                required_status_checks: (.required_status_checks.contexts // []),
-                enforce_admins: .enforce_admins.enabled,
-                required_reviews: (.required_pull_request_reviews != null)
-              }')
+            # ── Branch protection status (#1720) ──
+            # Classic protection AND effective rules (rulesets) on the repo's
+            # default branch; `configured` is null when unreadable, never false.
+            # If default branch lookup fails, mark branch protection as unreadable
+            # instead of silently defaulting to 'main' (#1720, #2521).
+            if DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>/dev/null); then
+              BRANCH_PROTECTION=$(health_branch_protection "$FULL_REPO" "$DEFAULT_BRANCH" \
+                | jq -c --arg b "$DEFAULT_BRANCH" '. + {branch: $b}')
             else
-              BRANCH_PROTECTION='{"error":"not configured"}'
-              # A 404 means "not configured"; any other failure is an unreadable
-              # read and must mark the survey partial (#1719).
-              if ! grep -q 'HTTP 404' "$BP_ERR_FILE"; then
-                READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
-              fi
+              BRANCH_PROTECTION='{"configured":null,"error":"unreadable","branch":null}'
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
             fi
-            rm -f "$BP_ERR_FILE"
+            if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.configured')" = "null" ]; then
+              # Unreadable protection marks the survey partial (#1719).
+              [ "$(echo "$READ_ERRORS" | jq -e '.[] | select(. == "branch_protection")' 2>/dev/null)" ] \
+                || READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
+            fi
+
+            # Confirmed classic protection with a failed rules read is partial.
+            if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.rules_unreadable // false')" = "true" ]; then
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection_rules"]')
+            fi
+
+            # Classic read failed with other than a 404: partial, even when rules
+            # establish protection (the classic requirements are missing).
+            if [ "$(echo "$BRANCH_PROTECTION" | jq -r '.classic_unreadable // false')" = "true" ]; then
+              READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection_classic"]')
+            fi
 
             # ── Workflow inventory ──
             if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
@@ -268,8 +279,7 @@ jobs:
             fi
 
             # ── Finding score (weighted) ──
-            NO_BRANCH_PROTECTION=false
-            echo "$BRANCH_PROTECTION" | jq -e '.error' >/dev/null 2>&1 && NO_BRANCH_PROTECTION=true
+            NO_BRANCH_PROTECTION=$(health_branch_protection_missing "$BRANCH_PROTECTION")
             FINDINGS=$(health_findings_score "$FAILED_COUNT" "$SECURITY" "$STALE_COUNT" "$NO_BRANCH_PROTECTION")
 
             # ── Append to report ──
@@ -475,6 +485,10 @@ jobs:
               `${{ github.repository }}` about the health-survey telemetry gap (which counts, how
               many repos, likely cause), deduplicated against existing open issues. That repo's
               `finding_score` excludes the unknown counts, so it is a lower bound.
+            - **Branch protection** (`branch_protection` per repo) covers the default branch's classic
+              protection AND its effective rules (org/repo rulesets): `sources` names which apply.
+              Only `configured: false` means unprotected; `configured: null` means the rules read
+              failed (unknown) — never report it as missing protection.
 
             ## Phase 1: Load and Understand
 
