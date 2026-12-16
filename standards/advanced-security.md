@@ -28,22 +28,24 @@ toggling the legacy per-repo `security_and_analysis` flags one repo at a time
 and *not* via the deprecated `POST /orgs/{org}/{security_product}/{enablement}`
 (`enable_all`) endpoint.
 
-The org standard is the built-in **"GitHub recommended"** global configuration,
-which enables the full suite. As of this writing it is configuration **id 17**
-(`target_type: global`); always resolve the current id by name rather than
-hardcoding it:
+The org standard is the **Org Custom Config** code security configuration
+(`target_type: organization`, currently **id 280881**), which enables the same
+full suite as the built-in "GitHub recommended" global configuration plus
+`code_scanning_options.allow_advanced: true` (see
+[CodeQL advanced-setup repos](#codeql-advanced-setup-repos)). Always resolve the
+current id by name rather than hardcoding it:
 
 ```bash
-# Resolve the "GitHub recommended" configuration id
+# Resolve the "Org Custom Config" configuration id
 gh api orgs/combsmith/code-security/configurations \
-  -q '.[] | select(.name=="GitHub recommended") | .id'
+  -q '.[] | select(.name=="Org Custom Config") | .id'
 ```
 
 Two actions make it the org standard:
 
 ```bash
 CONFIG_ID=$(gh api orgs/combsmith/code-security/configurations \
-  -q '.[] | select(.name=="GitHub recommended") | .id')
+  -q '.[] | select(.name=="Org Custom Config") | .id')
 
 # 1. Attach the configuration to ALL existing repositories (async)
 gh api --method POST \
@@ -65,7 +67,7 @@ assume completion from a `200`/`{}` response.
 
 ## What the Configuration Enables
 
-The "GitHub recommended" configuration turns on the full GHAS suite:
+The Org Custom Config turns on the full GHAS suite:
 
 | Product | Field in configuration | Standard value |
 |---------|------------------------|----------------|
@@ -306,7 +308,7 @@ Avoid for canary testing:
 
 The weekly audit MUST confirm, for every repo:
 
-1. The "GitHub recommended" configuration is attached with status `enforced`
+1. The Org Custom Config is attached with status `enforced`
    (verification step 1). A repo in `scripts/lib/codeql-advanced.sh` has no
    separate configuration; its attached configuration must allow advanced setup
    (`code_scanning_options.allow_advanced`, audit finding
