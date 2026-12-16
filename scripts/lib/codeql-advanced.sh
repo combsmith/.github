@@ -68,6 +68,11 @@
 #                    — ring 2: the `default`-suite repos with JS/TS (#1758).
 #                      Listed so the sweep deploys the stub; not yet in
 #                      CODEQL_REUSABLE_RULESET_REPOS (see below).
+#   bmad-bgreat-suite, ContentTwin, markets
+#                    — ring 3 (final): the remaining repos (#1766). Listed so
+#                      the sweep deploys the stub; not yet in
+#                      CODEQL_REUSABLE_RULESET_REPOS. The `*-ghsa-*` advisory
+#                      forks and the `software-factory*` repos are out of scope.
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -79,6 +84,9 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "broodly"
   "TalkTerm"
   "google-app-scripts"
+  "bmad-bgreat-suite"
+  "ContentTwin"
+  "markets"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
