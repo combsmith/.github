@@ -145,9 +145,11 @@ setup. There is no drift-check workflow. This answers the open question in the
 
 > **Operator note — after re-applying or re-attaching Org Custom Config
 > org-wide:** re-run the per-repo `not-configured` switch below (steps 1–3) for
-> every repo in `CODEQL_ADVANCED_EXCEPTIONS`, and confirm each reports
-> `not-configured`. Until that is done, `CodeQL / CodeQL` fails and blocks
-> merges in the stub repos.
+> every repo in `CODEQL_ADVANCED_EXCEPTIONS` **and** every repo whose
+> registration PR is still open (bootstrap switches default setup off before
+> that PR merges, so a pending repo is not yet in the list), and confirm each
+> reports `not-configured`. Until that is done, `CodeQL / CodeQL` fails and
+> blocks merges in the stub repos.
 
 Per listed repo (needs repo admin):
 
