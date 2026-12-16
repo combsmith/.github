@@ -83,12 +83,14 @@ Code scanning default setup auto-detects supported languages per repo
 (`actions`, `javascript-typescript`, `python`, `go`, etc.). Repos with no
 CodeQL-supported language still receive `actions` scanning.
 
-The configuration keeps `code_scanning_default_setup: enabled` while the CodeQL
-standard rolls out. The org standard is now the `codeql.yml` stub with default
-setup switched off per repo
+The configuration keeps `code_scanning_default_setup: enabled`. This is a
+standing decision, not a rollout stopgap (maintainer decision of 2026-12-16,
+issue #1774; all rings are cut over: #1752, #1762, #1769). The CodeQL standard
+is the `codeql.yml` stub with default setup switched off per repo
 ([ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1690).
-Until a repo's ring is cut over, default setup is its interim floor, and
-`allow_advanced: true` (below) lets the per-repo switch stick.
+`allow_advanced: true` (below) lets that per-repo switch stick, and the org
+rulesets keep the advanced-setup repos on advanced setup. See
+[Coexisting with the enforced configuration](#codeql-advanced-setup-repos).
 
 ---
 
@@ -120,6 +122,30 @@ returns for new repos), which is attached `enforced` with
 a per-repo switch of default setup to `not-configured` sticks, and that switch
 is all a listed repo needs. A configuration without `allow_advanced` does not
 let default setup stay off, so a listed repo must never be moved to one.
+
+**Decision: default setup stays on in the org configuration (#1774).** Org
+Custom Config (id 280881, the default for new repos, attached `enforced` with
+`allow_advanced: true`) keeps `code_scanning_default_setup: enabled`. The org
+rulesets, not the configuration, keep the advanced-setup repos on advanced
+setup. There is no drift-check workflow. This answers the open question in the
+[#1747 ADR](../docs/initiatives/codeql-reusable-default-adr.md).
+
+- **Coverage.** Default setup is the only CodeQL scanning for the
+  `software-factory*` repos. New repos are scanned from creation until
+  bootstrap switches default setup off (#1701).
+- **Fail-closed enforcement.** If default setup comes back on in a stub repo
+  (for example after Org Custom Config is re-applied or re-attached
+  org-wide), GitHub rejects the stub's SARIF upload, and the required
+  `CodeQL / CodeQL` check from the `code-quality-codeql-reusable` ruleset
+  turns red. Merges block until default setup is switched off again. The
+  `code-quality` ruleset's `code_scanning` rule (CodeQL results required;
+  medium-or-higher alerts block) covers the other in-scope repos.
+
+> **Operator note — after re-applying or re-attaching Org Custom Config
+> org-wide:** re-run the per-repo `not-configured` switch below (steps 1–3) for
+> every repo in `CODEQL_ADVANCED_EXCEPTIONS`, and confirm each reports
+> `not-configured`. Until that is done, `CodeQL / CodeQL` fails and blocks
+> merges in the stub repos.
 
 Per listed repo (needs repo admin):
 
