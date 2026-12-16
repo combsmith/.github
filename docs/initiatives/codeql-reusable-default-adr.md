@@ -73,5 +73,6 @@ Its evidence is in
 - Each cutover still needs a repo-admin action (default setup `not-configured`)
   and an org-owner ruleset run (`apply-rulesets.sh --org`).
 - The org default code-security configuration keeps
-  `code_scanning_default_setup: enabled` during the rollout. Changing it is a
-  follow-up once the last ring is cut over.
+  `code_scanning_default_setup: enabled`. This is a standing decision per issue
+  #1774: the rulesets, not the configuration, enforce advanced setup on
+  advanced-setup repos, so default setup stays on org-wide.
