@@ -23,7 +23,7 @@ these rulesets are enforced.
 | [`code-quality-codeql-reusable.json`](code-quality-codeql-reusable.json) | `code-quality-codeql-reusable` | `~DEFAULT_BRANCH` | `code-quality` with `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow. **Replaces** `code-quality` on the repos in `CODEQL_REUSABLE_RULESET_REPOS` (see [below](#codeql-reusable-variant-1706)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
-| [`instruction-hygiene.json`](instruction-hygiene.json) | `instruction-hygiene` | `~DEFAULT_BRANCH` | Required **workflow** `combsmith/.github` `.github/workflows/instruction-hygiene.yml` (the agent instruction-file check, #1736). Ships with `enforcement: evaluate` (see [below](#instruction-hygiene-ruleset-1736)) |
+| [`instruction-hygiene.json`](instruction-hygiene.json) | `instruction-hygiene` | `~DEFAULT_BRANCH` | Required **workflow** `combsmith/.github` `.github/workflows/instruction-hygiene.yml` (the agent instruction-file check, #1736). `enforcement: active`; the caller runs in `mode: warn` (see [below](#instruction-hygiene-ruleset-1736)) |
 
 The one repo-level ruleset the applier still manages is **`repo-required-checks`**. It
 is not a file here, because it is built per repo from that repo's
@@ -145,11 +145,31 @@ here, this one included), and converges a live copy with a PUT by id:
 `GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org instruction-hygiene`
 (add `--dry-run` first to preview without writing).
 
-It ships with `enforcement: evaluate`. The API accepted `evaluate` on this Team org
-when checked on 2026-12-14. After applying it, open a pull request in another covered
-repository. Then check that the evaluate results show up in the
-org's rule insights before relying on them. Switching to `active` (and the
-caller to `mode: enforce`) is a separate maintainer decision.
+It is `enforcement: active` (#1765). Do not use `evaluate` for a `workflows` rule on
+this Team org. What we found on 2026-12-16:
+
+- **`evaluate` gives no signal.** The API accepts it, but the ruleset never ran its
+  required workflow. A push to `combsmith/.github-private#2856` started 15
+  `pull_request` runs and no instruction-hygiene run.
+- **The org rule insights are Enterprise-only.** `GET orgs/combsmith/rulesets/rule-suites`
+  returns 403. The per-repository endpoint
+  (`GET repos/combsmith/<repo>/rulesets/rule-suites`) works on public repositories.
+- **`active` works.** A pilot in `active` mode, narrowed to `repo-template`, ran the
+  caller on a pull request (`repo-template#288`, run `49707171700`). The caller called
+  `combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main` and
+  passed. The ruleset was then widened to `~ALL` with the exclusions below.
+
+To roll it out again, or to roll out another `workflows` rule, use this order:
+
+1. Apply it `active`, with `conditions.repository_name.include` narrowed to one pilot
+   repository.
+2. Open a pull request in the pilot repository. Confirm the required workflow runs
+   on it (in the pull request checks, or the per-repository `rule-suites` endpoint on
+   a public repository).
+3. Widen `include` back to `["~ALL"]` and apply again.
+
+The caller stays in `mode: warn`, so the check reports findings without failing.
+Switching the caller to `mode: enforce` is a separate maintainer decision.
 
 Coverage on 2026-12-15 (16 public and 6 private repositories):
 

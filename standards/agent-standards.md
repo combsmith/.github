@@ -164,8 +164,8 @@ generic AgentShield scanner:
 required `CLAUDE.md` to mention `AGENTS.md` somewhere. The new pointer rule
 is stricter: the file must contain the pointer and nothing else.
 `instruction-hygiene` rolls out as **warning-only** first, because several
-existing files are over the error line today. An org ruleset makes it a
-required check once the conversions land. See epic #1733.
+existing files are over the error line today. An org ruleset already runs it
+on every repository in `mode: warn` (see below). See epic #1733.
 
 ### Instruction hygiene ruleset
 
@@ -181,17 +181,22 @@ repository, so no repository can opt out (#1736):
   `software-factory-control-room` and `software-factory-canary` (converted by
   the software-factory orchestrator), empty repositories such as
   `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.
-- **Enforcement:** `evaluate`. It reports results without blocking merges.
+- **Enforcement:** `active`, so the caller runs on every pull request to a
+  covered repository. The caller stays in `mode: warn`, so findings show as
+  warnings and do not block merges. `evaluate` is not used: on this Team org
+  it never ran the required workflow, and the org rule insights that would
+  show its results are Enterprise-only (#1765).
 
 **How to change it.** The source of truth is
 [`rulesets/instruction-hygiene.json`](rulesets/instruction-hygiene.json).
 Edit the JSON in a pull request. After it merges, an org owner applies it
 with `bash scripts/apply-rulesets.sh --org instruction-hygiene`. The first
 apply, the `gh api` command, and the coverage list are in the
-[rulesets README](rulesets/README.md#instruction-hygiene-ruleset-1736). Two
-steps are separate maintainer decisions, made after the evaluate results
-are clean: switching `enforcement` to `active`, and switching the caller to
-`mode: enforce`. To add or remove an exclusion, edit
+[rulesets README](rulesets/README.md#instruction-hygiene-ruleset-1736).
+To roll it out again, apply it `active` on one pilot repository, confirm a
+pull request there runs the caller, then widen it to every repository.
+Switching the caller to `mode: enforce` is a separate maintainer decision.
+To add or remove an exclusion, edit
 `conditions.repository_name.exclude`. A new exclusion needs a reason in the
 pull request.
 
