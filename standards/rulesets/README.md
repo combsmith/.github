@@ -168,7 +168,9 @@ To roll it out again, or to roll out another `workflows` rule, use this order:
    a public repository).
 3. Widen `include` back to `["~ALL"]` and apply again.
 
-The caller stays in `mode: warn`, so the check reports findings without failing.
+The caller stays in `mode: warn`: size-limit findings are warnings and do not block a
+merge, but a missing `AGENTS.md` or an invalid `CLAUDE.md` / `GEMINI.md` pointer still
+fails the check in both modes, and so blocks the merge.
 Switching the caller to `mode: enforce` is a separate maintainer decision.
 
 Coverage on 2026-12-15 (16 public and 6 private repositories):
