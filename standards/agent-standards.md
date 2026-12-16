@@ -182,8 +182,9 @@ repository, so no repository can opt out (#1736):
   the software-factory orchestrator), empty repositories such as
   `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.
 - **Enforcement:** `active`, so the caller runs on every pull request to a
-  covered repository. The caller stays in `mode: warn`, so findings show as
-  warnings and do not block merges. `evaluate` is not used: on this Team org
+  covered repository. The caller stays in `mode: warn`, so size-limit findings
+  show as warnings and do not block merges. Pointer and missing-`AGENTS.md`
+  findings still fail the check in both modes, so they block merges. `evaluate` is not used: on this Team org
   it never ran the required workflow, and the org rule insights that would
   show its results are Enterprise-only (#1765).
 
