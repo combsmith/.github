@@ -64,6 +64,10 @@
 #                    — ring 1 of the rollout: the repos already on the
 #                      security-extended suite (#1696). broodminder-data ran
 #                      the pilot (broodminder-data#272).
+#   broodly, TalkTerm, google-app-scripts
+#                    — ring 2: the `default`-suite repos with JS/TS (#1758).
+#                      Listed so the sweep deploys the stub; not yet in
+#                      CODEQL_REUSABLE_RULESET_REPOS (see below).
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -72,6 +76,9 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "repo-template"
   "incubator"
   "empower-personal-dashboard"
+  "broodly"
+  "TalkTerm"
+  "google-app-scripts"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
