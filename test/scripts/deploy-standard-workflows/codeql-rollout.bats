@@ -95,6 +95,22 @@ deployed() {  # <ref>
   [ "$status" -eq 0 ]
 }
 
+# #1758 — ring 2, step 1: the default-suite JS/TS repos become stub consumers so
+# the sweep deploys the stub. They join CODEQL_REUSABLE_RULESET_REPOS only after
+# their default-branch stub reports `CodeQL / CodeQL` (ci-standards.md §2).
+@test "lib: the ring-2 repos are stub consumers, not yet on the reusable ruleset (#1758)" {
+  run bash -c '
+    source "$1"
+    for r in broodly TalkTerm google-app-scripts; do
+      codeql_uses_org_stub "$r"    || { echo "not a stub consumer: $r"; exit 1; }
+      codeql_pending_stub "$r"     && { echo "still pending: $r"; exit 1; }
+      codeql_reusable_ruleset "$r" && { echo "on the reusable ruleset too early: $r"; exit 1; }
+    done
+    exit 0
+  ' _ "$LIB"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "lib: codeql_uses_org_stub is the list minus the inline meta-repos" {
   run bash -c '
     source "$1"
@@ -138,6 +154,20 @@ deployed() {  # <ref>
     echo "$output" | grep -qF 'SKIP  broodminder-data/codeql.yml' || { echo "$output"; return 1; }
     run grep -qi 'Would open PR' <<< "$output"
     [ "$status" -eq 1 ] || { echo "state '$st' was targeted"; return 1; }
+  done
+}
+
+@test "deploy: each ring-2 repo is sent the stub on @codeql/v1-stable (#1758)" {
+  GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
+  install_gh_stub
+  local repo
+  for repo in broodly TalkTerm google-app-scripts; do
+    run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
+    [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
+    echo "$output" | grep -qF "$repo/codeql.yml would pin @codeql/v1-stable" \
+      || { echo "$repo: expected @codeql/v1-stable: $output"; return 1; }
+    echo "$output" | grep -qE "Would open PR for $repo .* $WF" \
+      || { echo "$repo: no stub PR: $output"; return 1; }
   done
 }
 
