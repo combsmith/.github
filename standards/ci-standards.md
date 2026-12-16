@@ -699,7 +699,7 @@ setup on as the interim floor until its ring is cut over.
 | Ring | Repos | Status |
 |---|---|---|
 | 1 | The repos already on `extended`: `worldchest`, `broodminder-data` (pilot), `repo-template`, `incubator`, `empower-personal-dashboard` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1696). `broodminder-data` moves to `code-quality-codeql-reusable` first (#1690); the others follow it, each once `CodeQL / CodeQL` is confirmed on a live PR there. **Sequencing note:** Land the named stub on the default branch first (the standards sweep opens it). Only then add the repo here and apply the rulesets. Applying the variant earlier blocks every other open PR in the repo (broodminder-data on 2026-12-15: #283 sat BLOCKED until the stub sync #281 merged). On 2026-12-15 all four others passed the stub check: their default-branch stubs name the caller job `CodeQL` and report `CodeQL / CodeQL`. All five are in `CODEQL_REUSABLE_RULESET_REPOS` (#1752). Each repo moves onto the variant once an org owner applies the rulesets (step 2 of "Adopting the reusable" below) and `CodeQL / CodeQL` is confirmed required on a live PR there |
-| 2 | The `default` repos with JS/TS: `broodly`, `TalkTerm`, `google-app-scripts` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1758), so the standards sweep deploys the stub. Baseline on 2026-12-15: default setup `configured` with the `default` suite and 0 open CodeQL alerts in each. Expect new `security-extended` alerts (see above). Per the ring-1 sequencing note, none is in `CODEQL_REUSABLE_RULESET_REPOS` yet: each joins it once its default-branch stub reports `CodeQL / CodeQL` |
+| 2 | The `default` repos with JS/TS: `broodly`, `TalkTerm`, `google-app-scripts` | Listed in `CODEQL_ADVANCED_EXCEPTIONS` (#1758), so the standards sweep deploys the stub. Baseline on 2026-12-15: default setup `configured` with the `default` suite and 0 open CodeQL alerts in each. Expect new `security-extended` alerts (see above). On 2026-12-16 all three met the ring-1 sequencing note: default setup `not-configured`, the named stub merged (broodly#724, TalkTerm#622, google-app-scripts#753), and the default-branch run reports `CodeQL / CodeQL`. All three are in `CODEQL_REUSABLE_RULESET_REPOS` (#1762). New `security-extended` alerts after the cut-over: `broodly` 0; `TalkTerm` 1 (a false positive in an e2e test); `google-app-scripts` 11 (nine `js/insecure-temporary-file` in tests, being fixed in google-app-scripts#754, and two `actions/untrusted-checkout/medium` in `ci.yml` awaiting a maintainer disposition). Each repo moves onto the variant once an org owner applies the rulesets and `CodeQL / CodeQL` is confirmed required on a live PR there |
 | 3 | Every other repo | After ring 2 |
 
 New repos start cut over: they inherit the stub from `repo-template`, and
@@ -857,7 +857,8 @@ its name and that one required context. Its `code_scanning` rule (tool `CodeQL`)
 the same. The adopting repos are listed once, in `CODEQL_REUSABLE_RULESET_REPOS` in
 [`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). Its first
 entry is `broodminder-data`, the pilot (#1690). The rest of ring 1 (`worldchest`,
-`incubator`, `empower-personal-dashboard`, `repo-template`) followed (#1752).
+`incubator`, `empower-personal-dashboard`, `repo-template`) followed (#1752), then
+ring 2 (`broodly`, `TalkTerm`, `google-app-scripts`, #1762).
 Every entry must also be a stub consumer. `scripts/apply-rulesets.sh`
 reads it, so no repo gets both rulesets:
 
@@ -898,7 +899,9 @@ is reported and is listed as required. Only then move the next repo in the ring.
 `not-configured`, stub merged), so it needs only steps 1 and 2 and the live-PR
 check. The same holds for the rest of ring 1 (`worldchest`, `incubator`,
 `empower-personal-dashboard`, `repo-template`). On 2026-12-15 each had default
-setup `not-configured` and a merged named stub (#1752). The `broodminder-data`
+setup `not-configured` and a merged named stub (#1752). So does ring 2
+(`broodly`, `TalkTerm`, `google-app-scripts`): on 2026-12-16 each had default
+setup `not-configured` and a merged named stub (#1762). The `broodminder-data`
 stub was moved to `@codeql/v1-stable` on 2026-12-15 (broodminder-data#281), and
 `codeql/v1-stable` is v1.1.0. To back a repo out, keep a merge path and the scanning gate
 the whole way (removing the stub first would leave the removal PR without the
