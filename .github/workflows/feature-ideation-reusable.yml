@@ -167,10 +167,14 @@ jobs:
       pull-requests: read
       discussions: read
       actions: read
+    outputs:
+      # 'true' only on a scheduled run whose project_context is still the seed
+      # placeholder (#1721); `analyze`, and with it `publish`, are skipped.
+      skip_placeholder: ${{ steps.context.outputs.skip }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Checkout calling repository
+      - name: "Checkout calling repository (first: the tooling checkout below must not be cleaned away)"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -184,10 +188,47 @@ jobs:
           path: .feature-ideation-tooling
           fetch-depth: 1
 
+      # Placeholder schedule skip (#1721). The caller stub ships with a
+      # `TODO: Replace this…` project_context that each repo replaces at
+      # bootstrap; repo-template keeps it on purpose. A scheduled run on it
+      # would only fail at analyze's validate step, so it skips instead: a
+      # notice, no model, a green run. A manual dispatch is not skipped and
+      # still fails fast there, so the person who started it sees why.
+      # The verdict is the pure `fi_placeholder_skip` (lib/placeholder-skip.sh);
+      # this step only reads it and emits the output and notice.
+      # Tests: test/workflows/feature-ideation/placeholder-schedule-skip.bats
+      # and placeholder-skip.bats.
+      - name: Check project_context is customised (scheduled runs skip)
+        id: context
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PROJECT_CONTEXT: ${{ inputs.project_context }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source .feature-ideation-tooling/.github/scripts/feature-ideation/lib/placeholder-skip.sh
+          skip="$(fi_placeholder_skip "$EVENT_NAME" "$PROJECT_CONTEXT")"
+          if [ "$skip" = "true" ]; then
+            echo "::notice title=Feature ideation skipped::Scheduled run skipped:" \
+              "project_context in .github/workflows/feature-ideation.yml is still the template placeholder." \
+              "Replace it with a 3-5 sentence description of the project to enable weekly ideation."
+            {
+              echo "## ⏭️ Feature ideation skipped — project_context not customised"
+              echo ""
+              echo "This scheduled run did nothing: the \`project_context\` in"
+              echo "\`.github/workflows/feature-ideation.yml\` is still the template"
+              echo "placeholder. Replace the TODO block with a 3-5 sentence description"
+              echo "of the project, its target users, and the competitive landscape."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
+
       - name: Install Python jsonschema
+        if: steps.context.outputs.skip != 'true'
         run: 'pip install --quiet --require-hashes --only-binary :all: -r .feature-ideation-tooling/scripts/feature-ideation-requirements.txt'
 
       - name: Collect project signals
+        if: steps.context.outputs.skip != 'true'
         env:
           REPO: ${{ github.repository }}
           SIGNALS_OUTPUT: ${{ runner.temp }}/signals.json
@@ -196,6 +237,7 @@ jobs:
           bash .feature-ideation-tooling/.github/scripts/feature-ideation/collect-signals.sh
 
       - name: Validate signals.json against schema
+        if: steps.context.outputs.skip != 'true'
         run: |
           set -euo pipefail
           python3 .feature-ideation-tooling/.github/scripts/feature-ideation/validate-signals.py \
@@ -203,6 +245,7 @@ jobs:
             .feature-ideation-tooling/.github/schemas/signals.schema.json
 
       - name: Upload signals artifact
+        if: steps.context.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signals
@@ -218,8 +261,9 @@ jobs:
     # AGENTS_PAUSED (#1295): the model call is in this job. With the fleet
     # paused it is skipped (neutral, not red) and `fleet-paused` below reports
     # why. Keep the gate as the FIRST term, followed only by `&&` terms, so
-    # nothing after it can bypass the pause.
-    if: vars.AGENTS_PAUSED != 'true'
+    # nothing after it can bypass the pause. The second term skips a scheduled
+    # run on the placeholder project_context (#1721; see gather-signals).
+    if: vars.AGENTS_PAUSED != 'true' && needs.gather-signals.outputs.skip_placeholder != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout_minutes }}
     # Read-only on purpose (#1389). The model in this job runs Bash, and every
@@ -260,6 +304,8 @@ jobs:
         # Fail fast if an adopter copied the caller stub without replacing
         # the placeholder. Without this, runs would burn cost producing
         # generic Discussions about an uncustomised placeholder project.
+        # Scheduled runs on the placeholder never reach this step: gather-signals
+        # skips them cleanly (#1721). Manual dispatches still fail here.
         env:
           PROJECT_CONTEXT: ${{ inputs.project_context }}
         run: |
@@ -912,6 +958,7 @@ jobs:
     name: Publish Discussion Mutations
     needs: [analyze]
     # AGENTS_PAUSED (#1295): skipped with analyze; there is nothing to publish.
+    # Likewise skipped with analyze on a placeholder schedule run (#1721).
     if: vars.AGENTS_PAUSED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
