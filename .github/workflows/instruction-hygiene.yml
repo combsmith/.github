@@ -19,9 +19,11 @@ name: instruction-hygiene
 # that is path-skipped never reports and blocks the merge forever; the check
 # itself costs seconds.
 #
-# `mode: warn` reports the size limits as warnings during the rollout; pointer
-# and missing-AGENTS.md findings fail in both modes. Switching to `enforce` is a
-# separate maintainer decision.
+# `mode: enforce` (maintainer decision 2026-12-17, #1781): every finding fails
+# the check and blocks the merge — a missing AGENTS.md, an invalid CLAUDE.md /
+# GEMINI.md pointer, and a file at or above its size error line (AGENTS.md
+# 32 KB, .github/copilot-instructions.md 4 KB). A size at or above the warn line
+# only warns.
 
 on:
   pull_request:
@@ -40,4 +42,4 @@ jobs:
       contents: read
     uses: combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main  # NOSONAR(githubactions:S7637) first-party ref; absolute because the ruleset runs this in other repos
     with:
-      mode: warn
+      mode: enforce

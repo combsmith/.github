@@ -34,12 +34,12 @@ DOTGITHUB_REPO_ID=1193782397
   [ "$output" = "0" ]
 }
 
-@test "caller: calls the instruction-hygiene reusable with mode: warn" {
+@test "caller: calls the instruction-hygiene reusable with mode: enforce (#1781)" {
   run yq -r '.jobs[].uses' "$CALLER"
   [ "$status" -eq 0 ]
   [ "$output" = "combsmith/.github/.github/workflows/instruction-hygiene-reusable.yml@main" ]
   run yq -r '.jobs[].with.mode' "$CALLER"
-  [ "$output" = "warn" ]
+  [ "$output" = "enforce" ]
 }
 
 @test "caller: one job, no secrets, read-only" {
