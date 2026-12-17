@@ -23,7 +23,7 @@ these rulesets are enforced.
 | [`code-quality-codeql-reusable.json`](code-quality-codeql-reusable.json) | `code-quality-codeql-reusable` | `~DEFAULT_BRANCH` | `code-quality` with `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow. **Replaces** `code-quality` on the repos in `CODEQL_REUSABLE_RULESET_REPOS` (see [below](#codeql-reusable-variant-1706)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
-| [`instruction-hygiene.json`](instruction-hygiene.json) | `instruction-hygiene` | `~DEFAULT_BRANCH` | Required **workflow** `combsmith/.github` `.github/workflows/instruction-hygiene.yml` (the agent instruction-file check, #1736). `enforcement: active`; the caller runs in `mode: warn` (see [below](#instruction-hygiene-ruleset-1736)) |
+| [`instruction-hygiene.json`](instruction-hygiene.json) | `instruction-hygiene` | `~DEFAULT_BRANCH` | Required **workflow** `combsmith/.github` `.github/workflows/instruction-hygiene.yml` (the agent instruction-file check, #1736). `enforcement: active`; the caller runs in `mode: enforce` (see [below](#instruction-hygiene-ruleset-1736)) |
 
 The one repo-level ruleset the applier still manages is **`repo-required-checks`**. It
 is not a file here, because it is built per repo from that repo's
@@ -128,7 +128,7 @@ The adopt order (list, apply, switch default setup off, merge the stub) is in
 runs `.github/workflows/instruction-hygiene.yml` from `combsmith/.github` (repository
 id `1193782397`, ref `refs/heads/main`) on every pull request to a covered
 repository's default branch. No repository carries a copy, so none can opt out. That
-caller calls `instruction-hygiene-reusable.yml` with `mode: warn`. A ruleset can only
+caller calls `instruction-hygiene-reusable.yml` with `mode: enforce`. A ruleset can only
 require a workflow with a `pull_request`, `pull_request_target` or `merge_queue`
 trigger, so the `workflow_call` reusable cannot be required directly. The standard is
 in [`agent-standards.md`](../agent-standards.md#instruction-hygiene-ruleset).
@@ -168,10 +168,11 @@ To roll it out again, or to roll out another `workflows` rule, use this order:
    a public repository).
 3. Widen `include` back to `["~ALL"]` and apply again.
 
-The caller stays in `mode: warn`: size-limit findings are warnings and do not block a
-merge, but a missing `AGENTS.md` or an invalid `CLAUDE.md` / `GEMINI.md` pointer still
-fails the check in both modes, and so blocks the merge.
-Switching the caller to `mode: enforce` is a separate maintainer decision.
+The caller runs in `mode: enforce` (maintainer decision 2026-12-17, #1781): every
+finding, size limits included, fails the check and blocks the merge. That is a missing
+`AGENTS.md`, an invalid `CLAUDE.md` / `GEMINI.md` pointer, or an `AGENTS.md` (32 KB) or
+`.github/copilot-instructions.md` (4 KB) at or above its size error line. A size at or
+above the warn line still only warns.
 
 Coverage on 2026-12-15 (16 public and 6 private repositories):
 
