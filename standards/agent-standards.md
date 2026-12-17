@@ -179,8 +179,7 @@ repository, so no repository can opt out (#1736):
   `mode: enforce`. The ruleset needs the caller because a required workflow must
   have a `pull_request`, `pull_request_target` or `merge_queue` trigger.
 - **Where:** every repository's default branch, except `software-factory`,
-  `software-factory-control-room` and `software-factory-canary` (converted by
-  the software-factory orchestrator), empty repositories such as
+  empty repositories such as
   `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.
 - **Enforcement:** `active`, so the caller runs on every pull request to a
   covered repository. The caller runs in `mode: enforce` (#1781): every

@@ -57,7 +57,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `pr-quality`, `code-quality` | `include: ["~ALL"]`, `exclude`: `FLEET_EXCLUDE` + `*-ghsa-????-????-????` (`code-quality` also excludes the repos in `CODEQL_REUSABLE_RULESET_REPOS`, added by the applier) |
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
-| `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-control-room`, `software-factory-canary`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
+| `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -174,13 +174,11 @@ finding, size limits included, fails the check and blocks the merge. That is a m
 `.github/copilot-instructions.md` (4 KB) at or above its size error line. A size at or
 above the warn line still only warns.
 
-Coverage on 2026-12-15 (16 public and 6 private repositories):
+Coverage on 2026-12-17 (16 public and 6 private repositories):
 
 - **Covered:** the public repositories other than those excluded below.
 - **Excluded:** `software-factory` (outside the standard, like the other org
-  rulesets), `software-factory-control-room` and `software-factory-canary` (the
-  software-factory orchestrator owns them and converts them),
-  `software-factory-canary-moved` (empty), and the 5 private `*-ghsa-*`
+  rulesets), `software-factory-canary-moved` (empty), and the 5 private `*-ghsa-*`
   security-advisory forks (temporary, with the pre-split files). So no private
   repository is covered today.
 
