@@ -163,9 +163,10 @@ generic AgentShield scanner:
 `instruction-hygiene` replaces the old `claude-reference` rule, which only
 required `CLAUDE.md` to mention `AGENTS.md` somewhere. The new pointer rule
 is stricter: the file must contain the pointer and nothing else.
-`instruction-hygiene` rolls out as **warning-only** first, because several
-existing files are over the error line today. An org ruleset already runs it
-on every repository in `mode: warn` (see below). See epic #1733.
+`instruction-hygiene` rolled out as **warning-only** first, while existing
+files were trimmed below the error line. An org ruleset now runs it on every
+repository in `mode: enforce` (see below), so every finding, size limits
+included, fails the check. See epic #1733 and #1781.
 
 ### Instruction hygiene ruleset
 
@@ -175,16 +176,18 @@ repository, so no repository can opt out (#1736):
 - **What it requires:** the workflow `.github/workflows/instruction-hygiene.yml`
   in `combsmith/.github` at `main`. That thin caller runs on `pull_request`
   and `merge_group` and calls `instruction-hygiene-reusable.yml` with
-  `mode: warn`. The ruleset needs the caller because a required workflow must
+  `mode: enforce`. The ruleset needs the caller because a required workflow must
   have a `pull_request`, `pull_request_target` or `merge_queue` trigger.
 - **Where:** every repository's default branch, except `software-factory`,
   `software-factory-control-room` and `software-factory-canary` (converted by
   the software-factory orchestrator), empty repositories such as
   `software-factory-canary-moved`, and the `*-ghsa-*` security-advisory forks.
 - **Enforcement:** `active`, so the caller runs on every pull request to a
-  covered repository. The caller stays in `mode: warn`, so size-limit findings
-  show as warnings and do not block merges. Pointer and missing-`AGENTS.md`
-  findings still fail the check in both modes, so they block merges. `evaluate` is not used: on this Team org
+  covered repository. The caller runs in `mode: enforce` (#1781): every
+  finding, size limits included, fails the check and blocks the merge. That is
+  a missing `AGENTS.md`, an invalid `CLAUDE.md` / `GEMINI.md` pointer, or a
+  file at or above its size error line. A size at or above the warn line still
+  only warns. `evaluate` is not used: on this Team org
   it never ran the required workflow, and the org rule insights that would
   show its results are Enterprise-only (#1765).
 
@@ -196,7 +199,6 @@ apply, the `gh api` command, and the coverage list are in the
 [rulesets README](rulesets/README.md#instruction-hygiene-ruleset-1736).
 To roll it out again, apply it `active` on one pilot repository, confirm a
 pull request there runs the caller, then widen it to every repository.
-Switching the caller to `mode: enforce` is a separate maintainer decision.
 To add or remove an exclusion, edit
 `conditions.repository_name.exclude`. A new exclusion needs a reason in the
 pull request.
