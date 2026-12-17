@@ -15,12 +15,12 @@
 nosonar_gate_select_base() {
   local event="${1:-}" before="${2:-}" before_ok="${3:-false}" head1_ok="${4:-false}"
   local base="HEAD^1"
-  if [ "${event}" = "push" ]; then
-    if [ -z "${before}" ] || [ "${before}" = "0000000000000000000000000000000000000000" ]; then
+  if [[ "${event}" = "push" ]]; then
+    if [[ -z "${before}" ]] || [[ "${before}" = "0000000000000000000000000000000000000000" ]]; then
       printf 'tree|Push has no previous tip; checking the whole tree.\n'
       return 0
     fi
-    if [ "${before_ok}" != "true" ]; then
+    if [[ "${before_ok}" != "true" ]]; then
       # Falling back to HEAD^1 would check only the last commit of the push and
       # could report OK while an earlier commit added a bad marker.
       printf "fail|push 'before' SHA %s is not reachable; cannot check every commit in the pushed range.\n" "${before}"
@@ -30,7 +30,7 @@ nosonar_gate_select_base() {
     printf 'diff|%s\n' "${base}"
     return 0
   fi
-  if [ "${head1_ok}" = "true" ]; then
+  if [[ "${head1_ok}" = "true" ]]; then
     printf 'diff|%s\n' "${base}"
   else
     printf 'tree|No parent commit to diff against; checking the whole tree.\n'
