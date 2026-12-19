@@ -19,7 +19,7 @@ these rulesets are enforced.
 | File | Ruleset | Target | Enforces |
 |------|---------|--------|----------|
 | [`pr-quality.json`](pr-quality.json) | `pr-quality` | `~DEFAULT_BRANCH` | 1 approval, code-owner review, thread resolution, dismiss-stale, last-push approval, squash-only merge, block force-pushes & branch deletion |
-| [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit, nosonar-marker-gate), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
+| [`code-quality.json`](code-quality.json) | `code-quality` | `~DEFAULT_BRANCH` | Required status checks (SonarCloud, CodeQL, agent-shield, dependency-audit, nosonar-marker-gate), each bound to GitHub Actions `15368` ([app bindings](#app-bindings-1793)), and code scanning merge protection: CodeQL, security alerts `medium_or_higher`, alerts `errors` — a floor the applier never lowers ([standard](../github-settings.md#code-scanning-merge-protection-all-repositories)) |
 | [`code-quality-codeql-reusable.json`](code-quality-codeql-reusable.json) | `code-quality-codeql-reusable` | `~DEFAULT_BRANCH` | `code-quality` with `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow. **Replaces** `code-quality` on the repos in `CODEQL_REUSABLE_RULESET_REPOS` (see [below](#codeql-reusable-variant-1706)) |
 | [`release-channel-tags.json`](release-channel-tags.json) | `release-channel-tags` | `refs/tags/**` | Blocks unauthorized **update/deletion** of any tag (protects moving channel pointers + version tags); creation stays free |
 | [`duplicate-decl-gate.json`](duplicate-decl-gate.json) | `duplicate-decl-gate` | `~DEFAULT_BRANCH` | Required status check `duplicate-decl-gate` — the #1485 corruption-class merge backstop. **Targeted** to the reusable-hosting meta-repos only (see below) |
@@ -398,6 +398,39 @@ id="$(GH_TOKEN=<org-owner> gh api orgs/combsmith/rulesets --jq '.[] | select(.na
 rid="$(GH_TOKEN=<org-owner> gh api "repos/combsmith/.github/rulesets?includes_parents=false" --jq '.[] | select(.name == "nosonar-marker-gate" and .source_type == "Repository") | .id')"
 [ -n "$rid" ] && GH_TOKEN=<org-owner> gh api --method DELETE "repos/combsmith/.github/rulesets/$rid"
 ```
+
+### App bindings (#1793)
+
+Every required context in `code-quality.json` and `code-quality-codeql-reusable.json`
+carries `integration_id` `15368` (GitHub Actions), the app whose workflow job is the
+gate. Without it, a context is satisfied by a check run of that name from **any** app.
+GitHub Advanced Security (`57789`) posts `SonarCloud` and `CodeQL` check runs of its
+own (the code-scanning upload), so an unbound context could pass on that run while the
+workflow job fails. On combsmith/broodly#51, `SonarCloud` reported `FAILURE` from
+Actions and `SUCCESS` from GHAS at the same time.
+
+| Context | Ruleset | Bound to |
+|---|---|---|
+| `SonarCloud` | both | `15368` |
+| `CodeQL` | `code-quality` | `15368` |
+| `CodeQL / CodeQL` | `code-quality-codeql-reusable` | `15368` |
+| `agent-shield / AgentShield` | both | `15368` |
+| `dependency-audit / Audit gate` | both | `15368` (#1406) |
+| `nosonar-marker-gate / nosonar-marker-gate` | both | `15368` (#1671) |
+
+A new context gets an `integration_id` too. Before you bind one, read its producer
+from a recent PR in a covered repo:
+
+```bash
+sha="$(gh pr view <PR> --repo combsmith/<repo> --json headRefOid --jq .headRefOid)"
+gh api "repos/combsmith/<repo>/commits/$sha/check-runs?per_page=100" --paginate \
+  --jq '.check_runs[] | "\(.name)\t\(.app.id)\t\(.app.slug)\t\(.conclusion)"' | sort -u
+```
+
+Re-binding a live context changes what can satisfy it. The org-owner apply runs
+`--dry-run` first, then checks `rules/branches` on each covered repo and keeps the
+pre-apply ruleset JSON for rollback. On a repo where the bound app does not report
+the context, the merge is blocked.
 
 For `Secret scan (gitleaks)` + `coverage` (#581), the backfill and the gate are
 `scripts/backfill-ci-quality-jobs.sh`:

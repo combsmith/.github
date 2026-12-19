@@ -289,13 +289,22 @@ _addon() {
 }
 
 @test "org code-quality: a declared app pin on a codified context must be live (no add-on → finding)" {
-  # Org code-quality requires CodeQL unpinned. apply_addon (strict) puts the
-  # declared CodeQL/15368 in the add-on, so a missing add-on is a missing gate.
+  # A live org code-quality that requires CodeQL unpinned (as before #1793 is
+  # applied). apply_addon (strict) puts the declared CodeQL/15368 in the add-on,
+  # so a missing add-on is a missing gate.
+  _rs 900 Organization "$SRC/pr-quality.json"
+  _rs 901 Organization "$SRC/code-quality.json" '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "CodeQL")) |= del(.integration_id)'
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}' > "$TEST_TMP/declared"
+  run _audit
+  grep -qx 'declared-required-check-missing-codeql' <<< "$(_checks "$output")"
+}
+
+@test "org code-quality as codified: CodeQL bound to 15368 covers the same declared pin (#1793)" {
   _rs 900 Organization "$SRC/pr-quality.json"
   _rs 901 Organization "$SRC/code-quality.json"
   printf '%s' '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":15368}]}' > "$TEST_TMP/declared"
   run _audit
-  grep -qx 'declared-required-check-missing-codeql' <<< "$(_checks "$output")"
+  ! grep -q '^declared-required-check' <<< "$(_checks "$output")" || { _checks "$output"; return 1; }
 }
 
 @test "org code-quality: the declared app pin on a codified context carried by the add-on → no finding" {
