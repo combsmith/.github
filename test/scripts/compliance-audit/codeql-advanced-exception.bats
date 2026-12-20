@@ -2,12 +2,11 @@
 # Tests for the advanced-CodeQL exception in check_codeql_default_setup
 # (scripts/compliance-audit.sh) and its list in scripts/lib/codeql-advanced.sh.
 #
-# The org standard is CodeQL default setup with no codeql.yml. A repo with a
-# merge queue cannot follow it: default setup never reports on `merge_group`, so
-# the required `CodeQL` check would stall the queue. Such repos are listed in
-# CODEQL_ADVANCED_EXCEPTIONS. Before this list was honoured the audit filed
-# `stray-codeql-workflow` and `codeql-default-setup-not-configured` against them,
-# and acting on either finding breaks the repo's merge queue.
+# The org standard is the codeql.yml stub (or, on the merge-queue meta-repos, an
+# inline codeql.yml) with default setup `not-configured`; cut-over repos are
+# listed in CODEQL_ADVANCED_EXCEPTIONS. Every other repo is pending the stub.
+# There is no opt-down to default setup (#1795): the required CodeQL check is
+# bound to the GitHub Actions app, which default setup does not post from.
 bats_require_minimum_version 1.5.0
 
 REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
@@ -28,13 +27,11 @@ teardown() { rm -rf "$TEST_TMP"; }
 _run_check() {
   printf '#!/usr/bin/env bash\nargs="$*"\n%s\n' "$2" > "$MOCK_BIN/gh"
   chmod +x "$MOCK_BIN/gh"
-  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" REPO="$1" OPT_DOWN="${OPT_DOWN:-}" bash -c '
+  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" REPO="$1" bash -c '
     set -uo pipefail
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
-    # OPT_DOWN="<repo>…" stands in for a documented opt-down (#1690).
-    [[ -n "$OPT_DOWN" ]] && read -ra CODEQL_DEFAULT_SETUP_REPOS <<< "$OPT_DOWN"
     check_codeql_default_setup "$REPO"
     cat "$REPORT_DIR/findings.json"
     if repo_has_inconclusive_checks "$REPO"; then echo "INCONCLUSIVE=yes"; else echo "INCONCLUSIVE=no"; fi
@@ -95,18 +92,12 @@ exit 0'
   [[ "$output" != *"codeql-advanced-workflow-missing"* ]]
 }
 
-@test "the same state on an opted-down repo still files both default-setup findings" {
-  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$ADVANCED_STATE"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"stray-codeql-workflow"* ]]
-  [[ "$output" == *"codeql-default-setup-not-configured"* ]]
-}
-
 # ── the stub is the standard: an unlisted repo is pending cutover (#1690) ─────
-# A repo neither cut over (CODEQL_ADVANCED_EXCEPTIONS) nor opted down
-# (CODEQL_DEFAULT_SETUP_REPOS) is off the standard until its ring is cut over.
-# A missing stub and default setup still on are each a finding with a
-# remediation, and a codeql.yml it already ships is not drift.
+# A repo not cut over (CODEQL_ADVANCED_EXCEPTIONS) is off the standard. A
+# missing stub and default setup still on are each a finding with a
+# remediation, and a codeql.yml it already ships is not drift. There is no
+# opt-down to default setup (#1795): the required CodeQL check is bound to the
+# GitHub Actions app, so a repo scanned only by default setup cannot merge.
 
 PENDING_ON_DEFAULT_SETUP='case "$args" in
   *code-scanning/default-setup*) echo "{\"state\":\"configured\"}"; exit 0 ;;
@@ -127,11 +118,41 @@ exit 0'
   [[ "$output" == *"codeql-default-setup-enabled"* ]]
   [[ "$output" == *"standards/workflows/codeql.yml"* ]]
   [[ "$output" == *"state=not-configured"* ]]
-  [[ "$output" == *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
   [[ "$output" != *"stray-codeql-workflow"* ]]
   [[ "$output" != *"codeql-default-setup-not-configured"* ]]
-  # Still scanned by default setup: a rollout gap, not an outage.
-  [ "$(jq -r '.[] | select(.check == "codeql-stub-missing") | .severity' <<< "$(sed '/^[A-Z_]*=/d' <<< "$output")")" = "warning" ]
+}
+
+@test "unlisted repo whose CodeQL comes only from default setup → codeql-stub-missing error: it cannot merge (#1795)" {
+  run _run_check "demo-repo" "$PENDING_ON_DEFAULT_SETUP"
+  [ "$status" -eq 0 ]
+  local findings
+  findings="$(sed '/^[A-Z_]*=/d' <<< "$output")"
+  [ "$(jq -r '.[] | select(.check == "codeql-stub-missing") | .severity' <<< "$findings")" = "error" ]
+  local detail
+  detail="$(jq -r '.[] | select(.check == "codeql-stub-missing") | .detail' <<< "$findings")"
+  [[ "$detail" == *"cannot merge"* ]]
+  [[ "$detail" == *"GitHub Actions"* ]]
+  [[ "$detail" == *"#1795"* ]]
+}
+
+@test "no CodeQL finding offers the retired opt-down to default setup (#1795)" {
+  run _run_check "demo-repo" "$PENDING_ON_DEFAULT_SETUP"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+  [[ "$output" != *"opt-down"* ]]
+  run _run_check "demo-repo" "$NOTHING_CONFIGURED"
+  [[ "$output" != *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+  [[ "$output" != *"opt-down"* ]]
+}
+
+@test "unlisted repo with no codeql.yml and an unreadable default-setup state → codeql-stub-missing error" {
+  run _run_check "demo-repo" 'case "$args" in
+  *code-scanning/default-setup*) echo "{\"message\":\"Resource not accessible by personal access token\",\"status\":\"403\"}"; exit 1 ;;
+  *workflows/codeql.yml*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+esac
+exit 0'
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.[] | select(.check == "codeql-stub-missing") | .severity' <<< "$(sed '/^[A-Z_]*=/d; /^\[INFO\]/d' <<< "$output")")" = "error" ]
 }
 
 @test "unlisted repo with neither the stub nor default setup → codeql-stub-missing error" {
@@ -176,41 +197,27 @@ exit 0'
   [[ "$output" == *"INCONCLUSIVE=no"* ]]
 }
 
-@test "opted-down repo on default setup with no codeql.yml → no finding" {
-  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$PENDING_ON_DEFAULT_SETUP"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"codeql-stub-missing"* ]]
-  [[ "$output" != *"codeql-default-setup-enabled"* ]]
-  [[ "$output" != *"codeql-default-setup-not-configured"* ]]
-  [[ "$output" != *"stray-codeql-workflow"* ]]
-}
-
-@test "the opt-down list and the cutover list do not overlap, and every opt-down has a written reason" {
+@test "the opt-down list is gone: no CODEQL_DEFAULT_SETUP_REPOS, no codeql_default_setup_opt_down (#1795)" {
   run bash -c '
     source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"
-    declare -p CODEQL_DEFAULT_SETUP_REPOS > /dev/null || { echo "no opt-down list"; exit 1; }
-    for r in "${CODEQL_DEFAULT_SETUP_REPOS[@]}"; do
-      codeql_advanced_exception "$r" && { echo "$r is on both lists"; exit 1; }
-      grep -Eq "^\| \`${r//./\\.}\` \| Opt-down:" "'"$REPO_ROOT"'/standards/ci-standards.md" \
-        || { echo "$r has no opt-down reason in ci-standards.md §2"; exit 1; }
-    done
+    declare -p CODEQL_DEFAULT_SETUP_REPOS > /dev/null 2>&1 && { echo "opt-down list still defined"; exit 1; }
+    declare -F codeql_default_setup_opt_down > /dev/null && { echo "opt-down predicate still defined"; exit 1; }
     exit 0
   '
   echo "$output"
   [ "$status" -eq 0 ]
+  run grep -rn "CODEQL_DEFAULT_SETUP_REPOS\|codeql_default_setup_opt_down" "$REPO_ROOT/scripts"
+  [ "$status" -eq 1 ]
 }
 
-@test "codeql_pending_stub: unlisted and not opted down only" {
+@test "codeql_pending_stub: every repo not cut over" {
   run bash -c '
     source "'"$REPO_ROOT"'/scripts/lib/codeql-advanced.sh"
     codeql_pending_stub "demo-repo"            || { echo "unlisted not pending"; exit 1; }
     codeql_pending_stub "combsmith/demo-repo"  || { echo "qualified unlisted not pending"; exit 1; }
     codeql_pending_stub "worldchest"           && { echo "cut-over repo pending"; exit 1; }
     codeql_pending_stub ".github"              && { echo "inline repo pending"; exit 1; }
-    CODEQL_DEFAULT_SETUP_REPOS=(demo-repo)
-    codeql_pending_stub "demo-repo"            && { echo "opted-down repo pending"; exit 1; }
-    codeql_default_setup_opt_down "demo-repo"  || { echo "opt-down not matched"; exit 1; }
-    codeql_default_setup_opt_down "demo"       && { echo "prefix matched"; exit 1; }
+    codeql_pending_stub ""                     && { echo "empty name pending"; exit 1; }
     exit 0
   '
   echo "$output"
@@ -341,13 +348,6 @@ exit 0'
   [[ "$output" == *"INCONCLUSIVE=no"* ]]
 }
 
-@test "opted-down repo: the configuration is not checked (default setup off is codeql-default-setup-not-configured)" {
-  OPT_DOWN="demo-repo" run _run_check "demo-repo" "$(_with_config 'echo "{\"status\":\"enforced\",\"configuration\":{\"id\":17,\"name\":\"GitHub recommended\",\"code_scanning_options\":{\"allow_advanced\":false}}}"; exit 0')"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"codeql-advanced-config"* ]]
-  [[ "$output" == *"codeql-default-setup-not-configured"* ]]
-}
-
 @test "listed repo with default setup on → codeql-default-setup-conflicts-advanced, even when the configuration allows advanced" {
   run _run_check "worldchest" "$(printf 'case "$args" in\n  *code-scanning/default-setup*) echo "{\\"state\\":\\"configured\\"}"; exit 0 ;;\n  *code-security-configuration*) echo "{\\"configuration\\":{\\"name\\":\\"Org Custom Config\\",\\"code_scanning_options\\":{\\"allow_advanced\\":true}}}"; exit 0 ;;\n  *workflows/codeql.yml*) echo "codeql.yml"; exit 0 ;;\nesac\nexit 0')"
   [ "$status" -eq 0 ]
@@ -388,4 +388,16 @@ exit 0'
   [ "$status" -eq 0 ]
   [[ "$output" != *"codeql-advanced-config"* ]]
   [[ "$output" == *"CONFIG_CHECK_INCONCLUSIVE=yes"* ]]
+}
+
+@test "every CodeQL doc cites the retirement of the opt-down (#1795) and offers no opt-down" {
+  local doc
+  for doc in standards/ci-standards.md standards/github-settings.md standards/advanced-security.md \
+    docs/bootstrap/new-repo-validation.md docs/agents/creating-a-new-repository.md \
+    docs/initiatives/codeql-first-party-pin-exception-adr.md docs/initiatives/codeql-reusable-default-adr.md; do
+    grep -q '#1795' "$REPO_ROOT/$doc" || { echo "$doc does not cite #1795"; return 1; }
+    # No instruction to opt a repo down survives.
+    ! grep -nE 'record (a|the) written opt-down|Pass `--codeql default`|opted-down repo has|^\| `[^`]+` \| Opt-down:' "$REPO_ROOT/$doc" \
+      || { echo "$doc still describes the opt-down"; return 1; }
+  done
 }

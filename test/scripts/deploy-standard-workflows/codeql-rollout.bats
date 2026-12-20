@@ -440,7 +440,7 @@ jobs:
   [ "$status" -eq 1 ]
 }
 
-@test "audit: an unlisted repo's codeql.yml is left to the stray-codeql-workflow check" {
+@test "audit: an unlisted repo's codeql.yml is left to the codeql-stub-unlisted check" {
   audit_stub_pin some-unlisted-repo "jobs:
   codeql:
     uses: combsmith/.github/.github/workflows/codeql-reusable.yml@main"

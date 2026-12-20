@@ -125,8 +125,8 @@ REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml 
 # stub still on the seed TODO:/Example: placeholder is flagged separately.
 # Note: codeql.yml is intentionally NOT in REQUIRED_WORKFLOWS. Whether a repo
 # must ship it depends on its CodeQL list (scripts/lib/codeql-advanced.sh, #1690),
-# so check_codeql_default_setup judges it: required for cut-over and pending
-# repos, drift only on a repo that opted down to default setup. See
+# so check_codeql_default_setup judges it: required on every repo, cut over or
+# pending (there is no opt-down to default setup, #1795). See
 # standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow.
 
 # Engine-host repo (self-manages its workflow fleet and hosts reusable engines).
@@ -2148,7 +2148,10 @@ CODEQL_STANDARD_REF="standards/ci-standards.md#2-codeql-analysis-org-reusable-wo
 # The org standard is the thin caller stub standards/workflows/codeql.yml (it
 # calls the org reusable, security-extended) with default setup
 # `not-configured`. scripts/lib/codeql-advanced.sh sorts every repo into one of
-# three states, each with its own findings:
+# two states, each with its own findings. There is no opt-down to default setup
+# (#1795): the required `CodeQL` check is bound to the GitHub Actions app
+# (#1793), and default setup posts `CodeQL` from GitHub Advanced Security, so a
+# repo whose CodeQL comes only from default setup cannot merge.
 #
 # Cut over (CODEQL_ADVANCED_EXCEPTIONS: stub consumers, whose pin is checked by
 # check_centralized_workflow_stubs, and the inline merge-queue meta-repos) —
@@ -2161,23 +2164,16 @@ CODEQL_STANDARD_REF="standards/ci-standards.md#2-codeql-analysis-org-reusable-wo
 #   3. codeql-advanced-config-disallows-advanced (error): the attached
 #      configuration does not have code_scanning_options.allow_advanced (#1701).
 #
-# Pending the stub (neither list; codeql_pending_stub) — check_codeql_pending_stub:
+# Pending the stub (every other repo; codeql_pending_stub) —
+# check_codeql_pending_stub:
 #
-#   4. codeql-stub-missing: no codeql.yml. A warning while default setup still
-#      scans the repo; an error when nothing does.
+#   4. codeql-stub-missing (error): no codeql.yml, so nothing posts the required
+#      CodeQL check from GitHub Actions and the repo cannot merge — whether or
+#      not default setup still scans it.
 #   5. codeql-default-setup-enabled (warning): default setup is still on.
 #   6. codeql-stub-unlisted (warning): the repo ships codeql.yml but is not
 #      listed, so the sweep does not keep its pin current. A codeql.yml is the
 #      standard here, never drift.
-#
-# Opted down (CODEQL_DEFAULT_SETUP_REPOS, a written reason in ci-standards.md §2):
-#
-#   7. codeql-default-setup-not-configured (error): default setup is not
-#      configured. Remediate with apply-repo-settings.sh or
-#        gh api -X PATCH repos/<org>/<repo>/code-scanning/default-setup \
-#          -F state=configured -F query_suite=default
-#   8. stray-codeql-workflow (error): the repo also ships a codeql.yml. Default
-#      setup and a workflow are mutually exclusive at the GitHub level.
 # ---------------------------------------------------------------------------
 check_codeql_default_setup() {
   local repo="$1"
@@ -2188,64 +2184,15 @@ check_codeql_default_setup() {
     return 0
   fi
 
-  if codeql_pending_stub "$repo"; then
-    check_codeql_pending_stub "$repo"
-    return 0
-  fi
-
-  # Opted down: query the default-setup state.
-  # IMPORTANT: Do NOT use the gh_api() retry wrapper here. When gh api gets a
-  # 403 it outputs the error JSON body to stdout before exiting non-zero. The
-  # retry wrapper loops 3 times without suppressing stdout, so the captured
-  # output ends up as 3 concatenated error bodies — indistinguishable from a
-  # real "not-configured" state and causing persistent false-positive findings.
-  # We capture the response body and exit code separately so we can detect a
-  # 403 permission error and skip without filing a spurious finding.
-  local raw_response=""
-  local api_ok=0
-  raw_response=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" 2>/dev/null) || api_ok=$?
-
-  if [[ "$api_ok" -ne 0 ]]; then
-    # Distinguish a 403 permission error from other failures (404, 500, …).
-    # The gh api error body contains `"status": "403"` (a JSON string) for
-    # "Resource not accessible by personal access token" responses.
-    if echo "$raw_response" | jq -e '.status == "403"' > /dev/null 2>&1; then
-      # ORG_SCORECARD_TOKEN lacks the security_events scope required by this
-      # endpoint. We cannot determine the CodeQL default-setup state, so we
-      # skip without adding a finding — a 403 from the audit token must not be
-      # misreported as "not configured". To verify state manually run:
-      #   gh api repos/$ORG/$repo/code-scanning/default-setup
-      # with a token that carries security_events (or repo-admin) scope.
-      info "  CodeQL default setup check skipped for $repo — audit token lacks required permissions (403)"
-    else
-      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-default-setup-not-configured" "error" \
-        "CodeQL default setup query returned no state — either the repo has code scanning disabled or the API call failed. Enable via \`gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -F state=configured -F query_suite=default\`." \
-        "$CODEQL_STANDARD_REF"
-    fi
-  else
-    local state
-    state=$(echo "$raw_response" | jq -r '.state // ""')
-    if [[ "$state" != "configured" ]]; then
-      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-default-setup-not-configured" "error" \
-        "CodeQL default setup is in state \`$state\` (expected \`configured\`). Run \`apply-repo-settings.sh $repo\` or \`gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -F state=configured -F query_suite=default\`." \
-        "$CODEQL_STANDARD_REF"
-    fi
-  fi
-
-  # Stray workflow check: any codeql.yml under .github/workflows is drift.
-  if gh_api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' > /dev/null 2>&1; then
-    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "stray-codeql-workflow" "error" \
-      "Repo has opted down to CodeQL default setup (\`CODEQL_DEFAULT_SETUP_REPOS\` in \`scripts/lib/codeql-advanced.sh\`) but still ships \`.github/workflows/codeql.yml\`, which runs a second analysis alongside default setup. Delete the file, or end the opt-down: remove the repo from \`CODEQL_DEFAULT_SETUP_REPOS\`, list it in \`CODEQL_ADVANCED_EXCEPTIONS\` and disable default setup." \
-      "$CODEQL_STANDARD_REF"
-  fi
+  check_codeql_pending_stub "$repo"
 }
 
 # ---------------------------------------------------------------------------
 # Check: a repo pending the org CodeQL stub (#1690)
 #
-# Called by check_codeql_default_setup for a repo that is neither cut over nor
-# opted down. Its standard state is the stub with default setup off; until its
-# rollout ring is cut over, each gap is a finding with the cutover remediation.
+# Called by check_codeql_default_setup for a repo that is not cut over. Its
+# standard state is the stub with default setup off; until it is cut over, each
+# gap is a finding with the cutover remediation.
 #
 # Same read rules as check_codeql_advanced_workflow: only a definite answer files
 # a finding. A 403 on the default-setup read is the known audit-token gap (no
@@ -2253,7 +2200,7 @@ check_codeql_default_setup() {
 # ---------------------------------------------------------------------------
 check_codeql_pending_stub() {
   local repo="$1" raw_response="" api_ok=0 state="" known=0 stub=""
-  local cutover="Cut the repo over (standards/ci-standards.md §2, \"Cutover order matters\"): list it in \`CODEQL_ADVANCED_EXCEPTIONS\` (\`scripts/lib/codeql-advanced.sh\`) and the cut-over table, disable default setup (\`gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured\`) and merge the stub PR the standards sweep opens. To keep default setup instead, record a written opt-down in \`CODEQL_DEFAULT_SETUP_REPOS\` and the opt-down table."
+  local cutover="Cut the repo over (standards/ci-standards.md §2, \"Cutover order matters\"): list it in \`CODEQL_ADVANCED_EXCEPTIONS\` (\`scripts/lib/codeql-advanced.sh\`) and the cut-over table, disable default setup (\`gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -f state=not-configured\`) and merge the stub PR the standards sweep opens. Keeping default setup instead is not an option: that path is retired (#1795)."
 
   # Not gh_api(): on failure it retries and concatenates the error bodies.
   raw_response=$(gh api "repos/$ORG/$repo/code-scanning/default-setup" 2>/dev/null) || api_ok=$?
@@ -2292,18 +2239,20 @@ check_codeql_pending_stub() {
 
   case "$stub" in
     missing)
-      # An error only when we know nothing scans the repo.
-      local severity="warning" scanned="Default setup may still scan the repo in the meantime (state unreadable)."
+      # Always an error: the required CodeQL check is bound to the GitHub
+      # Actions app (#1793), and without codeql.yml nothing on Actions posts it.
+      # Default setup posts CodeQL from GitHub Advanced Security, which does not
+      # satisfy the check, so a repo on default setup alone cannot merge (#1795).
+      local scanned="Default setup's state could not be read."
       if [[ "$known" -eq 1 ]]; then
-        if [[ "$state" != "configured" ]]; then
-          severity="error"
-          scanned="Default setup is \`${state:-unknown}\` too, so nothing scans the repo."
+        if [[ "$state" == "configured" ]]; then
+          scanned="Its CodeQL comes only from default setup, which posts \`CodeQL\` from GitHub Advanced Security — not the GitHub Actions app the required check is bound to."
         else
-          scanned="Default setup still scans the repo in the meantime."
+          scanned="Default setup is \`${state:-unknown}\` too, so nothing scans the repo."
         fi
       fi
-      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-stub-missing" "$severity" \
-        "Repo does not run the org CodeQL stub \`standards/workflows/codeql.yml\` (calls \`codeql-reusable.yml\`, security-extended). $scanned $cutover" \
+      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-stub-missing" "error" \
+        "Repo does not run the org CodeQL stub \`standards/workflows/codeql.yml\` (calls \`codeql-reusable.yml\`, security-extended), so nothing posts the required \`CodeQL\` check from GitHub Actions and the repo cannot merge (#1795). $scanned $cutover" \
         "$CODEQL_STANDARD_REF"
       ;;
     present)
@@ -2419,7 +2368,7 @@ check_codeql_advanced_workflow() {
       restore="Add the org-standard stub \`standards/workflows/codeql.yml\` (the standards sweep deploys it at the repo's \`codeql\` ring channel)"
     fi
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-workflow-missing" "error" \
-      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. $restore, or remove the repo from \`CODEQL_ADVANCED_EXCEPTIONS\` and re-enable default setup." \
+      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. $restore." \
       "$CODEQL_STANDARD_REF"
   else
     info "  CodeQL advanced workflow not readable for $repo (not a 404) — marking the repo inconclusive"
@@ -2655,7 +2604,7 @@ check_centralized_workflow_stubs() {
 
     # codeql.yml is pin-checked only on a CodeQL stub consumer (#1696). An
     # inline meta-repo keeps its own workflow; an unlisted repo's codeql.yml is
-    # already `stray-codeql-workflow` (check_codeql_default_setup).
+    # already `codeql-stub-unlisted` (check_codeql_default_setup).
     codeql_stub_applies "$wf" "$repo" || continue
 
     local content

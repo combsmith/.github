@@ -64,11 +64,25 @@ case "\$args" in
     fi
     ;;
   *"contents/.github/workflows/codeql.yml"*)
-    # The stubbed repo has no inherited CodeQL stub, so the CodeQL step is a
-    # no-op here. Both CodeQL paths (#1701) are covered in
+    # The stubbed repo ships the inherited CodeQL stub and is already on the
+    # advanced list (below), so the CodeQL step only switches default setup off.
+    # A repo without a CodeQL workflow fails bootstrap (#1793); set
+    # STUB_NO_CODEQL=1 for that path. Every CodeQL path (#1701) is covered in
     # test/scripts/bootstrap-new-repo/codeql-stub.bats.
-    echo 'gh: Not Found (HTTP 404)' >&2
-    exit 1
+    if [ -n "\${STUB_NO_CODEQL:-}" ]; then
+      echo 'gh: Not Found (HTTP 404)' >&2
+      exit 1
+    fi
+    echo 'abc123'
+    ;;
+  *"contents/scripts/lib/codeql-advanced.sh"*)
+    printf 'CODEQL_ADVANCED_EXCEPTIONS=(\n  "new-repo"\n  "acme-service"\n)\n'
+    ;;
+  *"code-security-configuration"*)
+    echo '{"configuration":{"name":"stub","code_scanning_options":{"allow_advanced":true}}}'
+    ;;
+  *"code-scanning/default-setup"*)
+    echo 'not-configured'
     ;;
   *"required-checks.json"*)
     # Declared required checks file fetch (raw). Return 404 by default (file
@@ -194,6 +208,15 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"PASS"* ]]
   [[ "$output" == *"owner/new-repo"* ]]
+}
+
+@test "codeql: a repo without a CodeQL workflow ends in a FAIL summary, not PASS (#1793)" {
+  _stub_gh
+  _stub_substeps 0 0
+  run env STUB_NO_CODEQL=1 bash "$BOOTSTRAP" owner/new-repo
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"'codeql-stub' step failed"* ]]
+  [[ "$output" != *"PASS"* ]]
 }
 
 # ── argument handling ─────────────────────────────────────────────────────────
