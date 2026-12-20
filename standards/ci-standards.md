@@ -905,6 +905,10 @@ stub was moved to `@codeql/v1-stable` on 2026-12-15 (broodminder-data#281), and
 the whole way (removing the stub first would leave the removal PR without the
 `CodeQL / CodeQL` check the variant still requires):
 
+0. Before switching rulesets, merge a `codeql.yml` that reports a job named bare
+   `CodeQL` from GitHub Actions (an inline workflow, not the reusable stub, which
+   reports `CodeQL / CodeQL`). Keep the stub's check in place until the switch in
+   step 2 completes, then confirm on a live PR that bare `CodeQL` is reported.
 1. Remove the repo from `CODEQL_REUSABLE_RULESET_REPOS` (keep it in
    `CODEQL_ADVANCED_EXCEPTIONS` for now) and merge that change.
 2. Re-run step 2 (`apply-rulesets.sh --org code-quality code-quality-codeql-reusable`).
@@ -2539,8 +2543,9 @@ standard: compliant means `codeql.yml` present and default setup
 
 † **CodeQL** values are listed as `Pending` in this historical snapshot. The
 weekly compliance audit reports the live state: `codeql-stub-missing` is an
-error on any repo without the stub, since a repo on default setup alone cannot
-merge (#1795).
+error on any unlisted (pending) repo without the stub, and
+`codeql-advanced-workflow-missing` is the error for a listed cut-over repo
+without `codeql.yml`. Either way the repo cannot merge (#1795).
 
 ### Gaps to Address
 

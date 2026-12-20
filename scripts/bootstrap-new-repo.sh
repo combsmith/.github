@@ -651,7 +651,8 @@ step_codeql_stub() {
   sha="$(_contents_sha "$repo" "$path")" || return 1
   if [[ -z "$sha" ]]; then
     echo "  [codeql] no ${path} on ${repo} — it stays on default setup"
-    echo "::warning::${repo} has no ${path}, so it cannot merge: the required CodeQL check is bound to GitHub Actions and default setup does not satisfy it (#1795). Add the org stub (standards/workflows/codeql.yml) and re-run bootstrap." >&2
+    echo "::warning::${repo} has no ${path}, so it cannot merge: the required CodeQL check is bound to GitHub Actions and default setup does not satisfy it (#1795). Add the org stub (standards/workflows/codeql.yml) and re-run bootstrap. A repo outside CODEQL_REUSABLE_RULESET_REPOS must also adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable'), because the stub reports 'CodeQL / CodeQL', not the bare 'CodeQL' the standard code-quality ruleset requires." >&2
+    CODEQL_PENDING_NOTICE="CODEQL INCOMPLETE: ${repo} has no ${path}, so it cannot merge yet. Provisioning is done, but CodeQL compliance is pending: add the org stub and adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable')."
     return 0
   fi
   CODEQL_LIST_PR_PENDING=0

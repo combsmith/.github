@@ -2368,7 +2368,7 @@ check_codeql_advanced_workflow() {
       restore="Add the org-standard stub \`standards/workflows/codeql.yml\` (the standards sweep deploys it at the repo's \`codeql\` ring channel)"
     fi
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "codeql-advanced-workflow-missing" "error" \
-      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. $restore, or remove the repo from \`CODEQL_ADVANCED_EXCEPTIONS\` and re-enable default setup." \
+      "Repo is approved for advanced CodeQL setup (\`scripts/lib/codeql-advanced.sh\`) but ships no \`.github/workflows/codeql.yml\`, so nothing produces its required \`CodeQL\` check. $restore." \
       "$CODEQL_STANDARD_REF"
   else
     info "  CodeQL advanced workflow not readable for $repo (not a 404) — marking the repo inconclusive"

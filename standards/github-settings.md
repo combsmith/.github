@@ -515,7 +515,10 @@ scan; every repo in the org reports at least `actions` today. There is no
 exemption list. A repo with nothing CodeQL can analyze is already short of the
 required workflows and of the `CodeQL` required check, which has the same
 precondition: give it the required workflows, including the `codeql.yml` stub,
-before `code-quality` is applied to it. Until then the audit reports
+before `code-quality` is applied to it. The stub reports `CodeQL / CodeQL`, so
+installing it is not enough on its own: the repo must also adopt the reusable
+ruleset variant ([CI standards §2, Adopting the reusable](ci-standards.md#2-codeql-analysis-org-reusable-workflow)),
+or the standard `code-quality` still requires bare `CodeQL`. Until then the audit reports
 `codeql-stub-missing` and `code-scanning-rule-missing` on it.
 
 **Limits (from GitHub's documentation).**
