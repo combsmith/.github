@@ -707,6 +707,11 @@ New repos start cut over: they inherit the stub from `repo-template`, and
 
 #### Opt-down to default setup
 
+> **Retired (owner decision 2026-12-19, #1793).** `code-quality` requires `CodeQL` from the GitHub Actions app
+> (`integration_id` 15368). Default setup posts `CodeQL` from GitHub Advanced Security, so an opted-down repo
+> cannot merge. Do not opt a repo down. `CODEQL_DEFAULT_SETUP_REPOS` is empty, and #1795 removes this path.
+> The text below is kept until then.
+
 A repo MAY keep GitHub-managed default setup with the **`default`** suite instead
 of the stub only with a **written reason**: for example, a repo where
 `security-extended` noise has no owner to triage it. Record the reason in the
@@ -720,7 +725,7 @@ opted-down repo has:
 | Code scanning → Default setup | **Configured** (state = `"configured"`) |
 | Query suite | `default` |
 | `.github/workflows/codeql.yml` | Absent: a workflow next to default setup runs a second analysis (`stray-codeql-workflow`) |
-| Required check | `CodeQL` via `code-quality` (default setup cannot report on `merge_group`, so an opted-down repo cannot use a merge queue) |
+| Required check | None can be met: `code-quality` requires `CodeQL` from GitHub Actions (15368), which default setup does not produce (#1793) |
 
 ```bash
 gh api -X PATCH "repos/combsmith/<repo>/code-scanning/default-setup" \
@@ -742,10 +747,10 @@ gh api -X PATCH "repos/combsmith/<repo>/code-scanning/default-setup" \
 | `apply-repo-settings.sh` | never enables default setup; warns if it is on | ships `codeql.yml`: never enables default setup, warns to list it (and if default setup is on). No `codeql.yml`: keeps default setup on as the floor and warns with the cutover remediation | enables default setup (`default` suite) |
 | Compliance audit | `codeql-advanced-workflow-missing`, `codeql-default-setup-conflicts-advanced`, `codeql-advanced-config-disallows-advanced`; for a stub consumer also `non-stub-codeql.yml` (ring pin) and stub surface drift | `codeql-stub-missing` (warning while default setup scans, error when nothing does), `codeql-default-setup-enabled` (warning), `codeql-stub-unlisted` (warning). A `codeql.yml` is never drift | `codeql-default-setup-not-configured`, `stray-codeql-workflow` |
 | Standards sweep | deploys the stub to stub consumers; never touches an inline repo | does not deploy (the upload would be rejected while default setup is on) | never deploys |
-| `bootstrap-new-repo.sh` | the default for a new repo: lists it and switches default setup off (#1701) | n/a | `--codeql default`: PR removing the inherited stub. Record the opt-down (`CODEQL_DEFAULT_SETUP_REPOS` and a reason row) by hand; until then the audit reports the repo as pending |
+| `bootstrap-new-repo.sh` | the default for a new repo: lists it and switches default setup off (#1701) | n/a | `--codeql default`: retired (#1793, #1795). Do not use it: the repo could not meet the required `CodeQL` check. Keep the Actions workflow |
 
 Each finding's detail carries the remediation: cut over (list the repo, disable
-default setup, merge the stub PR), or record an opt-down.
+default setup, merge the stub PR). Do not record an opt-down: that path is retired (#1795).
 
 **Merge-queue meta-repos.** `.github` and `.github-private` run an **inline**
 `codeql.yml` (`CODEQL_INLINE_WORKFLOW_REPOS`) that triggers on `push`,
@@ -779,8 +784,8 @@ at the `codeql/v<M>-<tier>` channel. The reusable:
 The config, pack and scripts are checked out from `combsmith/.github` at the
 reusable's own commit (`job.workflow_sha`). A caller therefore runs exactly what
 its channel pinned and cannot widen the exception. On a pull request the ruleset's
-`CodeQL` context is met by the code-scanning results check that every CodeQL upload
-posts. The stub forwards no inputs. The decision and its alternatives are in
+`CodeQL / CodeQL` context is met by the reusable's `CodeQL` gate job (GitHub Actions,
+`integration_id` 15368), which fails unless every analysis succeeded. The stub forwards no inputs. The decision and its alternatives are in
 [`docs/initiatives/codeql-first-party-pin-exception-adr.md`](../docs/initiatives/codeql-first-party-pin-exception-adr.md).
 [`codeql-trusted-owner-tests.yml`](../.github/workflows/codeql-trusted-owner-tests.yml)
 proves it with real CodeQL on a fixture, run with and without the pack.
@@ -921,13 +926,13 @@ the whole way (removing the stub first would leave the removal PR without the
    the org variant does **not** remove a repo-level copy: run
    `apply-rulesets.sh --repo combsmith/<repo>` explicitly to delete a leftover
    repo-level `code-quality-codeql-reusable`.
-3. Turn default setup back on, then open two PRs and merge them together: one in the
+3. (Retired, #1795: default setup cannot satisfy the required `CodeQL` check.) Turn default setup back on, then open two PRs and merge them together: one in the
    consumer repo that removes the stub, and one in `combsmith/.github` that moves
    the repo from `CODEQL_ADVANCED_EXCEPTIONS` to `CODEQL_DEFAULT_SETUP_REPOS`, with
    its written reason in the [opt-down table](#opt-down-to-default-setup). Otherwise
    the audit still validates advanced setup and reports the missing stub, or reports
-   the repo as pending. It merges normally against `CodeQL`, which default setup
-   reports.
+   the repo as pending. Since #1793 default setup no longer satisfies the required `CodeQL`
+   check, so this off-ramp needs an organization-administrator bypass and is retired (#1795).
 
 If the variant is still active when the stub must go, the removal PR cannot merge
 without an organization-administrator bypass; prefer the order above.
@@ -2522,8 +2527,8 @@ Still unique to this document:
    the org CodeQL stub, so `bootstrap-new-repo.sh` (`step_codeql_stub`, #1701) opens a PR here
    adding the repo to the advanced list and the exception table in
    [§2](#2-codeql-analysis-github-managed-default-setup), checks that the repo's attached
-   code-security configuration allows advanced setup, and switches its default setup off. With `--codeql default` the repo opts out:
-   bootstrap opens a PR removing the stub and the repo stays on default setup. Both paths are in
+   code-security configuration allows advanced setup, and switches its default setup off. `--codeql default` is retired (#1793, #1795): default setup cannot satisfy the required
+   `CodeQL` check. Both paths are in
    [new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701).
 2. **Verify check names before requiring them.** The `code-quality` ruleset requires checks
    by name; after the first `ci.yml` run, confirm the job names match what the ruleset
@@ -2571,7 +2576,7 @@ Every `—` in the table above is a gap that must be remediated. Priority order:
 4. **markets:** Missing CI pipeline and Coverage; Dependabot config only covers `github-actions` (missing `npm` ecosystem)
 5. **google-app-scripts:** Missing dependency audit; Dependabot npm `limit:10` (should be `0` per policy); auto-merge uses older `--admin` bypass pattern
 6. **All repos except those approved for advanced setup ([§2](#2-codeql-analysis-github-managed-default-setup)):**
-   Enable CodeQL default setup via `apply-repo-settings.sh` and remove any pre-existing `codeql.yml` workflow file
+   Keep a CodeQL GitHub Actions workflow (`codeql.yml`): default setup cannot satisfy the required `CodeQL` check (#1793)
 7. **All repos:** Add `copilot-setup-steps.yml` — copy from [`standards/workflows/`](workflows/copilot-setup-steps.yml), uncomment the matching stack block, and merge to `main`
 
 ### Version Inconsistencies
