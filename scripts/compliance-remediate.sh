@@ -860,14 +860,6 @@ remediate_finding() {
       report_skip "$repo" "$check" \
         "Syncing centralized workflow stub requires \`workflow\` token scope — copy from standards/workflows/ using a PAT"
       ;;
-    ci-workflows/codeql-default-setup-not-configured)
-      report_skip "$repo" "$check" \
-        "Enable via: gh api -X PATCH repos/$ORG/$repo/code-scanning/default-setup -F state=configured -F query_suite=default"
-      ;;
-    ci-workflows/stray-codeql-workflow)
-      report_skip "$repo" "$check" \
-        "Deleting workflow files requires \`workflow\` token scope — remove .github/workflows/codeql.yml using a PAT"
-      ;;
     ci-workflows/codeql-advanced-workflow-missing)
       report_skip "$repo" "$check" \
         "Adding workflow files requires \`workflow\` token scope — restore .github/workflows/codeql.yml (push, pull_request, merge_group) using a PAT"

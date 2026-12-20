@@ -50,9 +50,12 @@ Its evidence is in
      breakdown on every run and always includes `actions`.
    - *Less CI surface:* one input-free stub per repo. The config, pack and
      scripts live once, in this repo.
-4. **Opt-down needs a written reason.** A repo may keep default setup with the
-   `default` suite only when it is listed in `CODEQL_DEFAULT_SETUP_REPOS` and has
-   an `Opt-down:` row in the standard.
+4. **No opt-down (superseded by #1795).** This decision first let a repo keep
+   default setup with the `default` suite given a written reason
+   (`CODEQL_DEFAULT_SETUP_REPOS`). On 2026-12-19 the owner bound the required
+   `CodeQL` check to the GitHub Actions app (#1793); default setup posts it from
+   GitHub Advanced Security, so an opted-down repo could not merge. The path was
+   removed in #1795: the stub (or an inline workflow) is the only CodeQL path.
 5. **The rollout goes in rings:**
    - ring 1: the repos already on `extended`;
    - ring 2: the JS/TS repos on the `default` suite (`broodly`, `TalkTerm`,
