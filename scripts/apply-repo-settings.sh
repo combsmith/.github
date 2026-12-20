@@ -312,10 +312,12 @@ apply_settings() {
 #     it is on (GitHub rejects the stub's upload while it is enabled);
 #   - pending the stub, already shipping codeql.yml: the same, and also say to
 #     list the repo — a codeql.yml there is the standard, not drift;
-#   - pending the stub, no codeql.yml yet: keep default setup on as the interim
-#     floor until the repo's rollout ring is cut over, and say how to cut over;
-#   - opted down (CODEQL_DEFAULT_SETUP_REPOS): enable default setup with the
-#     `default` suite.
+#   - pending the stub, no codeql.yml yet: keep default setup on so the repo is
+#     still scanned, and warn that it cannot merge until it is cut over.
+#
+# There is no opt-down to default setup (#1795): the required CodeQL check is
+# bound to the GitHub Actions app (#1793), and default setup posts `CodeQL` from
+# GitHub Advanced Security, so default setup alone never satisfies it.
 #
 # This script never turns default setup OFF: between that and merging the stub
 # the repo has no CodeQL analysis, so a maintainer does it as part of cutover.
@@ -345,7 +347,7 @@ apply_codeql_default_setup() {
     return 0
   fi
 
-  # Pending the stub (#1690): neither cut over nor opted down.
+  # Pending the stub (#1690): not cut over.
   if codeql_pending_stub "$repo"; then
     local stub_name pending_state api_rc=0
     stub_name=$(gh api "repos/$ORG/$repo/contents/.github/workflows/codeql.yml" --jq '.name' 2>&1) || api_rc=$?
@@ -370,7 +372,7 @@ apply_codeql_default_setup() {
       warn "  $repo ships codeql.yml (the CodeQL standard) but is not in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh) — list it so the sweep and the audit manage its stub. Not enabling default setup."
       return 0
     fi
-    warn "  $repo has not adopted the org CodeQL stub (standards/workflows/codeql.yml); default setup stays on until its rollout ring is cut over. Remediation: list it in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh), disable default setup and merge the stub PR — or record a written opt-down in CODEQL_DEFAULT_SETUP_REPOS (standards/ci-standards.md §2)."
+    warn "  $repo has not adopted the org CodeQL stub (standards/workflows/codeql.yml), so it cannot merge: the required CodeQL check is bound to GitHub Actions, and default setup does not satisfy it (#1795). Default setup stays on so the repo is still scanned. Remediation: list it in CODEQL_ADVANCED_EXCEPTIONS (scripts/lib/codeql-advanced.sh), disable default setup and merge the stub PR (standards/ci-standards.md §2)."
   fi
 
   local current_state
