@@ -129,9 +129,12 @@ checkout are picked up automatically by both default and advanced setup.
   (`step_codeql_stub`) now puts such a repo on the advanced path (#1701): it
   opens a PR adding the repo to `scripts/lib/codeql-advanced.sh`, checks that
   its attached configuration allows advanced setup, and switches its default
-  setup off. A repo that
-  opts out (`--codeql default`) gets a PR removing the inherited stub instead.
+  setup off. The `--codeql default` opt-out (a PR removing the inherited stub)
+  is retired (#1795): the required `CodeQL` check is bound to GitHub Actions
+  (#1793), so a repo on default setup alone cannot merge. The stub (or an inline
+  workflow) is the only supported CodeQL path, and bootstrap rejects
+  `--codeql default`.
 - Optional: an audit check that no repo-side model pack extends
   `trustedActionsOwnerDataModel`.
-- Optional: move the rest of the fleet from default setup to the stub, if the
-  owner wants `security-extended` everywhere.
+- Done: the rest of the fleet moved from default setup to the stub (rings 2
+  and 3, #1758, #1766). Since #1795 the stub is required, not optional.

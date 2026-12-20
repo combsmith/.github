@@ -173,12 +173,13 @@ A new repo created from `repo-template` gets this done by
 `scripts/bootstrap-new-repo.sh`, which opens the PR that lists the repo, then
 runs the three steps above and fails visibly if step 1 or step 3 does not pass
 (#1701,
-[new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
+[new-repo-validation.md](../docs/bootstrap/new-repo-validation.md#codeql-the-stub-is-the-only-path-1701-1795)).
 The compliance audit flags a listed repo whose attached configuration does not
 allow advanced setup (`codeql-advanced-config-disallows-advanced`) and a listed
-repo with default setup on (`codeql-default-setup-conflicts-advanced`). An
-unlisted repo that has not opted down is pending: `codeql-stub-missing`,
-`codeql-default-setup-enabled` or `codeql-stub-unlisted`
+repo with default setup on (`codeql-default-setup-conflicts-advanced`). Any
+unlisted repo is pending: `codeql-stub-missing` (an error — a repo on default
+setup alone cannot merge, #1795), `codeql-default-setup-enabled` or
+`codeql-stub-unlisted`. There is no opt-down to default setup
 ([ci-standards.md § What enforces the standard](ci-standards.md#what-enforces-the-standard)).
 
 The cutover order (list the repo, cut the channel tag, disable default setup,
