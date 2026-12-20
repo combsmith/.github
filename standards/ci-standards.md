@@ -909,9 +909,15 @@ the whole way (removing the stub first would leave the removal PR without the
    bare `CodeQL` that `code-quality` requires, so switching rulesets first blocks
    every PR. Merge an inline GitHub Actions job named bare `CodeQL` into
    `codeql.yml` **alongside** the stub's reusable-workflow job, so both checks
-   report, and **confirm on a live PR** that bare `CodeQL` is reported. Only then
-   does an org owner run steps 1–2. Keep the stub's job (`CodeQL / CodeQL`) until
-   the switch completes; afterwards remove only that job, never `codeql.yml`.
+   report, and **confirm on a live PR that the bare `CodeQL` Actions check
+   completes successfully** (a failing job is still reported, and would block
+   every PR once required). Only then does an org owner run steps 1–2. Keep the
+   stub's job (`CodeQL / CodeQL`) until the switch completes; afterwards remove
+   only that job, never `codeql.yml`. Adding the inline job changes the stub's
+   guarded `job-name` surface, so until the repo is reclassified (step 3) the
+   audit reports `stub-surface-drift-codeql.yml-job-name` and the sweep may
+   restore the verbatim stub. Pause the sweep for the repo (or merge steps 0–3
+   together) so nothing overwrites the inline job before the switch.
 1. Remove the repo from `CODEQL_REUSABLE_RULESET_REPOS` (keep it in
    `CODEQL_ADVANCED_EXCEPTIONS` for now) and merge that change.
 2. Re-run step 2 (`apply-rulesets.sh --org code-quality code-quality-codeql-reusable`).
@@ -920,6 +926,11 @@ the whole way (removing the stub first would leave the removal PR without the
    the org variant does **not** remove a repo-level copy: run
    `apply-rulesets.sh --repo combsmith/<repo>` explicitly to delete a leftover
    repo-level `code-quality-codeql-reusable`.
+3. Once the reusable job is removed, classify the repo as an inline-workflow repo:
+   add it to `CODEQL_INLINE_WORKFLOW_REPOS` in `scripts/lib/codeql-advanced.sh`
+   (it stays in `CODEQL_ADVANCED_EXCEPTIONS`). `codeql_uses_org_stub` is then
+   false, so the audit and the standards sweep no longer require the stub or
+   flag its absence as drift.
 The repo then requires the bare `CodeQL` from `code-quality`, so it must keep a
 `codeql.yml` that reports a job named `CodeQL` from GitHub Actions. There is no
 step 3 that turns default setup back on and removes the stub: that off-ramp to

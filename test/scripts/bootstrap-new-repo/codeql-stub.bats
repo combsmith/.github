@@ -170,7 +170,7 @@ _put_content() {
 @test "advanced: an unlisted repo without a codeql.yml fails the step, leaves default setup untouched and says how to fix it" {
   HAS_STUB=0 run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
+  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG" || false
   [[ "$output" == *"::error::"*"cannot merge"*"#1795"* ]]
   [[ "$output" == *"standards/workflows/codeql.yml"*"CODEQL_REUSABLE_RULESET_REPOS"*"re-run bootstrap"* ]]
 }
