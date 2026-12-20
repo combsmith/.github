@@ -432,6 +432,13 @@ Re-binding a live context changes what can satisfy it. The org-owner apply runs
 pre-apply ruleset JSON for rollback. On a repo where the bound app does not report
 the context, the merge is blocked.
 
+After the apply, verify the live state: the repo test suite checks only the JSON in this
+repo, and the compliance audit does not compare `integration_id` on the live rulesets, so
+read `rules/branches` on a covered repo and confirm each pinned context carries its
+`integration_id`. After a rollback, re-run repo reconciliation (`apply-rulesets.sh --repo`)
+and re-check `rules/branches`: restoring the unbound org snapshot leaves a repo's own
+`CodeQL` / 15368 pin unenforced until it is reconciled.
+
 For `Secret scan (gitleaks)` + `coverage` (#581), the backfill and the gate are
 `scripts/backfill-ci-quality-jobs.sh`:
 
