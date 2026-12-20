@@ -100,6 +100,38 @@ EOF
   [ "$output" = '[{"context":"nosonar-marker-gate / nosonar-marker-gate","integration_id":15368}]' ]
 }
 
+# SonarCloud, CodeQL and AgentShield are also posted under the same name by
+# GitHub Advanced Security (57789, the code-scanning upload), so an unbound
+# context could be satisfied by that run while the workflow gate job fails
+# (combsmith/broodly#51 showed `SonarCloud` as FAILURE and SUCCESS at once).
+# Each is bound to the GitHub Actions job that is the real gate (#1793).
+@test "code-quality.json: requires 'SonarCloud' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context == "SonarCloud")]' "$RULESETS_DIR/code-quality.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"SonarCloud","integration_id":15368}]' ]
+}
+
+@test "code-quality.json: requires 'CodeQL' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context == "CodeQL")]' "$RULESETS_DIR/code-quality.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"CodeQL","integration_id":15368}]' ]
+}
+
+@test "code-quality.json: requires 'agent-shield / AgentShield' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context | startswith("agent-shield"))]' "$RULESETS_DIR/code-quality.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"agent-shield / AgentShield","integration_id":15368}]' ]
+}
+
+@test "code-quality.json + variant: no required context is left unbound (#1793)" {
+  local f
+  for f in code-quality code-quality-codeql-reusable; do
+    run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.integration_id != 15368)]' "$RULESETS_DIR/$f.json"
+    [ "$status" -eq 0 ]
+    [ "$output" = '[]' ] || { echo "$f: unbound or mis-bound: $output"; return 1; }
+  done
+}
+
 @test "code-quality.json: does NOT require 'Dev-Lead Agent' (the retired divergence)" {
   run jq -e '[.rules[]?.parameters?.required_status_checks?[]?.context] | any(. // "" | test("Dev-Lead"))' "$RULESETS_DIR/code-quality.json"
   # jq `any` over no match exits 1 (false) — that is the pass condition.
@@ -1049,6 +1081,27 @@ _bodies() { grep '^{' "$CALLS"; }
   [ "$output" = "CodeQL / CodeQL" ]
   run jq -c '[.rules[] | select(.type=="code_scanning") | .parameters.code_scanning_tools[]]' "$RULESETS_DIR/$_VARIANT.json"
   [ "$output" = '[{"tool":"CodeQL","security_alerts_threshold":"medium_or_higher","alerts_threshold":"errors"}]' ]
+}
+
+# Same binding as code-quality (#1793). Producers checked on combsmith/incubator#230:
+# `CodeQL / CodeQL` and `agent-shield / AgentShield` come from Actions only;
+# `SonarCloud` comes from Actions and GHAS (57789).
+@test "variant JSON: requires 'SonarCloud' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context == "SonarCloud")]' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"SonarCloud","integration_id":15368}]' ]
+}
+
+@test "variant JSON: requires 'CodeQL / CodeQL' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context == "CodeQL / CodeQL")]' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"CodeQL / CodeQL","integration_id":15368}]' ]
+}
+
+@test "variant JSON: requires 'agent-shield / AgentShield' from GitHub Actions (#1793)" {
+  run jq -c '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[] | select(.context | startswith("agent-shield"))]' "$RULESETS_DIR/$_VARIANT.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = '[{"context":"agent-shield / AgentShield","integration_id":15368}]' ]
 }
 
 @test "CODEQL_REUSABLE_RULESET_REPOS: every listed repo is a CodeQL stub consumer" {

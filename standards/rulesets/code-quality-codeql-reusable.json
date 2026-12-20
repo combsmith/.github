@@ -28,9 +28,9 @@
       "type": "required_status_checks",
       "parameters": {
         "required_status_checks": [
-          {"context": "SonarCloud"},
-          {"context": "CodeQL / CodeQL"},
-          {"context": "agent-shield / AgentShield"},
+          {"context": "SonarCloud", "integration_id": 15368},
+          {"context": "CodeQL / CodeQL", "integration_id": 15368},
+          {"context": "agent-shield / AgentShield", "integration_id": 15368},
           {"context": "dependency-audit / Audit gate", "integration_id": 15368},
           {"context": "nosonar-marker-gate / nosonar-marker-gate", "integration_id": 15368}
         ],
