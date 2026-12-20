@@ -27,9 +27,11 @@ bootstrap PR in step 3 is opened.
    `code-quality` rulesets (bypass actors + required checks), the standard label set,
    CODEOWNERS verification, and the release-ring record. It also puts the repo on CodeQL
    advanced setup: it opens a PR here listing the repo, which you merge, and switches its
-   CodeQL default setup off (the org default configuration allows advanced setup). Pass `--codeql default` to opt out and remove the
-   inherited `codeql.yml` instead
-   ([new-repo-validation.md](../bootstrap/new-repo-validation.md#codeql-advanced-path-default-and-opt-out-1701)).
+   CodeQL default setup off (the org default configuration allows advanced setup). The
+   `codeql.yml` stub is the only supported CodeQL path: `--codeql default` (opt out to
+   default setup) is retired and rejected, because the required `CodeQL` check is bound
+   to GitHub Actions and a repo on default setup alone cannot merge (#1795,
+   [new-repo-validation.md](../bootstrap/new-repo-validation.md#codeql-the-stub-is-the-only-path-1701-1795)).
    Then, by hand:
    - Grant the new repo access to the **selected-visibility** org secrets
      `INITIATIVES_APP_ID` and `INITIATIVES_APP_PRIVATE_KEY`, and confirm the

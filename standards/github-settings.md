@@ -498,9 +498,11 @@ does both — its own `main` ruleset gates at `security_alerts_threshold` `all`,
 a departure that repo records in its decision 0014.
 
 **What feeds it.** The repo's `codeql.yml` (the org stub, or the inline workflow
-of a merge-queue meta-repo) for a repo in `CODEQL_ADVANCED_EXCEPTIONS`, and
-CodeQL default setup for a repo pending cutover or opted down
-([ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow)). GitHub
+of a merge-queue meta-repo). That is the only supported CodeQL path: the
+required `CodeQL` check is bound to the GitHub Actions app (#1793), so CodeQL
+default setup — still on for a repo pending cutover — does not satisfy it, and
+such a repo cannot merge. There is no opt-down to default setup (#1795,
+[ci-standards.md §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow)). GitHub
 blocks the merge when CodeQL finds an alert at or above a threshold, when its
 analysis is still in progress, and **when CodeQL is not configured for the
 repository**.
@@ -508,13 +510,13 @@ repository**.
 **A repo with no CodeQL-supported language.** Because an unconfigured tool
 blocks every pull request, the rule needs CodeQL to run. Every repo that carries
 the org's required workflows has `.github/workflows/*.yml`, which CodeQL
-analyzes as the `actions` language, so default setup always has a language to
+analyzes as the `actions` language, so the stub always has a language to
 scan; every repo in the org reports at least `actions` today. There is no
 exemption list. A repo with nothing CodeQL can analyze is already short of the
 required workflows and of the `CodeQL` required check, which has the same
-precondition: give it the required workflows and enable default setup before
-`code-quality` is applied to it. Until then the audit reports
-`codeql-default-setup-not-configured` and `code-scanning-rule-missing` on it.
+precondition: give it the required workflows, including the `codeql.yml` stub,
+before `code-quality` is applied to it. Until then the audit reports
+`codeql-stub-missing` and `code-scanning-rule-missing` on it.
 
 **Limits (from GitHub's documentation).**
 
