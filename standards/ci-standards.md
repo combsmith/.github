@@ -704,6 +704,8 @@ New repos start cut over: they inherit the stub from `repo-template`, and
 
 #### Opt-down to default setup
 
+> **Retired (owner decision 2026-12-19, #1793).** `code-quality` requires `CodeQL` from the GitHub Actions app (`integration_id` 15368). Default setup posts `CodeQL` from GitHub Advanced Security, so an opted-down repo cannot merge. Do not opt a repo down. `CODEQL_DEFAULT_SETUP_REPOS` is empty, and #1795 removes this path. The text below is kept until then.
+
 A repo MAY keep GitHub-managed default setup with the **`default`** suite instead
 of the stub only with a **written reason**: for example, a repo where
 `security-extended` noise has no owner to triage it. Record the reason in the
@@ -717,7 +719,7 @@ opted-down repo has:
 | Code scanning → Default setup | **Configured** (state = `"configured"`) |
 | Query suite | `default` |
 | `.github/workflows/codeql.yml` | Absent: a workflow next to default setup runs a second analysis (`stray-codeql-workflow`) |
-| Required check | `CodeQL` via `code-quality` (default setup cannot report on `merge_group`, so an opted-down repo cannot use a merge queue) |
+| Required check | None can be met: `code-quality` requires `CodeQL` from GitHub Actions (15368), which default setup does not produce (#1793) |
 
 ```bash
 gh api -X PATCH "repos/combsmith/<repo>/code-scanning/default-setup" \
@@ -923,8 +925,8 @@ the whole way (removing the stub first would leave the removal PR without the
    the repo from `CODEQL_ADVANCED_EXCEPTIONS` to `CODEQL_DEFAULT_SETUP_REPOS`, with
    its written reason in the [opt-down table](#opt-down-to-default-setup). Otherwise
    the audit still validates advanced setup and reports the missing stub, or reports
-   the repo as pending. It merges normally against `CodeQL`, which default setup
-   reports.
+   the repo as pending. Since #1793 default setup no longer satisfies the required `CodeQL`
+   check, so this off-ramp needs an organization-administrator bypass and is retired (#1795).
 
 If the variant is still active when the stub must go, the removal PR cannot merge
 without an organization-administrator bypass; prefer the order above.
