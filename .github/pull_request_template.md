@@ -3,7 +3,7 @@
 Title: `area: plain verb phrase (#issue)`, at most 72 characters, one change.
 In combsmith/.github and combsmith/.github-private, keep the type: `feat(area): plain verb phrase (#issue)`.
 Breaking change? In this org, only the title's `!` marks one (placed after area or scope): `area!: …` or `feat(area)!: …`.
-For repos using Conventional Commits (`feat(area)!:`), the autocut reads only the `!`, never `BREAKING CHANGE:` lines in the body.
+For repos using Conventional Commits (`feat(area)!:`), the autocut will read only the `!`, never `BREAKING CHANGE:` lines in the body (see #1573).
 This body is intended to become the squash commit's message once this repo uses `PR_BODY`; until then, check the separate message before merging.
 This text becomes permanent public history: no secrets, tokens or raw logs. Security findings: count only.
 Rules: docs/initiatives/pull-request-and-commit-prose-adr.md in combsmith/.github.
