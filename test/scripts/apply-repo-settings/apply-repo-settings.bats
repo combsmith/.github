@@ -815,7 +815,10 @@ _only_real_step() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"standards/workflows/codeql.yml"* ]]
   [[ "$output" == *"CODEQL_ADVANCED_EXCEPTIONS"* ]]
-  [[ "$output" == *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+  # No opt-down to offer (#1795): the repo cannot merge on default setup alone.
+  [[ "$output" != *"CODEQL_DEFAULT_SETUP_REPOS"* ]]
+  [[ "$output" != *"opt-down"* ]]
+  [[ "$output" == *"cannot merge"*"#1795"* ]]
 }
 
 @test "apply_codeql_default_setup never enables default setup on an unlisted repo that ships codeql.yml" {
@@ -843,16 +846,6 @@ _only_real_step() {
   [ "$status" -eq 0 ]
   ! grep -q -- 'PATCH' "$CALLS"
   [[ "$output" == *"state=not-configured"* ]]
-}
-
-@test "apply_codeql_default_setup enables default setup (default suite) on an opted-down repo, without a cutover warning" {
-  CODEQL_DEFAULT_SETUP_REPOS=(acme)
-  gh() { printf 'gh %s\n' "$*" >> "$CALLS"; printf 'not-configured\n'; }
-  : > "$CALLS"
-  run apply_codeql_default_setup acme
-  [ "$status" -eq 0 ]
-  grep -q -- '-X PATCH repos/.*/acme/code-scanning/default-setup.*query_suite=default' "$CALLS"
-  [[ "$output" != *"standards/workflows/codeql.yml"* ]]
 }
 
 @test "a failing apply_codeql_default_setup propagates its name into FAILED_STEPS (AC6c/AC6d)" {

@@ -6,8 +6,10 @@
 #     CODEQL_ADVANCED_EXCEPTIONS and the ci-standards.md §2 exception table, then
 #     switch CodeQL default setup off (the attached code-security configuration
 #     must allow advanced setup) and wait for it to report not-configured;
-#   default (opt-out, --codeql default) — open a PR removing the inherited stub,
-#     since the default setup bootstrap enables rejects the stub's upload (#1699).
+#   default — retired (#1795). The required CodeQL check is bound to the GitHub
+#     Actions app; default setup posts it from GitHub Advanced Security, so a
+#     repo on default setup alone cannot merge. `--codeql default` and
+#     CODEQL_SETUP=default fail with an error before anything is written.
 
 setup() {
   REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"
@@ -165,10 +167,12 @@ _put_content() {
   ! grep -q -- "--method PUT\|--method PATCH" "$GH_LOG"
 }
 
-@test "advanced: a repo without a codeql.yml stays on default setup untouched" {
+@test "advanced: an unlisted repo without a codeql.yml fails the step, leaves default setup untouched and says how to fix it" {
   HAS_STUB=0 run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
-  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
+  [ "$status" -ne 0 ]
+  ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG" || false
+  [[ "$output" == *"::error::"*"cannot merge"*"#1795"* ]]
+  [[ "$output" == *"standards/workflows/codeql.yml"*"CODEQL_REUSABLE_RULESET_REPOS"*"re-run bootstrap"* ]]
 }
 
 @test "advanced: dry run prints the registration and the default-setup switch and writes nothing" {
@@ -291,86 +295,25 @@ _put_content() {
   printf '%s\n' "$output" | grep -q '^| `build-and-test` | security-extended suite'
 }
 
-# ── default path (opt-out) ────────────────────────────────────────────────────
+# ── default path (retired, #1795) ─────────────────────────────────────────────
 
-@test "opt-out: a repo with an inherited stub gets default setup enabled and a removal PR" {
+@test "CODEQL_SETUP=default is refused with an error citing #1795, and nothing is written" {
   CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
-  [ "$(grep -c -- "--method PATCH" "$GH_LOG")" -eq 1 ]
-  grep -q -- "--method PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=configured -f query_suite=default" "$GH_LOG"
-  grep -q -- "--method DELETE" "$GH_LOG"
-  grep -q "pr create --repo combsmith/new-thing" "$GH_LOG"
-  ! grep -q -- "--method PUT\|code-security-configuration" "$GH_LOG"
-  # Default setup is enabled before the stub is removed.
-  [ "$(grep -n -- "--method PATCH" "$GH_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n -- "--method DELETE" "$GH_LOG" | head -1 | cut -d: -f1)" ]
-}
-
-@test "opt-out: a failed default-setup PATCH fails with the manual command and does not remove the stub" {
-  PATCH_FAIL=1 CODEQL_SETUP=default run_step combsmith/new-thing
   [ "$status" -ne 0 ]
-  [[ "$output" == *"::error::cannot enable CodeQL default setup on combsmith/new-thing"* ]]
-  [[ "$output" == *"gh api -X PATCH repos/combsmith/new-thing/code-scanning/default-setup -f state=configured -f query_suite=default"* ]]
-  ! grep -q -- "--method DELETE" "$GH_LOG"
-  ! grep -q "pr create" "$GH_LOG"
+  [[ "$output" == *"::error::"*"retired"*"#1795"* ]]
+  ! grep -q -- "--method\|pr create\|git/refs" "$GH_LOG"
 }
 
-@test "opt-out: a repo without a stub is left alone" {
-  CODEQL_SETUP=default HAS_STUB=0 run_step combsmith/new-thing
+@test "the opt-out helpers are gone (#1795)" {
+  run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'
+    for f in _codeql_optout_preflight _codeql_enable_default_setup _codeql_remove_stub; do
+      declare -F \"\$f\" > /dev/null && { echo \"\$f still defined\"; exit 1; }
+    done; exit 0"
+  echo "$output"
   [ "$status" -eq 0 ]
-  ! grep -q -- "--method DELETE" "$GH_LOG"
 }
 
-@test "opt-out: a repo on the advanced list cannot opt out (fails, no writes)" {
-  CODEQL_SETUP=default run_step combsmith/worldchest
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"advanced list"* ]]
-  ! grep -q -- "DELETE\|--method PUT\|--method PATCH\|pr create" "$GH_LOG"
-}
-
-@test "opt-out: an unreadable upstream list fails closed (no stub-removal PR)" {
-  LIST_UNREADABLE=1 CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"refusing --codeql default"* ]]
-  ! grep -q -- "DELETE\|pr create\|git/refs" "$GH_LOG"
-}
-
-@test "opt-out: a repo listed only upstream (stale checkout) cannot opt out" {
-  sed 's/^  "worldchest"$/  "worldchest"\n  "new-thing"/' "$REPO_ROOT/scripts/lib/codeql-advanced.sh" > "$BATS_TEST_TMPDIR/upstream-list.sh"
-  LIST_FIXTURE="$BATS_TEST_TMPDIR/upstream-list.sh" CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"advanced list"* ]]
-  ! grep -q -- "DELETE\|pr create" "$GH_LOG"
-}
-
-@test "opt-out: dry run makes no write" {
-  CODEQL_SETUP=default DRY_RUN=true run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"would enable CodeQL default setup"* ]]
-  ! grep -q -- "--method PATCH" "$GH_LOG"
-  ! grep -q -- "DELETE\|pr create" "$GH_LOG"
-}
-
-@test "opt-out: a rerun whose removal branch already lacks the stub skips the delete and still opens the PR" {
-  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
-#!/usr/bin/env bash
-echo "$*" >> "$GH_LOG"
-case "$*" in
-  *"vnd.github.raw"*"codeql-advanced.sh") cat "$REPO_ROOT/scripts/lib/codeql-advanced.sh" ;;
-  *"contents/.github/workflows/codeql.yml?ref="*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
-  *"--method DELETE"*) exit 1 ;;
-  *"/contents/.github/workflows/codeql.yml"*) echo abc123 ;;
-  *"git/ref/heads/main"*) echo base000 ;;
-  *"default_branch"*) echo main ;;
-esac
-exit 0
-GH
-  CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
-  ! grep -q -- "--method DELETE" "$GH_LOG"
-  grep -q "pr create" "$GH_LOG"
-}
-
-@test "a failed (non-404) stub lookup fails the step on either path" {
+@test "a failed (non-404) stub lookup fails the step" {
   cat > "$BATS_TEST_TMPDIR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
@@ -381,8 +324,6 @@ case "$*" in
 esac
 exit 0
 GH
-  CODEQL_SETUP=default run_step combsmith/new-thing
-  [ "$status" -ne 0 ]
   run_step combsmith/new-thing
   [ "$status" -ne 0 ]
   ! grep -q -- "DELETE\|pr create\|--method PUT\|--method PATCH" "$GH_LOG"
@@ -390,20 +331,37 @@ GH
 
 # ── the --codeql flag ─────────────────────────────────────────────────────────
 
-@test "--codeql rejects a value other than advanced or default" {
+@test "--codeql rejects a value other than advanced" {
   run bash "$REPO_ROOT/scripts/bootstrap-new-repo.sh" --codeql bogus combsmith/new-thing
   [ "$status" -eq 2 ]
   [[ "$output" == *"--codeql"* ]]
   [ ! -s "$GH_LOG" ]
 }
 
-@test "--codeql default selects the opt-out path" {
+@test "--codeql advanced is still accepted" {
   run bash -c "source '$REPO_ROOT/scripts/bootstrap-new-repo.sh'
     step_ring() { :; }; step_repo_settings() { :; }; step_rulesets() { :; }
     step_labels() { :; }; step_codeowners() { :; }; step_gitignore() { :; }
-    DRY_RUN=true main --codeql default combsmith/new-thing"
+    DRY_RUN=true main --codeql advanced combsmith/new-thing"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"would open a PR removing"* ]]
+  [[ "$output" == *"codeql=advanced"* ]]
+}
+
+@test "--codeql default is refused with an error pointing at #1795, before anything runs" {
+  run bash "$REPO_ROOT/scripts/bootstrap-new-repo.sh" --codeql default combsmith/new-thing
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"::error::"*"retired"*"#1795"* ]]
+  [ ! -s "$GH_LOG" ]
+  run bash "$REPO_ROOT/scripts/bootstrap-new-repo.sh" --codeql=default combsmith/new-thing
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"#1795"* ]]
+}
+
+@test "CODEQL_SETUP=default in the environment is refused by main before anything runs" {
+  run env CODEQL_SETUP=default bash "$REPO_ROOT/scripts/bootstrap-new-repo.sh" combsmith/new-thing
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"#1795"* ]]
+  [ ! -s "$GH_LOG" ]
 }
 
 # _main_with <ring-marker-file> <args…> — run main() with every step but the
@@ -414,20 +372,6 @@ _main_with() {
     step_ring() { touch '$marker'; }; step_repo_settings() { :; }; step_rulesets() { :; }
     step_labels() { \${LABELS_FAIL:-false} && return 1; :; }; step_codeowners() { :; }; step_gitignore() { :; }
     DRY_RUN=${DRY_RUN:-true} main $*"
-}
-
-@test "--codeql default for a listed repo is refused before the ring step runs" {
-  _main_with "$BATS_TEST_TMPDIR/ring-ran" --codeql default combsmith/worldchest
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"codeql-preflight"* ]]
-  [ ! -e "$BATS_TEST_TMPDIR/ring-ran" ]
-}
-
-@test "--codeql default with an unreadable upstream list is refused before the ring step runs" {
-  LIST_UNREADABLE=1 _main_with "$BATS_TEST_TMPDIR/ring-ran" --codeql default combsmith/new-thing
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"refusing --codeql default"* ]]
-  [ ! -e "$BATS_TEST_TMPDIR/ring-ran" ]
 }
 
 @test "the merge-and-promote notice is repeated in the final PASS summary" {
@@ -450,4 +394,20 @@ _main_with() {
   _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/worldchest
   [ "$status" -eq 0 ]
   [[ "$output" != *"ACTION REQUIRED"* ]]
+}
+
+@test "an unlisted repo without a codeql.yml ends in the FAIL summary, never PASS (#1793)" {
+  HAS_STUB=0 DRY_RUN=false _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"PASS"* ]]
+  summary="$(printf '%s\n' "$output" | sed -n '/FAIL/,$p')"
+  [[ "$summary" == *"'codeql-stub' step failed"* ]]
+  [[ "$summary" == *"[bootstrap] CODEQL MISSING: combsmith/new-thing has no .github/workflows/codeql.yml"* ]]
+}
+
+@test "an unlisted repo without a codeql.yml fails a dry run too" {
+  HAS_STUB=0 _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"PASS"* ]]
+  [[ "$output" == *"'codeql-stub' step failed"* ]]
 }
