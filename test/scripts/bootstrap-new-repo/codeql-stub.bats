@@ -167,11 +167,12 @@ _put_content() {
   ! grep -q -- "--method PUT\|--method PATCH" "$GH_LOG"
 }
 
-@test "advanced: a repo without a codeql.yml stays on default setup untouched, with a warning that it cannot merge" {
+@test "advanced: an unlisted repo without a codeql.yml fails the step, leaves default setup untouched and says how to fix it" {
   HAS_STUB=0 run_step combsmith/new-thing
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   ! grep -q -- "--method PUT\|--method POST\|--method PATCH\|DELETE\|pr create" "$GH_LOG"
-  [[ "$output" == *"::warning::"*"cannot merge"*"#1795"* ]]
+  [[ "$output" == *"::error::"*"cannot merge"*"#1795"* ]]
+  [[ "$output" == *"standards/workflows/codeql.yml"*"CODEQL_REUSABLE_RULESET_REPOS"*"re-run bootstrap"* ]]
 }
 
 @test "advanced: dry run prints the registration and the default-setup switch and writes nothing" {
@@ -393,4 +394,20 @@ _main_with() {
   _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/worldchest
   [ "$status" -eq 0 ]
   [[ "$output" != *"ACTION REQUIRED"* ]]
+}
+
+@test "an unlisted repo without a codeql.yml ends in the FAIL summary, never PASS (#1793)" {
+  HAS_STUB=0 DRY_RUN=false _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"PASS"* ]]
+  summary="$(printf '%s\n' "$output" | sed -n '/FAIL/,$p')"
+  [[ "$summary" == *"'codeql-stub' step failed"* ]]
+  [[ "$summary" == *"[bootstrap] CODEQL MISSING: combsmith/new-thing has no .github/workflows/codeql.yml"* ]]
+}
+
+@test "an unlisted repo without a codeql.yml fails a dry run too" {
+  HAS_STUB=0 _main_with "$BATS_TEST_TMPDIR/ring-ran" combsmith/new-thing
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"PASS"* ]]
+  [[ "$output" == *"'codeql-stub' step failed"* ]]
 }

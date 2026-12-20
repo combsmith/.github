@@ -905,10 +905,13 @@ stub was moved to `@codeql/v1-stable` on 2026-12-15 (broodminder-data#281), and
 the whole way (removing the stub first would leave the removal PR without the
 `CodeQL / CodeQL` check the variant still requires):
 
-0. Before switching rulesets, merge a `codeql.yml` that reports a job named bare
-   `CodeQL` from GitHub Actions (an inline workflow, not the reusable stub, which
-   reports `CodeQL / CodeQL`). Keep the stub's check in place until the switch in
-   step 2 completes, then confirm on a live PR that bare `CodeQL` is reported.
+0. **Prerequisite — do this first.** The stub reports `CodeQL / CodeQL`, not the
+   bare `CodeQL` that `code-quality` requires, so switching rulesets first blocks
+   every PR. Merge an inline GitHub Actions job named bare `CodeQL` into
+   `codeql.yml` **alongside** the stub's reusable-workflow job, so both checks
+   report, and **confirm on a live PR** that bare `CodeQL` is reported. Only then
+   does an org owner run steps 1–2. Keep the stub's job (`CodeQL / CodeQL`) until
+   the switch completes; afterwards remove only that job, never `codeql.yml`.
 1. Remove the repo from `CODEQL_REUSABLE_RULESET_REPOS` (keep it in
    `CODEQL_ADVANCED_EXCEPTIONS` for now) and merge that change.
 2. Re-run step 2 (`apply-rulesets.sh --org code-quality code-quality-codeql-reusable`).

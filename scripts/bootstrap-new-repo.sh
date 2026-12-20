@@ -623,8 +623,9 @@ _codeql_disable_default_setup() {
 # on, so its CodeQL check would fail. Make the stub, the list and default setup
 # agree before the first PR (#1701):
 #   - repo already listed       → keep the stub, switch default setup off;
-#   - no stub                   → default setup, nothing to do — but warn: the
-#                                 repo cannot merge until it ships the stub;
+#   - no stub                   → fail (default setup alone cannot satisfy the
+#                                 required CodeQL check): add the stub, list the
+#                                 repo, re-run;
 #   - otherwise                 → PR listing the repo in STANDARDS_REPO, then
 #                                 switch default setup off.
 # CODEQL_SETUP=default (the opt-out to default setup) is retired (#1795).
@@ -650,10 +651,11 @@ step_codeql_stub() {
   fi
   sha="$(_contents_sha "$repo" "$path")" || return 1
   if [[ -z "$sha" ]]; then
-    echo "  [codeql] no ${path} on ${repo} — it stays on default setup"
-    echo "::warning::${repo} has no ${path}, so it cannot merge: the required CodeQL check is bound to GitHub Actions and default setup does not satisfy it (#1795). Add the org stub (standards/workflows/codeql.yml) and re-run bootstrap. A repo outside CODEQL_REUSABLE_RULESET_REPOS must also adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable'), because the stub reports 'CodeQL / CodeQL', not the bare 'CodeQL' the standard code-quality ruleset requires." >&2
-    CODEQL_PENDING_NOTICE="CODEQL INCOMPLETE: ${repo} has no ${path}, so it cannot merge yet. Provisioning is done, but CodeQL compliance is pending: add the org stub and adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable')."
-    return 0
+    # Default setup does not satisfy the Actions-bound required CodeQL check
+    # (#1793), so a repo without a CodeQL workflow is not compliant: fail.
+    echo "::error::${repo} has no ${path}, so it cannot merge: the required CodeQL check is bound to GitHub Actions and default setup does not satisfy it (#1795). Add the org stub (standards/workflows/codeql.yml) as ${path}, list the repo in CODEQL_REUSABLE_RULESET_REPOS and adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable') — the stub reports 'CodeQL / CodeQL', not the bare 'CodeQL' the standard code-quality ruleset requires — then re-run bootstrap." >&2
+    CODEQL_PENDING_NOTICE="CODEQL MISSING: ${repo} has no ${path}, so it cannot satisfy the required CodeQL check. Add the org stub, list the repo in CODEQL_REUSABLE_RULESET_REPOS (standards/ci-standards.md §2 'Adopting the reusable'), then re-run bootstrap."
+    return 1
   fi
   CODEQL_LIST_PR_PENDING=0
   _codeql_register_advanced "$repo" || return 1
