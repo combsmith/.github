@@ -5,18 +5,20 @@
 # calls .github/workflows/codeql-reusable.yml (security-extended, the owner-wide
 # `combsmith` model-pack exception to `actions/unpinned-tag`, merge_group), with
 # code-scanning default setup `not-configured` (standards/ci-standards.md §2,
-# #1690). This library holds three lists and the predicates that read them:
+# #1690). This library holds the lists and the predicates that read them:
 #
 #   CODEQL_ADVANCED_EXCEPTIONS — repos CUT OVER to a codeql.yml (the stub, or
 #       an inline workflow for the merge-queue meta-repos). The name dates from
 #       when advanced setup was the exception; it is kept because
 #       bootstrap-new-repo.sh edits this array by name. Repos are added ring by
 #       ring as they are cut over (ci-standards.md §2, "Rollout rings").
-#   CODEQL_DEFAULT_SETUP_REPOS — the documented opt-down: repos that keep
-#       default setup with the `default` suite, each with a written reason in
-#       ci-standards.md §2.
 #   Any other repo is PENDING the stub (codeql_pending_stub): off the standard
-#       until its ring is cut over.
+#       until it is cut over.
+#
+# There is no opt-down to default setup (#1795). The required `CodeQL` check
+# in the org code-quality rulesets is bound to the GitHub Actions app
+# (integration_id 15368, #1793); default setup posts `CodeQL` from GitHub
+# Advanced Security, so a repo on default setup alone cannot merge.
 #
 # Consumers:
 #   scripts/apply-repo-settings.sh       — never enables default setup on a
@@ -30,8 +32,9 @@
 #                                          default setup off, stub pinned to its
 #                                          ring channel. Pending repo: a missing
 #                                          stub and default setup still on are
-#                                          findings; a codeql.yml is not drift.
-#                                          Opt-down: default setup on, no codeql.yml.
+#                                          findings (a missing stub is an error:
+#                                          the repo cannot merge); a codeql.yml is
+#                                          not drift.
 #   scripts/deploy-standard-workflows.sh — deploys the stub to cut-over stub
 #                                          consumers only (#1696).
 #   scripts/bootstrap-new-repo.sh        — opens a PR adding a new repo that
@@ -92,13 +95,6 @@ CODEQL_ADVANCED_EXCEPTIONS=(
 # Listed repos that keep their own inline codeql.yml (the merge-queue
 # meta-repos: they self-manage their workflows and are skipped by the sweep).
 CODEQL_INLINE_WORKFLOW_REPOS=(".github" ".github-private")
-
-# The documented opt-down (#1690): repos that keep GitHub-managed default setup
-# with the `default` suite instead of the stub. Every entry needs a row in the
-# "Opt-down" table of standards/ci-standards.md §2 whose reason starts with
-# "Opt-down:" (the bats suite checks it), and must not also be in
-# CODEQL_ADVANCED_EXCEPTIONS. Empty: no repo has opted down.
-CODEQL_DEFAULT_SETUP_REPOS=()
 
 # The org-standard stub, as named in standards/workflows/.
 CODEQL_STUB_WORKFLOW="codeql.yml"
@@ -180,27 +176,14 @@ codeql_uses_org_stub() {
   return 0
 }
 
-# codeql_default_setup_opt_down <repo>
-#   Returns 0 when <repo> (bare or org-qualified) is in CODEQL_DEFAULT_SETUP_REPOS,
-#   the documented opt-down to default setup; 1 otherwise.
-codeql_default_setup_opt_down() {
-  local repo="${1##*/}" listed
-  [[ -n "$repo" ]] || return 1
-  for listed in "${CODEQL_DEFAULT_SETUP_REPOS[@]}"; do
-    [[ "$repo" == "$listed" ]] && return 0
-  done
-  return 1
-}
-
 # codeql_pending_stub <repo>
-#   Returns 0 when <repo> (bare or org-qualified) is neither cut over
-#   (CODEQL_ADVANCED_EXCEPTIONS) nor opted down (CODEQL_DEFAULT_SETUP_REPOS):
-#   the standard says it runs the stub, and it is waiting for its ring.
+#   Returns 0 when <repo> (bare or org-qualified) is not cut over
+#   (CODEQL_ADVANCED_EXCEPTIONS): the standard says it runs the stub, and it is
+#   waiting for its cutover. There is no other state (#1795).
 codeql_pending_stub() {
   local repo="${1##*/}"
   [[ -n "$repo" ]] || return 1
   codeql_advanced_exception "$repo" && return 1
-  codeql_default_setup_opt_down "$repo" && return 1
   return 0
 }
 

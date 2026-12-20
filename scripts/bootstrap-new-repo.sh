@@ -32,7 +32,6 @@ set -euo pipefail
 # Usage:
 #   bash scripts/bootstrap-new-repo.sh owner/new-repo
 #   bash scripts/bootstrap-new-repo.sh --ring ring1 owner/new-repo
-#   bash scripts/bootstrap-new-repo.sh --codeql default owner/new-repo
 #   DRY_RUN=true bash scripts/bootstrap-new-repo.sh owner/new-repo
 #
 # Env:
@@ -47,7 +46,8 @@ set -euo pipefail
 #   CANARY_RINGS     ring SoT path (default standards/canary-rings.json next to this repo).
 #   STANDARDS_REPO   repo holding the cross-repo ring-pins.sh (default combsmith/.github).
 #   RING_PINS_PATH   ring-pins.sh path within STANDARDS_REPO (default scripts/lib/ring-pins.sh).
-#   CODEQL_SETUP     advanced | default — same as --codeql (default advanced).
+#   CODEQL_SETUP     advanced — same as --codeql (the only value; `default` is
+#                    retired, #1795).
 #   CODEQL_DEFAULT_SETUP_POLL_TRIES / CODEQL_DEFAULT_SETUP_POLL_SLEEP
 #                    bound the wait for default setup to report not-configured
 #                    (default 30 tries, 5s apart).
@@ -55,20 +55,23 @@ set -euo pipefail
 # Args:
 #   --ring <stable|ring1|ring0|next>   release ring to confirm (default stable).
 #   --agent <name>                     agent whose rings/stub this repo joins (default dev-lead).
-#   --codeql <advanced|default>        what to do with the codeql.yml stub inherited
-#                                      from repo-template (default advanced, #1701):
-#                                      advanced — PR adding the repo to the advanced
-#                                      list in STANDARDS_REPO + switch CodeQL default
-#                                      setup off (the attached code-security
-#                                      configuration must allow advanced setup);
-#                                      default  — opt out: PR removing the stub.
+#   --codeql advanced                  what to do with the codeql.yml stub inherited
+#                                      from repo-template (#1701): PR adding the repo
+#                                      to the advanced list in STANDARDS_REPO + switch
+#                                      CodeQL default setup off (the attached
+#                                      code-security configuration must allow
+#                                      advanced setup). The only value: `default`
+#                                      (opt out to default setup) is retired and
+#                                      rejected (#1795) — the required CodeQL check
+#                                      is bound to GitHub Actions, so a repo on
+#                                      default setup alone cannot merge.
 #
 # Test seams: APPLY_REPO_SETTINGS / APPLY_RULESETS override the sub-script paths.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # Repos approved for CodeQL advanced setup (#1696). A new repo that inherits the codeql.yml stub
-# from repo-template joins the list (#1701) unless it opts out with --codeql default.
+# from repo-template joins the list (#1701). There is no opt-out (#1795).
 # shellcheck source=scripts/lib/codeql-advanced.sh
 source "$SCRIPT_DIR/lib/codeql-advanced.sh"
 
@@ -418,7 +421,7 @@ _repo_file() {
 # checkout or in STANDARDS_REPO's default branch. A stale checkout must not miss an
 # upstream entry and then remove the stub of a repo still approved for advanced
 # setup. Returns 0 listed, 1 not listed, 2 not listed in this checkout and the
-# upstream list could not be read (callers decide: the opt-out fails closed).
+# upstream list could not be read (callers decide).
 _codeql_listed() {
   local name="$1" list=""
   codeql_advanced_exception "$name" && return 0
@@ -436,19 +439,19 @@ _codeql_listed() {
     END { exit !found }'
 }
 
-# _codeql_optout_preflight <repo> — refuse --codeql default for a repo on the
-# advanced list, and fail closed when the upstream list cannot be read: a stale
-# checkout must not open a PR removing the stub of a repo listed upstream.
-_codeql_optout_preflight() {
-  local repo="$1" rc=0
-  _codeql_listed "${repo#*/}" || rc=$?
-  case "$rc" in
-    0) echo "::error::${repo} is on the advanced list (${CODEQL_LIST_PATH}); remove it from the list before opting out with --codeql default" >&2
-       return 1 ;;
-    2) echo "::error::cannot read ${STANDARDS_REPO}:${CODEQL_LIST_PATH} to confirm ${repo#*/} is not on the advanced list; refusing --codeql default (no stub-removal PR). Check token scope / retry" >&2
-       return 1 ;;
+# CODEQL_DEFAULT_RETIRED — the error for the retired `--codeql default` /
+# CODEQL_SETUP=default opt-out to CodeQL default setup (#1795).
+CODEQL_DEFAULT_RETIRED="--codeql default (CODEQL_SETUP=default) is retired (#1795): the required CodeQL check is bound to the GitHub Actions app (#1793), and CodeQL default setup posts it from GitHub Advanced Security, so a repo on default setup alone cannot merge. The codeql.yml stub is the only supported CodeQL path — run without --codeql (or with --codeql advanced). See https://github.com/combsmith/.github/issues/1795"
+
+# _codeql_setup_valid — 0 when CODEQL_SETUP is `advanced`; otherwise prints an
+# error (the retirement notice for `default`) and returns 1.
+_codeql_setup_valid() {
+  case "$CODEQL_SETUP" in
+    advanced) return 0 ;;
+    default) echo "::error::${CODEQL_DEFAULT_RETIRED}" >&2 ;;
+    *) echo "::error::--codeql (CODEQL_SETUP) must be 'advanced', got '${CODEQL_SETUP}'" >&2 ;;
   esac
-  return 0
+  return 1
 }
 
 # CODEQL_PENDING_NOTICE — set when default setup was (or, in a dry run, would be)
@@ -614,89 +617,27 @@ _codeql_disable_default_setup() {
   echo "  [codeql] CodeQL default setup is off on ${repo} (advanced setup)"
 }
 
-# _codeql_enable_default_setup <repo> — opt-out: turn default setup on (default
-# suite) before the inherited stub is removed. apply-repo-settings.sh no longer
-# enables it on a repo that ships the stub, so without this the opted-down repo
-# would have no CodeQL and the required CodeQL check would never report. A
-# failure returns non-zero (naming the manual command) so the caller stops
-# before the stub is removed.
-_codeql_enable_default_setup() {
-  local repo="$1"
-  if _is_dry; then
-    echo "  [dry-run] would enable CodeQL default setup (query_suite=default) on ${repo} before removing the inherited stub"
-    return 0
-  fi
-  if gh api --method PATCH "repos/${repo}/code-scanning/default-setup" \
-    -f state=configured -f query_suite=default --silent 2>/dev/null; then
-    echo "  [codeql] CodeQL default setup enabled on ${repo} (opted out of advanced setup)"
-  else
-    echo "::error::cannot enable CodeQL default setup on ${repo}; not removing the inherited stub (that would leave no CodeQL analysis). Enable it manually: gh api -X PATCH repos/${repo}/code-scanning/default-setup -f state=configured -f query_suite=default" >&2
-    return 1
-  fi
-}
-
-# _codeql_remove_stub <repo> — open a PR deleting the inherited stub (opt-out).
-_codeql_remove_stub() {
-  local repo="$1" path=".github/workflows/codeql.yml" default_branch base_sha branch branch_sha existing_pr
-  default_branch="$(gh api "repos/${repo}" --jq '.default_branch' 2>/dev/null || echo main)"
-  base_sha="$(gh api "repos/${repo}/git/ref/heads/${default_branch}" --jq '.object.sha' 2>/dev/null || true)"
-  [[ -n "$base_sha" ]] || { echo "  [warn] ${repo}: cannot read ${default_branch} head" >&2; return 1; }
-  branch="codeql-stub-removal/$(date -u +%Y-%m-%d)"
-  gh api "repos/${repo}/git/refs" --method POST \
-    --field "ref=refs/heads/${branch}" --field "sha=${base_sha}" --silent 2>/dev/null \
-    || gh api "repos/${repo}/git/ref/heads/${branch}" --silent 2>/dev/null \
-    || { echo "  [warn] ${repo}: cannot create branch ${branch}" >&2; return 1; }
-  # A rerun reuses today's branch, which may already lack the stub (deleted by an
-  # earlier run whose PR step failed). Delete only while the branch still has it.
-  branch_sha="$(_contents_sha "$repo" "$path" "$branch")" || return 1
-  if [[ -n "$branch_sha" ]]; then
-    gh api "repos/${repo}/contents/${path}" --method DELETE \
-      --field "message=chore: remove inherited CodeQL stub (default setup)" \
-      --field "sha=${branch_sha}" --field "branch=${branch}" --silent 2>/dev/null \
-      || { echo "  [warn] ${repo}: cannot delete ${path}" >&2; return 1; }
-  else
-    echo "  [codeql] ${branch} already lacks ${path} — skipping the delete"
-  fi
-  existing_pr="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
-  if [[ -n "$existing_pr" ]]; then
-    echo "  [codeql] PR #$existing_pr already open for branch $branch on $repo"
-    return 0
-  fi
-  gh pr create --repo "$repo" --head "$branch" --base "$default_branch" \
-    --title "chore: remove inherited CodeQL stub (default setup)" \
-    --body "This repo opted out of CodeQL advanced setup and runs GitHub-managed default setup. GitHub rejects an advanced-setup upload while default setup is on, so the \`codeql.yml\` stub inherited from repo-template would fail every run. Removes it (bootstrap, #1696, #1701)." \
-    >/dev/null 2>&1 \
-    || { echo "  [warn] ${repo}: cannot open the stub-removal PR" >&2; return 1; }
-  echo "  [codeql] opened PR removing the inherited stub from ${repo}"
-}
-
 # step_codeql_stub <repo> — a repo created from repo-template inherits the org
 # CodeQL stub (standards/workflows/codeql.yml), but step_repo_settings just put it
 # on default setup, and GitHub rejects an advanced upload while default setup is
 # on, so its CodeQL check would fail. Make the stub, the list and default setup
 # agree before the first PR (#1701):
 #   - repo already listed       → keep the stub, switch default setup off;
-#   - no stub                   → default setup, nothing to do;
-#   - CODEQL_SETUP=advanced     → PR listing the repo in STANDARDS_REPO, then
-#                                 switch default setup off;
-#   - CODEQL_SETUP=default      → opt out: enable default setup, then PR
-#                                 removing the stub.
+#   - no stub                   → fail (default setup alone cannot satisfy the
+#                                 required CodeQL check): add the stub, list the
+#                                 repo, re-run;
+#   - otherwise                 → PR listing the repo in STANDARDS_REPO, then
+#                                 switch default setup off.
+# CODEQL_SETUP=default (the opt-out to default setup) is retired (#1795).
 step_codeql_stub() {
   local repo="${1:-}" path=".github/workflows/codeql.yml" sha listed=0
   echo "  [codeql] setup=${CODEQL_SETUP}: checking ${repo} for an inherited ${path}"
-  case "$CODEQL_SETUP" in
-    advanced|default) ;;
-    *) echo "::error::CODEQL_SETUP must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2; return 1 ;;
-  esac
-  if [[ "$CODEQL_SETUP" = "default" ]]; then
-    _codeql_optout_preflight "$repo" || return 1
-  else
-    _codeql_listed "${repo#*/}" || listed=$?
-    if [[ "$listed" -eq 2 ]]; then
-      echo "::warning::cannot read ${STANDARDS_REPO}:${CODEQL_LIST_PATH}; ${repo#*/} is not on the advanced list in this checkout, which may be stale. Treating it as unlisted — registering it needs that file, so check token scope / retry if the next step fails" >&2
-    fi
+  _codeql_setup_valid || return 1
+  _codeql_listed "${repo#*/}" || listed=$?
+  if [[ "$listed" -eq 2 ]]; then
+    echo "::warning::cannot read ${STANDARDS_REPO}:${CODEQL_LIST_PATH}; ${repo#*/} is not on the advanced list in this checkout, which may be stale. Treating it as unlisted — registering it needs that file, so check token scope / retry if the next step fails" >&2
   fi
-  if [[ "$listed" -eq 0 && "$CODEQL_SETUP" = "advanced" ]]; then
+  if [[ "$listed" -eq 0 ]]; then
     # With default setup off and no stub there would be no CodeQL analysis at
     # all. Verify the workflow first and leave default setup alone.
     sha="$(_contents_sha "$repo" "$path")" || return 1
@@ -710,24 +651,19 @@ step_codeql_stub() {
   fi
   sha="$(_contents_sha "$repo" "$path")" || return 1
   if [[ -z "$sha" ]]; then
-    echo "  [codeql] no ${path} on ${repo} — it stays on default setup"
-    return 0
+    # Default setup does not satisfy the Actions-bound required CodeQL check
+    # (#1793), so a repo without a CodeQL workflow is not compliant: fail.
+    echo "::error::${repo} has no ${path}, so it cannot merge: the required CodeQL check is bound to GitHub Actions and default setup does not satisfy it (#1795). Add the org stub (standards/workflows/codeql.yml) as ${path}, list the repo in CODEQL_REUSABLE_RULESET_REPOS and adopt the reusable ruleset (standards/ci-standards.md §2 'Adopting the reusable') — the stub reports 'CodeQL / CodeQL', not the bare 'CodeQL' the standard code-quality ruleset requires — then re-run bootstrap." >&2
+    CODEQL_PENDING_NOTICE="CODEQL MISSING: ${repo} has no ${path}, so it cannot satisfy the required CodeQL check. Add the org stub, list the repo in CODEQL_REUSABLE_RULESET_REPOS (standards/ci-standards.md §2 'Adopting the reusable'), then re-run bootstrap."
+    return 1
   fi
-  if [[ "$CODEQL_SETUP" = "advanced" ]]; then
-    CODEQL_LIST_PR_PENDING=0
-    _codeql_register_advanced "$repo" || return 1
-    _codeql_disable_default_setup "$repo" || return 1
-    # Default setup is now off, but apply-repo-settings.sh only learns of the
-    # repo once the list PR merges and the settings channel includes it.
-    [[ "$CODEQL_LIST_PR_PENDING" -eq 1 ]] && _codeql_pending_notice "$repo"
-    return 0
-  fi
-  _codeql_enable_default_setup "$repo" || return 1
-  if _is_dry; then
-    echo "  [dry-run] would open a PR removing the inherited ${path} from ${repo} (opted out: default setup)"
-    return 0
-  fi
-  _codeql_remove_stub "$repo"
+  CODEQL_LIST_PR_PENDING=0
+  _codeql_register_advanced "$repo" || return 1
+  _codeql_disable_default_setup "$repo" || return 1
+  # Default setup is now off, but apply-repo-settings.sh only learns of the
+  # repo once the list PR merges and the settings channel includes it.
+  [[ "$CODEQL_LIST_PR_PENDING" -eq 1 ]] && _codeql_pending_notice "$repo"
+  return 0
 }
 
 # step_rulesets <repo> — apply the sanctioned fleet rulesets (pr-quality +
@@ -927,13 +863,10 @@ main() {
   done
   if [[ -z "$repo" ]] && [[ $# -gt 0 ]]; then repo="$1"; fi
   if [[ -z "$repo" ]] || [[ "$repo" != ?*/?* || "$repo" == */*/* ]]; then
-    echo "::error::usage: $0 [--ring <ring>] [--agent <agent>] [--codeql advanced|default] owner/new-repo   (DRY_RUN=true for a no-write preview)" >&2
+    echo "::error::usage: $0 [--ring <ring>] [--agent <agent>] [--codeql advanced] owner/new-repo   (DRY_RUN=true for a no-write preview)" >&2
     return 2
   fi
-  if [[ "$CODEQL_SETUP" != "advanced" && "$CODEQL_SETUP" != "default" ]]; then
-    echo "::error::--codeql must be 'advanced' or 'default', got '${CODEQL_SETUP}'" >&2
-    return 2
-  fi
+  _codeql_setup_valid || return 2
 
   local cmd
   for cmd in gh jq; do
@@ -955,13 +888,6 @@ main() {
 
   echo "[bootstrap] repo=${repo} dry_run=${DRY_RUN} ring=${RING_AGENT}/${RING} codeql=${CODEQL_SETUP}"
 
-  # Refuse an impossible --codeql default before any step writes anything (the
-  # ring step may open a cross-repo PR; repo settings turn default setup on),
-  # using the same upstream-aware list check as step_codeql_stub. Fails closed
-  # when the upstream list cannot be read.
-  if [[ "$CODEQL_SETUP" = "default" ]] && ! _codeql_optout_preflight "$repo"; then
-    fail_summary "$repo" "codeql-preflight"; return 1
-  fi
   if ! step_ring "$repo"; then fail_summary "$repo" "ring"; return 1; fi
   if ! step_repo_settings "$repo"; then fail_summary "$repo" "repo-settings"; return 1; fi
   if ! step_rulesets "$repo"; then fail_summary "$repo" "rulesets"; return 1; fi
