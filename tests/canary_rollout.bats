@@ -6488,6 +6488,25 @@ GHEOF
   [ "$(printf '%s\n' "$output" | grep -c '^docs/a\.md$')" -eq 1 ]
 }
 
+@test "_gh_changed_files: a 300-file compare with no truncated flag is treated as capped (.github-private#2619)" {
+  local stub; stub="$(mktemp -d "$BATS_TEST_TMPDIR/stub.XXXXXX")"; export PATH="$stub:$PATH"
+  # The live API returns 300 files and omits `.truncated`, so the count is the only signal.
+  jq -n '{files: [range(300) | {filename: "docs/\(.).md"}], commits: [{sha: "aaa"}]}' > "$stub/compare.json"
+  cat > "$stub/gh" <<GHEOF
+#!/usr/bin/env bash
+case "\$*" in
+  */compare/*) cat "$stub/compare.json" ;;
+  */commits/aaa) echo '{"files":[{"filename":"config/ai-engines.json"}]}' ;;
+  *) echo '{}' ;;
+esac
+GHEOF
+  chmod +x "$stub/gh"
+  run bash -c "source '$ORCH'; _gh_changed_files owner/repo base head"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"config/ai-engines.json"* ]]
+  [[ "$output" == *"docs/299.md"* ]]
+}
+
 @test "_gh_changed_files: uses the compare file list directly when not truncated (#1019)" {
   local stub; stub="$(mktemp -d "$BATS_TEST_TMPDIR/stub.XXXXXX")"; export PATH="$stub:$PATH"
   cat > "$stub/gh" <<'GHEOF'
