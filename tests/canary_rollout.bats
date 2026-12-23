@@ -6765,6 +6765,31 @@ JSON
   [[ "$output" == *"personas/"* ]]
 }
 
+# ── paths outside the fleet default that an agent runs at agent_ref (.github-private#2619) ──
+# pr-review and dev-lead read their model chains from config/ai-engines.json at the pinned tag.
+# A change to that file alone must count, or a merged model change never reaches a channel.
+@test "registry: pr-review and dev-lead watch every host path they read at agent_ref (.github-private#2619)" {
+  local agent f hits
+  local -A extra=([pr-review]="evals/deep-review/dev/fewshot.jsonl" [dev-lead]="otel/collector.yaml")
+  for agent in pr-review dev-lead; do
+    for f in config/ai-engines.json scripts/engine.sh prompts/x.md personas/x.yml "${extra[$agent]}"; do
+      hits="$(env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; any_watched_change '$f' \"\$(_watched_paths $agent)\"")"
+      [ "$hits" = 1 ] || { echo "$agent does not watch $f"; return 1; }
+    done
+    hits="$(env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; any_watched_change 'docs/x.md' \"\$(_watched_paths $agent)\"")"
+    [ "$hits" = 0 ] || { echo "$agent watches docs/"; return 1; }
+  done
+}
+
+@test "orchestrator: drift reports a config-only change for pr-review (.github-private#2619)" {
+  local compare='{"files":[{"filename":"config/ai-engines.json"}],"commits":[{"commit":{"message":"feat: x"}}]}'
+  _shipdrift_stub pr-review combsmith/.github-private \
+    cccccccccccccccccccccccccccccccccccccccc aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$compare"
+  run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$SHIPDRIFT_RINGS" bash "$ORCH" drift
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "DRIFT[unshipped] pr-review:"[^$'\n']*"config/" ]]
+}
+
 # ══ #1065: channel resolution must key on the CHANNEL major, not the RELEASE major ═══════
 # A release-v14 / channel-v1 agent (v14 release line not yet migrated to channel tags) has only
 # v1-* channel tags. `_agent_current_major` (the RELEASE major) is 14, but resolution must target
