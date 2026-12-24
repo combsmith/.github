@@ -1125,7 +1125,7 @@ _bodies() { grep '^{' "$CALLS"; }
 @test "CODEQL_REUSABLE_RULESET_REPOS: pinned to the repos confirmed to report CodeQL / CodeQL" {
   run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | LC_ALL=C sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "ContentTwin,TalkTerm,bmad-bgreat-suite,broodly,broodminder-data,empower-personal-dashboard,google-app-scripts,incubator,markets,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
+  [ "$output" = "ContentTwin,TalkTerm,bmad-bgreat-suite,broodly,broodminder-data,cloudalbumsync,empower-personal-dashboard,google-app-scripts,incubator,markets,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
 }
 
 @test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {
