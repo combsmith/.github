@@ -10,6 +10,15 @@ updates:
     labels:
       - "security"
       - "dependencies"
+    groups:
+      # init, analyze and upload-sarif must run from one codeql-action commit:
+      # a split bump fails at runtime ("Loaded a configuration file for version
+      # X, but running version Y") and fails the one-pinned-commit bats checks.
+      # One group makes Dependabot bump them in a single PR (#1801/#1799).
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
 
   # The published workflow templates (#1172). `directory: "/"` scans only
   # `.github/workflows/`, so without this entry the action pins in the templates
