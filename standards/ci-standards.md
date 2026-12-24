@@ -825,6 +825,7 @@ row here:
 | `bmad-bgreat-suite` | security-extended suite, rollout ring 3 (#1766) | org stub |
 | `ContentTwin` | security-extended suite, rollout ring 3 (#1766) | org stub |
 | `markets` | security-extended suite, rollout ring 3 (#1766) | org stub |
+| `spendcomb` | security-extended suite, cut over at creation from `repo-template` (#1701) | org stub |
 
 **Cutover order matters.** Default setup must be **disabled** on a listed repo
 (`gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured`).
