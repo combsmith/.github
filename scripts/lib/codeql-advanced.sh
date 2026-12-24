@@ -90,6 +90,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "bmad-bgreat-suite"
   "ContentTwin"
   "markets"
+  "spendcomb"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
