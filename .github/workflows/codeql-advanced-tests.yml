@@ -89,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          use_re='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/'
+          use_re='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'"'"']?github/codeql-action/'
           rc=0
           files="$(grep -rlE --include='*.yml' --include='*.yaml' "${use_re}" .github/workflows)" || rc=$?
           [ "${rc}" -le 1 ] || { echo "::error::could not read .github/workflows (grep exit ${rc})"; exit 1; }
@@ -103,7 +103,7 @@ jobs:
           shas=""
           while IFS= read -r line; do
             [ -n "${line}" ] || continue
-            if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+            if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[\"\']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
               echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
               exit 1
             fi
@@ -111,7 +111,7 @@ jobs:
           done <<< "${pins}"
           shas="$(printf '%s' "${shas}" | sort -u)"
           if [ "$(wc -l <<< "${shas}")" -ne 1 ]; then
-            echo "::error::github/codeql-action uses point at more than one commit; bump them together:"
+            echo "::error::github/codeql-action uses point at more than one commit (or tag); bump them together:"
             printf '%s' "${pins}"
             exit 1
           fi

@@ -672,7 +672,7 @@ for three reasons. The reusable now meets each of them:
 
 | Old reason for default setup | How the org reusable meets it |
 |---|---|
-| **Managed analyzer versions**: no Dependabot bumps, SHA churn or drift between repos | `github/codeql-action` is SHA-pinned in **one** file, the reusable (annotated with its release tag so Dependabot bumps it, #1689). Every repo picks up the bump through its channel tag, promoted through the canary rings. Repos carry no pin of their own, so they cannot drift. |
+| **Managed analyzer versions**: no Dependabot bumps, SHA churn or drift between repos | `github/codeql-action` is SHA-pinned in **one** file for every consuming repo, the reusable (annotated with its release tag so Dependabot bumps it, #1689). This repo's own `codeql.yml` and live fixture use the same commit; CodeQL Advanced Setup Tests fails a PR whose `github/codeql-action` uses sit on more than one commit or lack a `# vX.Y.Z` tag (#1817). Every repo picks up the bump through its channel tag, promoted through the canary rings. Repos carry no pin of their own, so they cannot drift. |
 | **Automatic language re-detection** | The reusable detects languages on every run from GitHub's language breakdown, as default setup does ([`scripts/codeql-languages.sh`](../scripts/codeql-languages.sh)), and always includes `actions`. A new language is analyzed on the next run without any YAML edit. Swift is not analyzed (it needs a macOS runner). |
 | **Lower CI surface area** | Each repo carries one thin stub with no inputs, which the sweep keeps verbatim and the audit pin-checks. The config, the model pack and the scripts live once, in this repo, at the reusable's own commit (`job.workflow_sha`). |
 

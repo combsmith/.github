@@ -120,12 +120,14 @@ steps_of() { yq -o=json -I=0 ".jobs[\"$1\"].steps" "$REUSABLE"; }
 }
 
 # The CI step that checks the pin against the GitHub API, run against a fake gh.
-# _pin_setup copies every live workflow into $PIN_WORK and writes a fake gh
-# that resolves the refs listed in $PIN_BIN/refs ("<ref> <commit>" per line)
-# and knows nothing else. The live pin is registered as its own tag's commit.
+# _pin_setup [NAME] copies every live workflow into a fresh $PIN_WORK (one per
+# NAME, so a second setup in a test starts clean) and writes a fake gh that
+# resolves the refs listed in $PIN_BIN/refs ("<ref> <commit>" per line) and
+# knows nothing else. The live pin is registered as its own tag's commit.
 _pin_setup() {
-  PIN_WORK="$BATS_TEST_TMPDIR/pin"
-  PIN_BIN="$BATS_TEST_TMPDIR/pinbin"
+  PIN_WORK="$BATS_TEST_TMPDIR/pin-${1:-a}"
+  PIN_BIN="$BATS_TEST_TMPDIR/pinbin-${1:-a}"
+  [ ! -e "$PIN_WORK" ] || { echo "_pin_setup: $PIN_WORK already exists"; return 1; }
   PIN_SCRIPT="$(yq -r '.jobs[].steps[] | select(.name == "Verify the codeql-action pin against its release tag") | .run' \
     "$REPO_ROOT/.github/workflows/codeql-advanced-tests.yml")"
   [ -n "$PIN_SCRIPT" ] && [ "$PIN_SCRIPT" != "null" ]
@@ -205,13 +207,23 @@ _pin_edit() {
   [ "$status" -ne 0 ] || { echo "accepted mixed SHAs in codeql.yml"; return 1; }
   grep -Fq 'more than one commit' <<< "$output" || { echo "wrong failure: $output"; return 1; }
 
-  _pin_setup
+  _pin_setup new-workflow
+  grep -Fq "$other" "$PIN_WORK/.github/workflows/codeql.yml" && { echo "second setup is not clean"; return 1; }
   printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
   printf 'jobs:\n  a:\n    steps:\n      - uses: github/codeql-action/init@%s # v9.9.9\n' "$other" \
     > "$PIN_WORK/.github/workflows/zz-new-codeql-user.yml"
   _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a new workflow on another commit"; return 1; }
   grep -Fq 'zz-new-codeql-user.yml' <<< "$output" || { echo "did not read the new workflow: $output"; return 1; }
+
+  # A quoted uses value is still a use.
+  _pin_setup quoted
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: "github/codeql-action/init@%s" # v9.9.9\n' "$other" \
+    > "$PIN_WORK/.github/workflows/zz-quoted.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a quoted use on another commit"; return 1; }
+  grep -Fq 'more than one commit' <<< "$output" || { echo "wrong failure for a quoted use: $output"; return 1; }
 }
 
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {
