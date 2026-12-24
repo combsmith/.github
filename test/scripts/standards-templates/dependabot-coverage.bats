@@ -140,6 +140,48 @@ published_workflow_dirs() {
   fi
 }
 
+# codeql_action_groups — for each github/codeql-action sub-action pinned in
+# .github/workflows/, one "<sub-action>\t<group>" line: the first group of the
+# root github-actions entry whose patterns match it, or "-" when none does.
+# Dependabot puts a dependency in the first group that matches. A group with
+# `update-types`, `exclude-patterns` or a security-only `applies-to` can still
+# split the sub-actions, so it does not count.
+codeql_action_groups() {
+  local groups dep name pattern group
+  groups="$(yq -o=json -I=0 '.' "$DEPENDABOT_CONFIG" | jq -r '
+    .updates[]
+    | select(."package-ecosystem" == "github-actions" and (.directory == "/" or ((.directories // []) | index("/"))))
+    | (.groups // {}) | to_entries[]
+    | select((.value | has("update-types") or has("exclude-patterns")) | not)
+    | select((.value."applies-to" // "version-updates") == "version-updates")
+    | .key as $g | (.value.patterns // [])[] | [$g, .] | @tsv')" || return 1
+  while IFS= read -r dep; do
+    group="-"
+    while IFS=$'\t' read -r name pattern; do
+      [ -n "$pattern" ] || continue
+      # shellcheck disable=SC2053 # the pattern is a glob, as in Dependabot
+      if [[ "$dep" == $pattern ]]; then group="$name"; break; fi
+    done <<< "$groups"
+    printf '%s\t%s\n' "$dep" "$group"
+  done < <(grep -rhoE 'uses:[[:space:]]*github/codeql-action/[a-z-]+' "${REPO_ROOT}/.github/workflows" \
+    | sed -E 's/^uses:[[:space:]]*//' | sort -u)
+}
+
+# test/workflows/codeql/codeql-workflows.bats requires init and analyze to share
+# one commit. Dependabot sees each sub-action as its own dependency, so without a
+# group it opens one PR per sub-action and none of them can pass (#1812).
+@test "the github/codeql-action sub-actions are bumped together, in one group (#1812)" {
+  run codeql_action_groups
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"github/codeql-action/init"* ]]
+  [[ "$output" == *"github/codeql-action/analyze"* ]]
+  if [ "$(cut -f2 <<< "$output" | sort -u | wc -l)" -ne 1 ] || [[ "$output" == *$'\t-'* ]]; then
+    echo "Each sub-action must fall in the same Dependabot group (- means no group):"
+    echo "$output"
+    return 1
+  fi
+}
+
 # ── The parser, against configs it must read correctly ──────────────────────
 
 @test "parser: reads a directory scalar, an inline directories list and a block list" {
