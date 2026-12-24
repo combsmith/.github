@@ -15,7 +15,14 @@ updates:
       # a split bump fails at runtime ("Loaded a configuration file for version
       # X, but running version Y") and fails the one-pinned-commit bats checks.
       # One group makes Dependabot bump them in a single PR (#1801/#1799).
+      # A group covers version updates only unless `applies-to` says otherwise,
+      # so security updates get their own group with the same patterns.
       codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
+      codeql-action-security:
+        applies-to: security-updates
         patterns:
           - "github/codeql-action"
           - "github/codeql-action/*"
