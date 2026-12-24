@@ -143,24 +143,30 @@ published_workflow_dirs() {
 # codeql_action_groups — for each github/codeql-action sub-action pinned in
 # .github/workflows/, one "<sub-action>\t<group>" line: the first group of the
 # root github-actions entry whose patterns match it, or "-" when none does.
-# Dependabot puts a dependency in the first group that matches. A group with
-# `update-types`, `exclude-patterns` or a security-only `applies-to` can still
-# split the sub-actions, so it does not count.
+# Dependabot puts a dependency in the first group that matches, in config order.
+# A group with `update-types` or `exclude-patterns` can still split the
+# sub-actions, so when it is the first match the sub-action reports "-" (not
+# bumped together) instead of falling through to a later group. Groups that
+# apply only to security updates never take part in version updates: skipped.
 codeql_action_groups() {
-  local groups dep name pattern group
+  local groups dep name restricted pattern group
   groups="$(yq -o=json -I=0 '.' "$DEPENDABOT_CONFIG" | jq -r '
     .updates[]
     | select(."package-ecosystem" == "github-actions" and (.directory == "/" or ((.directories // []) | index("/"))))
     | (.groups // {}) | to_entries[]
-    | select((.value | has("update-types") or has("exclude-patterns")) | not)
-    | select((.value."applies-to" // "version-updates") == "version-updates")
-    | .key as $g | (.value.patterns // [])[] | [$g, .] | @tsv')" || return 1
+    | select((.value."applies-to" // "version-updates") | . == "version-updates" or . == "all")
+    | .key as $g
+    | ((.value | has("update-types") or has("exclude-patterns")) | tostring) as $r
+    | (.value.patterns // [])[] | [$g, $r, .] | @tsv')" || return 1
   while IFS= read -r dep; do
     group="-"
-    while IFS=$'\t' read -r name pattern; do
+    while [ -n "$groups" ] && IFS=$'\t' read -r name restricted pattern; do
       [ -n "$pattern" ] || continue
       # shellcheck disable=SC2053 # the pattern is a glob, as in Dependabot
-      if [[ "$dep" == $pattern ]]; then group="$name"; break; fi
+      if [[ "$dep" == $pattern ]]; then
+        if [ "$restricted" = "false" ]; then group="$name"; fi
+        break
+      fi
     done <<< "$groups"
     printf '%s\t%s\n' "$dep" "$group"
   done < <(grep -rhoE 'uses:[[:space:]]*github/codeql-action/[a-z-]+' "${REPO_ROOT}/.github/workflows" \
@@ -180,6 +186,29 @@ codeql_action_groups() {
     echo "$output"
     return 1
   fi
+}
+
+@test "codeql grouping: a restrictive earlier group is not skipped for a later unrestricted one (#1812)" {
+  DEPENDABOT_CONFIG="${BATS_TEST_TMPDIR}/dependabot.yml"
+  cat > "$DEPENDABOT_CONFIG" <<'YAML'
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      codeql-init-only:
+        patterns: ["github/codeql-action/*"]
+        exclude-patterns: ["github/codeql-action/analyze", "github/codeql-action/upload-sarif"]
+      codeql-action:
+        patterns: ["github/codeql-action/*"]
+YAML
+  run codeql_action_groups
+  [ "$status" -eq 0 ]
+  # init matches the restrictive group first, so it must not report the later one.
+  [[ "$output" == *$'github/codeql-action/init\t-'* ]]
+  [[ "$output" != *"codeql-init-only"* ]]
 }
 
 # ── The parser, against configs it must read correctly ──────────────────────
