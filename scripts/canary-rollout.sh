@@ -3781,8 +3781,9 @@ _watched_paths() {
 # compare API (one per line; empty on error / no diff). Raw fetch + local jq (mirrors _run_json)
 # so a test stub can serve the compare payload without re-implementing --jq.
 #
-# TRUNCATION (#1019): the compare API caps `.files` at 300 entries and sets
-# `.truncated: true` when the range exceeds it. Reading `.files` alone would then
+# TRUNCATION (#1019): the compare API caps `.files` at 300 entries. It does not reliably say so
+# (a capped response was seen with no `.truncated` field at all), so a list of 300 or more counts
+# as truncated too. Reading `.files` alone would then
 # silently OMIT changed paths — and since autocut ships a new version only when a
 # WATCHED path changed, an omitted `scripts/…` entry means the cut is skipped and
 # the change never reaches the fleet, with nothing red anywhere. That is exactly the
@@ -3797,7 +3798,7 @@ _gh_changed_files() {
   json="$(gh api "repos/$repo/compare/$base...$head" 2>/dev/null)" || { echo ""; return 0; }
   [[ -z "$json" ]] && { echo ""; return 0; }
 
-  truncated="$(jq -r '.truncated // false' <<< "$json" 2>/dev/null || echo false)"
+  truncated="$(jq -r '(.truncated == true) or ((.files // [] | length) >= 300)' <<< "$json" 2>/dev/null || echo false)"
   if [[ "$truncated" != "true" ]]; then
     jq -r '.files[]?.filename // empty' <<< "$json" 2>/dev/null || echo ""
     return 0
