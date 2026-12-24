@@ -6488,6 +6488,25 @@ GHEOF
   [ "$(printf '%s\n' "$output" | grep -c '^docs/a\.md$')" -eq 1 ]
 }
 
+@test "_gh_changed_files: a 300-file compare with no truncated flag is treated as capped (.github-private#2619)" {
+  local stub; stub="$(mktemp -d "$BATS_TEST_TMPDIR/stub.XXXXXX")"; export PATH="$stub:$PATH"
+  # The live API returns 300 files and omits `.truncated`, so the count is the only signal.
+  jq -n '{files: [range(300) | {filename: "docs/\(.).md"}], commits: [{sha: "aaa"}]}' > "$stub/compare.json"
+  cat > "$stub/gh" <<GHEOF
+#!/usr/bin/env bash
+case "\$*" in
+  */compare/*) cat "$stub/compare.json" ;;
+  */commits/aaa) echo '{"files":[{"filename":"config/ai-engines.json"}]}' ;;
+  *) echo '{}' ;;
+esac
+GHEOF
+  chmod +x "$stub/gh"
+  run bash -c "source '$ORCH'; _gh_changed_files owner/repo base head"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"config/ai-engines.json"* ]]
+  [[ "$output" == *"docs/299.md"* ]]
+}
+
 @test "_gh_changed_files: uses the compare file list directly when not truncated (#1019)" {
   local stub; stub="$(mktemp -d "$BATS_TEST_TMPDIR/stub.XXXXXX")"; export PATH="$stub:$PATH"
   cat > "$stub/gh" <<'GHEOF'
@@ -6763,6 +6782,31 @@ JSON
   [[ "$output" == *"scripts/"* ]]
   [[ "$output" == *"prompts/"* ]]
   [[ "$output" == *"personas/"* ]]
+}
+
+# ── paths outside the fleet default that an agent runs at agent_ref (.github-private#2619) ──
+# pr-review and dev-lead read their model chains from config/ai-engines.json at the pinned tag.
+# A change to that file alone must count, or a merged model change never reaches a channel.
+@test "registry: pr-review and dev-lead watch every host path they read at agent_ref (.github-private#2619)" {
+  local agent f hits
+  local -A extra=([pr-review]="evals/deep-review/dev/fewshot.jsonl" [dev-lead]="otel/collector.yaml")
+  for agent in pr-review dev-lead; do
+    for f in config/ai-engines.json scripts/engine.sh prompts/x.md personas/x.yml "${extra[$agent]}"; do
+      hits="$(env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; any_watched_change '$f' \"\$(_watched_paths $agent)\"")"
+      [ "$hits" = 1 ] || { echo "$agent does not watch $f"; return 1; }
+    done
+    hits="$(env CANARY_RINGS="$RINGS" bash -c "source '$ORCH'; any_watched_change 'docs/x.md' \"\$(_watched_paths $agent)\"")"
+    [ "$hits" = 0 ] || { echo "$agent watches docs/"; return 1; }
+  done
+}
+
+@test "orchestrator: drift reports a config-only change for pr-review (.github-private#2619)" {
+  local compare='{"files":[{"filename":"config/ai-engines.json"}],"commits":[{"commit":{"message":"feat: x"}}]}'
+  _shipdrift_stub pr-review combsmith/.github-private \
+    cccccccccccccccccccccccccccccccccccccccc aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$compare"
+  run env GITHUB_REPOSITORY="combsmith/.github" CANARY_RINGS="$SHIPDRIFT_RINGS" bash "$ORCH" drift
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "DRIFT[unshipped] pr-review:"[^$'\n']*"config/" ]]
 }
 
 # ══ #1065: channel resolution must key on the CHANNEL major, not the RELEASE major ═══════
