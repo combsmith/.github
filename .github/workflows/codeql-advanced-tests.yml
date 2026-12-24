@@ -16,14 +16,11 @@ on:
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
-      - '.github/workflows/codeql-reusable.yml'
-      - '.github/workflows/codeql-trusted-owner-tests.yml'
-      - '.github/workflows/canary-rollout.yml'
+      - '.github/workflows/**'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
       - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
-      - '.github/workflows/codeql-advanced-tests.yml'
   push:
     branches: [main]
     paths:
@@ -33,14 +30,11 @@ on:
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
-      - '.github/workflows/codeql-reusable.yml'
-      - '.github/workflows/codeql-trusted-owner-tests.yml'
-      - '.github/workflows/canary-rollout.yml'
+      - '.github/workflows/**'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
       - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
-      - '.github/workflows/codeql-advanced-tests.yml'
 
 permissions: {}
 
@@ -82,34 +76,50 @@ jobs:
       - name: bats
         run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/scripts/codeql-gate/ test/workflows/codeql/
 
-      # #1689 AC 5: every github/codeql-action pin in the reusable and its live
-      # fixture must be the commit its `# vX.Y.Z` release tag resolves to on
-      # GitHub, so the comment Dependabot reads tells the truth. A pin with no
-      # release-tag comment (e.g. a codeql-bundle tag) fails closed. Exercised
-      # against a fake gh by test/workflows/codeql/codeql-workflows.bats.
+      # #1689 AC 5, #1817: every github/codeql-action use in every workflow
+      # under .github/workflows (codeql.yml, the reusable, its live fixture
+      # and any new one) must sit on one commit, annotated with the `# vX.Y.Z`
+      # action release tag that resolves to it on GitHub, so the comment
+      # Dependabot reads tells the truth and a split bump cannot land. A pin
+      # with no release-tag comment (e.g. a codeql-bundle tag) or a second
+      # commit fails closed. Exercised against a fake gh by
+      # test/workflows/codeql/codeql-workflows.bats.
       - name: Verify the codeql-action pin against its release tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          pins="$(grep -hE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/' \
-            .github/workflows/codeql-reusable.yml .github/workflows/codeql-trusted-owner-tests.yml)"
-          [ -n "${pins}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
-          checked=""
+          use_re='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/'
+          rc=0
+          files="$(grep -rlE --include='*.yml' --include='*.yaml' "${use_re}" .github/workflows)" || rc=$?
+          [ "${rc}" -le 1 ] || { echo "::error::could not read .github/workflows (grep exit ${rc})"; exit 1; }
+          files="$(sort <<< "${files}")"
+          [ -n "${files}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
+          pins=""
+          while IFS= read -r file; do
+            echo "scanned ${file}"
+            pins+="$(grep -HE "${use_re}" "${file}")"$'\n'
+          done <<< "${files}"
+          shas=""
           while IFS= read -r line; do
+            [ -n "${line}" ] || continue
             if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
               echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
               exit 1
             fi
-            sha="${BASH_REMATCH[1]}"
-            tag="${BASH_REMATCH[2]}"
-            case " ${checked} " in *" ${sha}@${tag} "*) continue ;; esac
-            tag_commit="$(gh api "repos/github/codeql-action/commits/${tag}" --jq .sha)"
-            pinned_commit="$(gh api "repos/github/codeql-action/commits/${sha}" --jq .sha)"
-            if [ "${tag_commit}" != "${sha}" ] || [ "${pinned_commit}" != "${sha}" ]; then
-              echo "::error::github/codeql-action@${sha} is annotated ${tag}, but ${tag} resolves to ${tag_commit}"
-              exit 1
-            fi
-            echo "github/codeql-action ${tag} = ${sha} (verified)"
-            checked="${checked} ${sha}@${tag}"
+            shas+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"$'\n'
           done <<< "${pins}"
+          shas="$(printf '%s' "${shas}" | sort -u)"
+          if [ "$(wc -l <<< "${shas}")" -ne 1 ]; then
+            echo "::error::github/codeql-action uses point at more than one commit; bump them together:"
+            printf '%s' "${pins}"
+            exit 1
+          fi
+          read -r sha tag <<< "${shas}"
+          tag_commit="$(gh api "repos/github/codeql-action/commits/${tag}" --jq .sha)"
+          pinned_commit="$(gh api "repos/github/codeql-action/commits/${sha}" --jq .sha)"
+          if [ "${tag_commit}" != "${sha}" ] || [ "${pinned_commit}" != "${sha}" ]; then
+            echo "::error::github/codeql-action@${sha} is annotated ${tag}, but ${tag} resolves to ${tag_commit}"
+            exit 1
+          fi
+          echo "github/codeql-action ${tag} = ${sha} (verified)"
