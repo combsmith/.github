@@ -220,8 +220,9 @@ mutations_enabled() {
 write_audit_status() {
   local inconclusive='[]'
   if [[ -f "${INCONCLUSIVE_REPOS_FILE:-}" || -f "${INCONCLUSIVE_CHECKS_FILE:-}" ]]; then
-    inconclusive=$({ cat "${INCONCLUSIVE_REPOS_FILE:-/dev/null}" 2>/dev/null
-                     cut -f1 "${INCONCLUSIVE_CHECKS_FILE:-/dev/null}" 2>/dev/null; } \
+    inconclusive=$({ [[ -f "${INCONCLUSIVE_REPOS_FILE:-}" ]] && cat "$INCONCLUSIVE_REPOS_FILE"
+                     [[ -f "${INCONCLUSIVE_CHECKS_FILE:-}" ]] && cut -f1 "$INCONCLUSIVE_CHECKS_FILE"
+                     true; } \
       | jq -R -s -c 'split("\n") | map(select(length > 0)) | unique')
   fi
   jq -n --argjson scan "$1" --arg issues "$2" --argjson inc "$inconclusive" \
@@ -4031,8 +4032,9 @@ HEREDOC
       echo
       echo "These repos had a check that could not run. Treat them as **unknown**, not clean:"
       echo
-      { cat "$INCONCLUSIVE_REPOS_FILE" 2>/dev/null | sed 's/$/\t(collection failed; some checks skipped)/'
-        cat "$INCONCLUSIVE_CHECKS_FILE" 2>/dev/null; } | sort -u \
+      { [[ -f "$INCONCLUSIVE_REPOS_FILE" ]] && sed 's/$/\t(collection failed; some checks skipped)/' "$INCONCLUSIVE_REPOS_FILE"
+        [[ -f "$INCONCLUSIVE_CHECKS_FILE" ]] && cat "$INCONCLUSIVE_CHECKS_FILE"
+        true; } | sort -u \
         | awk -F'\t' '{ printf "- `%s` — %s\n", $1, ($2 == "" ? "checks skipped" : $2) }'
       echo
     } >> "$SUMMARY_FILE"

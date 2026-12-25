@@ -51,3 +51,16 @@ _main() {
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(jq -c . "$STATUS_FILE")" = '{"scan_complete":true,"issue_management":"skipped"}' ]
 }
+
+@test "status: a repo with a skipped check is listed in inconclusive_repos and the summary" {
+  _main 'check_labels() { mark_repo_inconclusive demo; }'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(jq -c .inconclusive_repos "$STATUS_FILE")" = '["demo"]' ]
+  grep -q 'Unknown coverage' "$TEST_TMP/summary.md"
+}
+
+@test "status: a failed issue write records issue management as incomplete" {
+  APPLY_ENV=true _main 'ISSUE_WRITE_FAILURES=1'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(jq -r .issue_management "$STATUS_FILE")" = "incomplete" ]
+}
