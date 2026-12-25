@@ -130,7 +130,8 @@ _pin_setup() {
   [ ! -e "$PIN_WORK" ] || { echo "_pin_setup: $PIN_WORK already exists"; return 1; }
   PIN_SCRIPT="$(yq -r '.jobs[].steps[] | select(.name == "Verify the codeql-action pin against its release tag") | .run' \
     "$REPO_ROOT/.github/workflows/codeql-advanced-tests.yml")"
-  [ -n "$PIN_SCRIPT" ] && [ "$PIN_SCRIPT" != "null" ]
+  [ -n "$PIN_SCRIPT" ] && [ "$PIN_SCRIPT" != "null" ] \
+    || { echo "_pin_setup: 'Verify the codeql-action pin against its release tag' step not found in codeql-advanced-tests.yml"; return 1; }
   mkdir -p "$PIN_WORK/.github" "$PIN_BIN"
   cp -R "$REPO_ROOT/.github/workflows" "$PIN_WORK/.github/workflows"
   PIN_SHA="$(grep -Eo 'github/codeql-action/init@[0-9a-f]{40}' "$REUSABLE" | head -1 | sed 's#.*@##')"
@@ -171,9 +172,11 @@ _pin_edit() {
 
 @test "ci: the codeql-action pin check rejects a pin whose tag resolves elsewhere" {
   _pin_setup
-  printf '%s %s\n' "$PIN_TAG" ffffffffffffffffffffffffffffffffffffffff > "$PIN_BIN/refs"
+  printf '%s %s\n%s %s\n' "$PIN_TAG" ffffffffffffffffffffffffffffffffffffffff "$PIN_SHA" "$PIN_SHA" > "$PIN_BIN/refs"
   _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a pin whose tag resolves elsewhere"; return 1; }
+  grep -Fq "but $PIN_TAG resolves to ffffffffffffffffffffffffffffffffffffffff" <<< "$output" \
+    || { echo "failed on something other than the tag/commit comparison: $output"; return 1; }
 }
 
 @test "ci: the codeql-action pin check rejects an unannotated pin" {
