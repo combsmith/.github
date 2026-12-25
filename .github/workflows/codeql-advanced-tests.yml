@@ -89,7 +89,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          use_re='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'"'"']?github/codeql-action/'
+          # Discovery is deliberately broad: any non-comment line naming the
+          # action (quoted key, flow mapping, multiline value, ...). Validation
+          # below is strict and anchored on the `uses` key, so a spelling it
+          # cannot read fails closed instead of being skipped.
+          use_re='^[^#]*github/codeql-action/[a-z-]+@'
+          pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
           rc=0
           files="$(grep -rlE --include='*.yml' --include='*.yaml' "${use_re}" .github/workflows)" || rc=$?
           [ "${rc}" -le 1 ] || { echo "::error::could not read .github/workflows (grep exit ${rc})"; exit 1; }
@@ -103,11 +108,12 @@ jobs:
           shas=""
           while IFS= read -r line; do
             [ -n "${line}" ] || continue
-            if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[\"\']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+            # grep -H prefixes "<file>:"; validate only the YAML line itself.
+            if ! [[ "${line#*:}" =~ ${pin_re} ]]; then
               echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
               exit 1
             fi
-            shas+="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"$'\n'
+            shas+="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"$'\n'
           done <<< "${pins}"
           shas="$(printf '%s' "${shas}" | sort -u)"
           if [ "$(wc -l <<< "${shas}")" -ne 1 ]; then

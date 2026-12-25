@@ -227,6 +227,25 @@ _pin_edit() {
   _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a quoted use on another commit"; return 1; }
   grep -Fq 'more than one commit' <<< "$output" || { echo "wrong failure for a quoted use: $output"; return 1; }
+
+  # A reference that appears only inside the uses value's trailing comment is
+  # not the pin: the value itself (@v4) must be rejected.
+  local sha
+  sha="$PIN_SHA"
+  _pin_setup comment
+  printf 'jobs:\n  a:\n    steps:\n      - uses: "github/codeql-action/init@v4" # github/codeql-action/init@%s # v9.9.9\n' "$sha" \
+    > "$PIN_WORK/.github/workflows/zz-comment.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a pin that exists only in a comment"; return 1; }
+  grep -Fq 'not' <<< "$output" || { echo "wrong failure for comment pin: $output"; return 1; }
+
+  # Other valid YAML spellings are discovered and fail closed, not skipped.
+  _pin_setup yamlforms
+  printf 'jobs:\n  a:\n    steps:\n      - "uses": github/codeql-action/init@v4\n      - { uses: github/codeql-action/init@v4 }\n' \
+    > "$PIN_WORK/.github/workflows/zz-forms.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "skipped a valid YAML spelling of uses"; return 1; }
+  grep -Fq 'zz-forms.yml' <<< "$output" || { echo "did not flag the YAML forms: $output"; return 1; }
 }
 
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {
