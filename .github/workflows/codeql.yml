@@ -65,14 +65,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           # `actions` and `python` are interpreted — no compilation step.
           build-mode: none
           # No `queries:` input: the `default` suite, as default setup ran.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           # Upload after the filter below. `failure-only` still sends a failed
@@ -139,7 +139,7 @@ jobs:
                     | (.[0].results // []) | removed($now.results // [])
                     | . != null and all(rule == "actions/unpinned-tag" and org_ref)))' "$SARIF_IN" > /dev/null
       - name: Upload CodeQL results
-        uses: github/codeql-action/upload-sarif@977e6ceaea7361825998245d787fa3b4d6b9e5df # codeql-bundle-v2.27.0
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif-filtered/${{ matrix.language }}.sarif
           category: /language:${{ matrix.language }}
