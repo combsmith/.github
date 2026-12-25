@@ -32,9 +32,8 @@ reached a median of about 1,060 words, two thirds of it restating code, before i
 The area replaces a type such as `feat:`, which tells a reader less. One exception: a repo whose release tooling reads
 Conventional Commits types keeps the type, as `feat(area): plain verb phrase (#issue)`, and marks a breaking change
 `feat(area)!:`. Today that is this repo and `.github-private`. Their canary autocut (`scripts/canary-rollout.sh`) reads
-`feat:` at the start of the squash subject for a minor bump, and `!:` there for a major one. Only the title's `!` (and
-the autocut's `workflow_call` interface check) marks a breaking change: a `BREAKING CHANGE:` line in the body will not
-be read by the release tooling (see #1573).
+`feat:` at the start of the squash subject for a minor bump, and `!:` there for a major one. Only the title's `!` marks
+a breaking change: once #1573 lands, `BREAKING CHANGE:` lines in the body will not be read by the release tooling.
 
 ### Pull request bodies
 
