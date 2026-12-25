@@ -117,6 +117,9 @@ ISSUES_ADDED=0
 ISSUES_EXISTING=0
 ISSUES_REMOVED=0
 ISSUES_RETRIGGERED=0
+# Issue writes (create/update/close/umbrella/re-trigger) that failed. Non-zero means
+# issue management is `incomplete`, never `complete` (audit-status.json).
+ISSUE_WRITE_FAILURES=0
 
 REQUIRED_WORKFLOWS=(ci.yml sonarcloud.yml dev-lead.yml dependabot-automerge.yml dependency-audit.yml agent-shield.yml pr-review-mention.yml feature-ideation.yml pr-auto-review.yml initiative-driver.yml nosonar-marker-gate.yml)
 # nosonar-marker-gate.yml became required org-wide when it rolled out to the
@@ -211,9 +214,20 @@ mutations_enabled() {
 # write_audit_status <scan_complete> <issue_management>: record how far the run got.
 #   <scan_complete>    — true once every repo was checked and summary.md written
 #   <issue_management> — not_started | incomplete | complete | skipped
+# `scan_complete` means the repo loop finished, not that every check ran: repos with
+# a skipped (inconclusive) check are listed in `inconclusive_repos` (key absent when
+# there are none) and must be read as unknown, never clean.
 write_audit_status() {
-  jq -n --argjson scan "$1" --arg issues "$2" \
-    '{scan_complete: $scan, issue_management: $issues}' > "$AUDIT_STATUS_FILE"
+  local inconclusive='[]'
+  if [[ -f "${INCONCLUSIVE_REPOS_FILE:-}" || -f "${INCONCLUSIVE_CHECKS_FILE:-}" ]]; then
+    inconclusive=$({ cat "${INCONCLUSIVE_REPOS_FILE:-/dev/null}" 2>/dev/null
+                     cut -f1 "${INCONCLUSIVE_CHECKS_FILE:-/dev/null}" 2>/dev/null; } \
+      | jq -R -s -c 'split("\n") | map(select(length > 0)) | unique')
+  fi
+  jq -n --argjson scan "$1" --arg issues "$2" --argjson inc "$inconclusive" \
+    '{scan_complete: $scan, issue_management: $issues}
+     + (if ($inc | length) > 0 then {inconclusive_repos: $inc} else {} end)' \
+    > "$AUDIT_STATUS_FILE"
 }
 
 # mark_repo_audited <repo>: record that <repo>'s checks ran this execution.
@@ -324,14 +338,14 @@ gh_api() {
     fi
     err=$(cat "$errfile")
     if response_is_final_error "$err"; then
-      response_is_http_404 "$err" || info "gh api $1 failed, not retried: $err"
+      response_is_http_404 "$err" || info "gh api $* failed, not retried: $err"
       rm -f "$errfile"
       return 1
     fi
     if [[ "$i" -lt "$retries" ]]; then
       sleep $((i * 2))
     else
-      info "gh api $1 failed after $retries retries" >&2
+      info "gh api $* failed after $retries retries" >&2
     fi
   done
   rm -f "$errfile"
@@ -3551,6 +3565,7 @@ This finding is still open.
       ISSUES_EXISTING=$((ISSUES_EXISTING + 1))
     else
       warn "Failed to update existing issue #$existing in $repo for: $check"
+      ISSUE_WRITE_FAILURES=$((ISSUE_WRITE_FAILURES + 1))
     fi
 
     # Route `rulesets` findings away from dev-lead (issue #1093, decision #1037).
@@ -3589,6 +3604,7 @@ This finding is still open.
       # is not left without its trigger label.
       gh issue edit "$existing" --repo "$ORG/$repo" --add-label "dev-lead" 2>/dev/null || true
       warn "Failed to re-trigger dev-lead on issue #$existing in $repo for: $check"
+      ISSUE_WRITE_FAILURES=$((ISSUE_WRITE_FAILURES + 1))
     fi
     # Record existing issue for umbrella
     jq --null-input \
@@ -3712,6 +3728,7 @@ ${AUDIT_GENERATED_MARKER}"
     fi
   else
     warn "Failed to create issue in $repo for: $check"
+    ISSUE_WRITE_FAILURES=$((ISSUE_WRITE_FAILURES + 1))
   fi
 }
 
@@ -3840,6 +3857,7 @@ Findings are grouped by remediation category. Address each category together to 
     info "Created umbrella issue: $umbrella_url"
   else
     warn "Failed to create umbrella issue in $ORG/.github"
+    ISSUE_WRITE_FAILURES=$((ISSUE_WRITE_FAILURES + 1))
   fi
 }
 
@@ -3952,6 +3970,7 @@ close_resolved_issues() {
         ISSUES_REMOVED=$((ISSUES_REMOVED + 1))
       else
         warn "Failed to close resolved issue #$issue_num in $repo: $issue_title"
+        ISSUE_WRITE_FAILURES=$((ISSUE_WRITE_FAILURES + 1))
       fi
     fi
   done < <(echo "$open_issues_json" | jq -c '.[]' 2>/dev/null)
@@ -4005,6 +4024,19 @@ generate_summary() {
 | Warnings (should fix) | $warning_count |
 
 HEREDOC
+
+  if [[ -f "$INCONCLUSIVE_REPOS_FILE" || -f "$INCONCLUSIVE_CHECKS_FILE" ]]; then
+    {
+      echo "### Unknown coverage (inconclusive checks)"
+      echo
+      echo "These repos had a check that could not run. Treat them as **unknown**, not clean:"
+      echo
+      { cat "$INCONCLUSIVE_REPOS_FILE" 2>/dev/null | sed 's/$/\t(collection failed; some checks skipped)/'
+        cat "$INCONCLUSIVE_CHECKS_FILE" 2>/dev/null; } | sort -u \
+        | awk -F'\t' '{ printf "- `%s` — %s\n", $1, ($2 == "" ? "checks skipped" : $2) }'
+      echo
+    } >> "$SUMMARY_FILE"
+  fi
 
   if [[ "$total_findings" -eq 0 ]]; then
     echo "All repositories are fully compliant! No findings." >> "$SUMMARY_FILE"
@@ -4466,7 +4498,12 @@ main() {
   if mutations_enabled && [[ "$CREATE_ISSUES" = "true" ]]; then
     printf '{"added":%d,"existing":%d,"removed":%d,"retriggered":%d}\n' \
       "$ISSUES_ADDED" "$ISSUES_EXISTING" "$ISSUES_REMOVED" "$ISSUES_RETRIGGERED" > "$ISSUE_COUNTS_FILE"
-    write_audit_status true complete
+    if [[ "$ISSUE_WRITE_FAILURES" -gt 0 ]]; then
+      warn "$ISSUE_WRITE_FAILURES issue write(s) failed — recording issue_management as incomplete"
+      write_audit_status true incomplete
+    else
+      write_audit_status true complete
+    fi
     cat >> "$SUMMARY_FILE" <<HEREDOC
 
 ## Issue Management

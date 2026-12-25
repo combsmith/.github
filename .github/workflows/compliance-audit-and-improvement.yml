@@ -499,9 +499,16 @@ jobs:
               the summary, and file ONE issue in `${{ github.repository }}` (deduplicated) titled
               `fix: compliance audit input missing — <input>` linking this run.
             - **An audit that did not succeed** may still have left a report. Read `audit-status.json`:
-              - `scan_complete: true` — `findings.json` covers every repo scanned; use it, and take the
-                counts from it, because the job outputs above are blank. `issue_management` other than
-                `complete` means issue creation, updates and closures are unfinished; say so.
+              - `scan_complete: true` — `findings.json` covers every repo the scan loop reached; use it, and
+                take the counts from it, because the job outputs above are blank. This means the loop
+                finished, not that every check ran: repos listed in `inconclusive_repos` (also under
+                "Unknown coverage" in `summary.md`) had a skipped check, so report them as unknown, never
+                clean. Findings in the `rulesets` and `bootstrap` categories are routed by the audit to
+                `dev-lead:hands-off`; keep that label on them instead of `dev-lead`.
+              - `issue_management` of `not_started` or `incomplete` means issue creation, updates and
+                closures are unfinished (`incomplete` also covers failed issue writes); say so.
+                `skipped` is intentional (read-only or dry-run audit, no issue mutations by design); do
+                not report it as unfinished, and keep the dry-run restriction. `complete` means finished.
               - `scan_complete: false`, or no status file — the findings are incomplete. Report those
                 present, and never read a repo without findings as clean.
               - Either way still file the missing-input issue, saying which part is missing.
