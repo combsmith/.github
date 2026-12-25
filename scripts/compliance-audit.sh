@@ -11,6 +11,7 @@
 #   $REPORT_DIR/findings.json      — machine-readable findings
 #   $REPORT_DIR/summary.md         — human-readable report
 #   $REPORT_DIR/issue-counts.json  — issue management counts (added/existing/removed)
+#   $REPORT_DIR/audit-status.json  — how far the run got (write_audit_status)
 #
 # Environment variables:
 #   GH_TOKEN               — GitHub token with repo/org scope (required)
@@ -78,6 +79,9 @@ FINDINGS_FILE="$REPORT_DIR/findings.json"
 SUMMARY_FILE="$REPORT_DIR/summary.md"
 ISSUES_FILE="$REPORT_DIR/issues.json"
 ISSUE_COUNTS_FILE="$REPORT_DIR/issue-counts.json"
+# How far this run got (#1828). A cancelled job still uploads its report, so the
+# report itself must say whether findings.json covers every repo.
+AUDIT_STATUS_FILE="$REPORT_DIR/audit-status.json"
 # Repos whose checks actually RAN this execution (issue #1036, AC2). A repo not
 # recorded here was skipped/unscanned, so close_resolved_issues() must not treat
 # its empty findings set as "everything fixed".
@@ -204,6 +208,14 @@ mutations_enabled() {
   [[ "$APPLY" = "true" ]] && [[ "$DRY_RUN" != "true" ]]
 }
 
+# write_audit_status <scan_complete> <issue_management>: record how far the run got.
+#   <scan_complete>    — true once every repo was checked and summary.md written
+#   <issue_management> — not_started | incomplete | complete | skipped
+write_audit_status() {
+  jq -n --argjson scan "$1" --arg issues "$2" \
+    '{scan_complete: $scan, issue_management: $issues}' > "$AUDIT_STATUS_FILE"
+}
+
 # mark_repo_audited <repo>: record that <repo>'s checks ran this execution.
 mark_repo_audited() {
   printf '%s\n' "$1" >> "$AUDITED_REPOS_FILE"
@@ -222,6 +234,13 @@ repo_was_audited() {
 response_is_http_404() {
   local response="$1"
   [[ "$response" == *"HTTP 404"* || "$response" == *'"status":"404"'* ]]
+}
+
+# response_is_final_error <captured gh output>: return 0 when repeating a failed
+# `gh api` call cannot change the answer: a 404, or a 403 because the token lacks
+# the permission. A rate-limit 403 is not final.
+response_is_final_error() {
+  response_is_http_404 "$1" || [[ "$1" == *"Resource not accessible by"* ]]
 }
 
 # mark_repo_inconclusive <repo>: record that a closure-relevant check failed for <repo>.
@@ -290,14 +309,24 @@ escape_ere() {
   printf '%s' "$1" | sed 's/[][\.^$*+?(){}|\\/{}]/\\&/g'
 }
 
-# Retry wrapper for gh api calls (handles rate limits)
+# Retry wrapper for gh api calls (handles rate limits). A final error (404, token
+# permission) returns 1 at once: retrying each missing file cost 6s of sleeps and
+# pushed the audit job past its timeout (#1828).
 gh_api() {
   local retries=3
-  local output
+  local output errfile err
+  errfile=$(mktemp)
   for i in $(seq 1 $retries); do
-    if output=$(gh api "$@" 2>/dev/null); then
+    if output=$(gh api "$@" 2>"$errfile"); then
+      rm -f "$errfile"
       echo "$output"
       return 0
+    fi
+    err=$(cat "$errfile")
+    if response_is_final_error "$err"; then
+      response_is_http_404 "$err" || info "gh api $1 failed, not retried: $err"
+      rm -f "$errfile"
+      return 1
     fi
     if [[ "$i" -lt "$retries" ]]; then
       sleep $((i * 2))
@@ -305,6 +334,7 @@ gh_api() {
       info "gh api $1 failed after $retries retries" >&2
     fi
   done
+  rm -f "$errfile"
   return 1
 }
 
@@ -4281,6 +4311,7 @@ main() {
   # FINDINGS_FILE) so they stay non-blocking (#645).
   : > "$STRUCTURAL_FINDINGS_FILE"
   : > "$STRUCTURAL_LINT_ERROR_FILE"
+  write_audit_status false not_started
 
   # Get all non-archived repos in the org
   local repos
@@ -4382,10 +4413,12 @@ main() {
   # Append the informational (non-blocking) AGENTS.md structural-findings section
   # (#645). Ordered before issue management so it is part of the summary body.
   append_structural_findings_summary
+  write_audit_status true not_started
 
   # Create/update/close issues — only when mutation is explicitly enabled (AC4).
   if mutations_enabled && [[ "$CREATE_ISSUES" = "true" ]]; then
     info "Managing issues..."
+    write_audit_status true incomplete
 
     for repo in $repos; do
       # Repos the org standard does not serve are never managed (#1343).
@@ -4433,6 +4466,7 @@ main() {
   if mutations_enabled && [[ "$CREATE_ISSUES" = "true" ]]; then
     printf '{"added":%d,"existing":%d,"removed":%d,"retriggered":%d}\n' \
       "$ISSUES_ADDED" "$ISSUES_EXISTING" "$ISSUES_REMOVED" "$ISSUES_RETRIGGERED" > "$ISSUE_COUNTS_FILE"
+    write_audit_status true complete
     cat >> "$SUMMARY_FILE" <<HEREDOC
 
 ## Issue Management
@@ -4446,6 +4480,7 @@ main() {
 HEREDOC
   else
     printf '{"added":0,"existing":0,"removed":0,"retriggered":0}\n' > "$ISSUE_COUNTS_FILE"
+    write_audit_status true skipped
     cat >> "$SUMMARY_FILE" <<HEREDOC
 
 ## Issue Management

@@ -57,7 +57,8 @@ jobs:
   audit:
     name: Compliance Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Runs took 21-26 minutes in December 2026; one reached 30 and was cancelled (#1828).
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
@@ -165,6 +166,7 @@ jobs:
           ORG="${{ github.repository_owner }}"
           TARGET_REPO="${{ inputs.target_repo || '' }}"
           REPORT_FILE=$(mktemp)
+          READ_ERR=$(mktemp)   # gh's stderr of the current telemetry read
 
           # Get list of repos to scan
           if [ -n "$TARGET_REPO" ]; then
@@ -201,7 +203,8 @@ jobs:
             READ_ERRORS='[]'
             if ! FAILED_RUNS=$(gh run list --repo "$FULL_REPO" --limit 50 \
               --json name,status,conclusion,createdAt,event,url \
-              -q '[.[] | select(.conclusion == "failure")]' 2>/dev/null); then
+              -q '[.[] | select(.conclusion == "failure")]' 2>"$READ_ERR"); then
+              health_read_warning "$FULL_REPO" workflow_runs "$READ_ERR"
               FAILED_RUNS='[]'
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["workflow_runs"]')
             fi
@@ -213,7 +216,8 @@ jobs:
             # ── Open PR health ──
             if ! OPEN_PRS=$(gh pr list --repo "$FULL_REPO" --state open \
               --json number,title,author,isDraft,updatedAt,url,createdAt \
-              -q '.' 2>/dev/null); then
+              -q '.' 2>"$READ_ERR"); then
+              health_read_warning "$FULL_REPO" open_prs "$READ_ERR"
               OPEN_PRS='[]'
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["open_prs"]')
             fi
@@ -240,10 +244,11 @@ jobs:
             # default branch; `configured` is null when unreadable, never false.
             # If default branch lookup fails, mark branch protection as unreadable
             # instead of silently defaulting to 'main' (#1720, #2521).
-            if DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>/dev/null); then
+            if DEFAULT_BRANCH=$(gh api "repos/$FULL_REPO" -q '.default_branch' 2>"$READ_ERR"); then
               BRANCH_PROTECTION=$(health_branch_protection "$FULL_REPO" "$DEFAULT_BRANCH" \
                 | jq -c --arg b "$DEFAULT_BRANCH" '. + {branch: $b}')
             else
+              health_read_warning "$FULL_REPO" default_branch "$READ_ERR"
               BRANCH_PROTECTION='{"configured":null,"error":"unreadable","branch":null}'
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["branch_protection"]')
             fi
@@ -265,15 +270,17 @@ jobs:
             fi
 
             # ── Workflow inventory ──
-            if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>/dev/null); then
+            if WF_RAW=$(gh api "repos/$FULL_REPO/actions/workflows" 2>"$READ_ERR"); then
               WORKFLOWS=$(echo "$WF_RAW" | jq -c '[.workflows[] | {name:.name,state:.state,path:.path}]')
             else
+              health_read_warning "$FULL_REPO" workflow_inventory "$READ_ERR"
               WORKFLOWS='[]'
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["workflow_inventory"]')
             fi
 
             # ── Open issue summary ──
-            if ! TOTAL_OPEN_ISSUES=$(gh issue list --repo "$FULL_REPO" --state open --json number -q 'length' 2>/dev/null); then
+            if ! TOTAL_OPEN_ISSUES=$(gh issue list --repo "$FULL_REPO" --state open --json number -q 'length' 2>"$READ_ERR"); then
+              health_read_warning "$FULL_REPO" open_issues "$READ_ERR"
               TOTAL_OPEN_ISSUES=0
               READ_ERRORS=$(echo "$READ_ERRORS" | jq -c '. + ["open_issues"]')
             fi
@@ -363,7 +370,7 @@ jobs:
             echo "- **❌ $PREFLIGHT_FAILURE**" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          rm -f "$REPORT_FILE"
+          rm -f "$REPORT_FILE" "$READ_ERR"
 
       # The preflight's 403 fails the survey here, after `collect` has set the
       # report output, so `analyze` still runs on what was collected (#1616).
@@ -418,6 +425,18 @@ jobs:
           name: compliance-report
           path: ${{ runner.temp }}/compliance-report
 
+      # A failed or timed-out audit still uploads what it wrote (#1828); its
+      # audit-status.json says whether the scan finished. There is no artifact
+      # when the job died early, so this may fail: the prompt then reports the
+      # input as missing and the survey is still analysed.
+      - name: Download report of an audit that did not succeed
+        if: needs.audit.result == 'failure' || needs.audit.result == 'cancelled'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compliance-report
+          path: ${{ runner.temp }}/compliance-report
+
       # On the output, not the result: a survey failed by its Dependabot
       # preflight still produced a report (#1616).
       - name: Write health survey report
@@ -450,6 +469,7 @@ jobs:
             ### Compliance Audit (deterministic policy checks)
             - Findings JSON: ${{ runner.temp }}/compliance-report/findings.json
             - Summary report: ${{ runner.temp }}/compliance-report/summary.md
+            - Run status: ${{ runner.temp }}/compliance-report/audit-status.json (see Missing inputs)
             - Findings: ${{ needs.audit.outputs.findings_count }} total
             - Errors: ${{ needs.audit.outputs.error_count }}
             - Warnings: ${{ needs.audit.outputs.warning_count }}
@@ -478,6 +498,13 @@ jobs:
               or absent — never read it as "no findings". Name the missing input and the job result in
               the summary, and file ONE issue in `${{ github.repository }}` (deduplicated) titled
               `fix: compliance audit input missing — <input>` linking this run.
+            - **An audit that did not succeed** may still have left a report. Read `audit-status.json`:
+              - `scan_complete: true` — `findings.json` covers every repo scanned; use it, and take the
+                counts from it, because the job outputs above are blank. `issue_management` other than
+                `complete` means issue creation, updates and closures are unfinished; say so.
+              - `scan_complete: false`, or no status file — the findings are incomplete. Report those
+                present, and never read a repo without findings as clean.
+              - Either way still file the missing-input issue, saying which part is missing.
             - **Unknown is not zero.** A security count of `null` with its `*_read_error` flag `true`
               (listed in that repo's `security.unknown_counts`) means the alert read failed — token
               permission, rate limit or API error. Never treat such a repo as having no alerts and

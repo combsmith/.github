@@ -517,6 +517,12 @@ gh api "repos/<owner>/<repo-with-dependabot-enabled>/dependabot/alerts?per_page=
 unset GH_TOKEN
 ```
 
+**Other survey reads on private repositories.** The survey also reads workflow
+runs, workflows and pull requests. On a private repository a fine-grained token
+needs **Actions: read** and **Pull requests: read** for these. A failed read is
+listed in that repository's `read_errors`, and the job log has a warning with
+GitHub's error text (#1828).
+
 ---
 
 ## Related Standards
