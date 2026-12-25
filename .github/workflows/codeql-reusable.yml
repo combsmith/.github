@@ -143,7 +143,7 @@ jobs:
         run: bash .codeql-tooling/scripts/codeql-install-model-pack.sh .codeql-tooling "${GITHUB_WORKSPACE}"
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -153,7 +153,7 @@ jobs:
       # `build-mode: autobuild` (Go, Kotlin) builds inside the analyze step; no
       # separate autobuild step is needed.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           # Default setup's category, so alert history carries over the cut-over.
           category: /language:${{ matrix.language }}
