@@ -92,6 +92,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "markets"
   "spendcomb"
   "cloudalbumsync"
+  "ledgercomb"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
