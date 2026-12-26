@@ -115,6 +115,7 @@ jobs:
               key = "[\"" q "]?uses[\"" q "]?[[:space:]]*:"
               blk = "^[[:space:]]*(-[[:space:]]+)?" key
               flow = "^[^#]*[{[]([^}]*,)?[[:space:]]*" key
+              flowc = "^[^#]*,[[:space:]]*" key
               more = "[[:space:]]*([|>][-+0-9]*)?[[:space:]]*(#.*)?$"
               act = "github/codeql-action/[a-z-]+@"
               anchor = "^[^#]*&[^[:space:]]+[[:space:]]+[\"" q "]?" act
@@ -133,11 +134,12 @@ jobs:
               bind = -1
             }
             held != "" && l !~ /^[[:space:]]*(#.*)?$/ {
-              if (l ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
+              t = l; gsub(/\\/, "", t)
+              if (t ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
               held = ""
             }
             l ~ (blk more) || l ~ (flow more) || l ~ xkey || l ~ hanchor { held = $0; next }
-            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0; next }
+            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ (flowc "[^#]*" act) || l ~ anchor { print FILENAME ":" $0; next }
             l ~ esck || l ~ escv { print FILENAME ":" $0; next }
             l !~ (blk more) && l ~ opener { match($0, /^[[:space:]]*(-[[:space:]]+)*/); bind = RLENGTH }
           '

@@ -336,6 +336,14 @@ _pin_rejects_form() {
   _pin_rejects_form zz-esc-value "      - uses: \"github\\/codeql-action/init@$PIN_SHA\" # $PIN_TAG"
 }
 
+@test "ci: the codeql-action pin check rejects an escaped continuation value and a multiline flow mapping" {
+  _pin_setup sha
+  _pin_rejects_form zz-esc-cont "      - uses:
+          \"github\\/codeql-action/init@$PIN_SHA\" # $PIN_TAG"
+  _pin_rejects_form zz-flow-multiline "      - { name: x,
+          other: y, uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+}
+
 # Script text in a block scalar is not a YAML key; a uses key whose value is a
 # block scalar still fails closed.
 @test "ci: the codeql-action pin check ignores uses text inside run block scalars" {
