@@ -151,6 +151,7 @@ CODEQL_REUSABLE_RULESET_REPOS=(
   "ContentTwin"
   "markets"
   "cloudalbumsync"
+  "ledgercomb"
 )
 
 # The ruleset name those repos get, in place of code-quality. Read by the
