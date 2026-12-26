@@ -63,7 +63,7 @@ _main() {
   printf 'stale\n' > "$TEST_TMP/inconclusive-repos.txt"
   _main ':'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [ "$(jq -c .inconclusive_repos "$STATUS_FILE")" = '[]' ]
+  [ "$(jq -c 'has("inconclusive_repos")' "$STATUS_FILE")" = false ]
   ! grep -q 'Unknown coverage' "$TEST_TMP/summary.md"
 }
 
