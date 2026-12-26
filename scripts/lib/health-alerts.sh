@@ -15,6 +15,7 @@
 #   health_alert_error_kind  — pure: classify a failed read (none | error)
 #   health_alert_page_count  — pure: count alerts in `gh api --paginate` output
 #   health_alert_count       — the one gh call: echo a count, or `null`
+#   health_read_warning      — log why a telemetry read failed
 #   health_security_json     — pure: the per-repo `security` object
 #   health_findings_score    — pure: the weighted finding score
 #   health_dependabot_preflight      — one gh call: probe one repo's Dependabot alerts
@@ -91,6 +92,16 @@ health_alert_count() {
   fi
   echo "::warning::$repo: $kind alerts unreadable — count unknown: $(printf '%s' "$msg" | tr '\n' ' ' | cut -c1-200)" >&2
   echo "null"
+}
+
+# health_read_warning <owner/repo> <read> <stderr_file>
+#   Log gh's error for a failed non-security read as one workflow warning on
+#   stderr. The report's `read_errors` names the read; this line says why it
+#   failed (token permission, 404, rate limit) (#1828). Always returns 0.
+health_read_warning() {
+  local msg=""
+  [[ -r "$3" ]] && msg=$(tr '\r\n' '  ' < "$3" | cut -c1-200)
+  echo "::warning::$1: $2 read failed: ${msg:-no error text from gh}" >&2
 }
 
 # health_security_json <dependabot> <secret_scanning> <code_scanning>
