@@ -92,16 +92,18 @@ jobs:
           # Discovery reads real YAML `uses` entries only: a plain or quoted
           # key (optionally a `- ` list item), a key inside a `{ ... }` or
           # `[ ... ]` flow collection, a key whose value continues on the next
-          # line (plain or block scalar), and an anchor (`&a github/...`) that
+          # line (plain or block scalar, or an explicit `? uses` key), and an
+          # anchor (`&a github/...`, value on the same or the next line) that
           # can be aliased into `uses`. The action name is matched
           # case-insensitively, as GitHub resolves it. A `name:`/`run:` line
-          # that only mentions the action is not a use and is ignored (an
-          # Actions expression followed by `, uses:` can still look like a
-          # flow mapping; that fails closed). Validation below is strict and
-          # anchored on the lowercase `uses` key, so a discovered spelling it
-          # cannot read (flow, multiline, anchor, mixed case) fails closed
-          # instead of being skipped; a multiline value is reported as
-          # "<key line> (continued) <value line>", which never passes.
+          # that only mentions the action is not a use and is ignored (plain
+          # text with a `{` or `[` before `, uses: github/codeql-action/...`
+          # can still look like a flow mapping; that fails closed).
+          # Validation below is strict and anchored on the lowercase `uses`
+          # key, so a discovered spelling it cannot read (flow, multiline,
+          # explicit key, anchor, mixed case) fails closed instead of being
+          # skipped; a multiline value is reported as "<key line> (continued)
+          # <value line>", which never passes.
           # shellcheck disable=SC2016 # an awk program: $0 is awk's, not the shell's
           discover_awk='
             BEGIN {
@@ -111,6 +113,8 @@ jobs:
               more = "[[:space:]]*([|>][-+0-9]*)?[[:space:]]*(#.*)?$"
               act = "github/codeql-action/[a-z-]+@"
               anchor = "^[^#]*&[^[:space:]]+[[:space:]]+[\"" q "]?" act
+              xkey = "^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]+[\"" q "]?uses[\"" q "]?[[:space:]]*(#.*)?$"
+              hanchor = "^[^#]*&[^[:space:]]+" more
             }
             FNR == 1 { held = "" }
             { l = tolower($0) }
@@ -118,7 +122,7 @@ jobs:
               if (l ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
               held = ""
             }
-            l ~ (blk more) || l ~ (flow more) { held = $0; next }
+            l ~ (blk more) || l ~ (flow more) || l ~ xkey || l ~ hanchor { held = $0; next }
             l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0 }
           '
           pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'

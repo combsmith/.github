@@ -288,6 +288,18 @@ _pin_rejects_form() {
   _pin_rejects_form zz-anchor "      - env: { PIN: &init github/codeql-action/init@$PIN_SHA }
         run: 'true'
       - uses: *init"
+  _pin_rejects_form zz-anchor-next "      - env:
+          PIN: &init
+            github/codeql-action/init@$PIN_SHA
+        run: 'true'
+      - uses: *init"
+}
+
+# An explicit `? uses` key with its value on the next line is still a use.
+@test "ci: the codeql-action pin check discovers and rejects an explicit-key uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-explicit-key "      - ? uses
+        : github/codeql-action/init@$PIN_SHA # $PIN_TAG"
 }
 
 # GitHub resolves owner/repo case-insensitively: a mixed-case use is a use.
