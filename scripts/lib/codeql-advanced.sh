@@ -92,6 +92,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "markets"
   "spendcomb"
   "cloudalbumsync"
+  "ledgercomb"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
@@ -150,6 +151,7 @@ CODEQL_REUSABLE_RULESET_REPOS=(
   "ContentTwin"
   "markets"
   "cloudalbumsync"
+  "ledgercomb"
 )
 
 # The ruleset name those repos get, in place of code-quality. Read by the
