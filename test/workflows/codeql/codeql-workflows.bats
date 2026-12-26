@@ -120,36 +120,233 @@ steps_of() { yq -o=json -I=0 ".jobs[\"$1\"].steps" "$REUSABLE"; }
 }
 
 # The CI step that checks the pin against the GitHub API, run against a fake gh.
-@test "ci: the codeql-action pin check accepts the tag's commit and rejects a mismatch" {
-  local tests_wf="$REPO_ROOT/.github/workflows/codeql-advanced-tests.yml"
-  local script work="$BATS_TEST_TMPDIR/pin" bin="$BATS_TEST_TMPDIR/pinbin"
-  script="$(yq -r '.jobs[].steps[] | select(.name == "Verify the codeql-action pin against its release tag") | .run' "$tests_wf")"
-  [ -n "$script" ] && [ "$script" != "null" ]
-  mkdir -p "$work/.github/workflows" "$bin"
-  local sha tag
-  sha="$(grep -Eo 'github/codeql-action/init@[0-9a-f]{40}' "$REUSABLE" | head -1 | sed 's#.*@##')"
-  tag="$(grep -E 'github/codeql-action/init@' "$REUSABLE" | head -1 | sed -E 's/.*# (v[0-9.]+)$/\1/')"
-  cp "$REUSABLE" "$work/.github/workflows/codeql-reusable.yml"
-  cp "$FIXTURE_WF" "$work/.github/workflows/codeql-trusted-owner-tests.yml"
-  # The fake API resolves the tag to $TAG_COMMIT and knows only that commit.
-  cat > "$bin/gh" <<'GH'
+# _pin_setup [NAME] copies every live workflow into a fresh $PIN_WORK (one per
+# NAME, so a second setup in a test starts clean) and writes a fake gh that
+# resolves the refs listed in $PIN_BIN/refs ("<ref> <commit>" per line) and
+# knows nothing else. The live pin is registered as its own tag's commit.
+_pin_setup() {
+  PIN_WORK="$BATS_TEST_TMPDIR/pin-${1:-a}"
+  PIN_BIN="$BATS_TEST_TMPDIR/pinbin-${1:-a}"
+  [ ! -e "$PIN_WORK" ] || { echo "_pin_setup: $PIN_WORK already exists"; return 1; }
+  PIN_SCRIPT="$(yq -r '.jobs[].steps[] | select(.name == "Verify the codeql-action pin against its release tag") | .run' \
+    "$REPO_ROOT/.github/workflows/codeql-advanced-tests.yml")"
+  [ -n "$PIN_SCRIPT" ] && [ "$PIN_SCRIPT" != "null" ] \
+    || { echo "_pin_setup: 'Verify the codeql-action pin against its release tag' step not found in codeql-advanced-tests.yml"; return 1; }
+  mkdir -p "$PIN_WORK/.github" "$PIN_BIN"
+  cp -R "$REPO_ROOT/.github/workflows" "$PIN_WORK/.github/workflows"
+  PIN_SHA="$(grep -Eo 'github/codeql-action/init@[0-9a-f]{40}' "$REUSABLE" | head -1 | sed 's#.*@##')"
+  PIN_TAG="$(grep -E 'github/codeql-action/init@' "$REUSABLE" | head -1 | sed -E 's/.*# (v[0-9.]+)$/\1/')"
+  printf '%s %s\n%s %s\n' "$PIN_TAG" "$PIN_SHA" "$PIN_SHA" "$PIN_SHA" > "$PIN_BIN/refs"
+  cat > "$PIN_BIN/gh" <<'GH'
 #!/usr/bin/env bash
-case "$*" in
-  "api repos/github/codeql-action/commits/${TAG}"*) echo "$TAG_COMMIT" ;;
-  "api repos/github/codeql-action/commits/${TAG_COMMIT}"*) echo "$TAG_COMMIT" ;;
-  *) echo "gh: not found: $*" >&2; exit 1 ;;
+dir="$(cd "$(dirname "$0")" && pwd)"
+case "$1 $2" in
+  "api repos/github/codeql-action/commits/"*)
+    ref="${2#repos/github/codeql-action/commits/}"
+    commit="$(awk -v r="$ref" '$1 == r { print $2 }' "$dir/refs")"
+    [ -n "$commit" ] && { echo "$commit"; exit 0; } ;;
 esac
+echo "gh: not found: $*" >&2
+exit 1
 GH
-  chmod +x "$bin/gh"
-  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT="$sha" bash -e -c "cd '$work' && $script"
-  [ "$status" -eq 0 ] || { echo "rejected the matching commit: $output"; return 1; }
-  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT=ffffffffffffffffffffffffffffffffffffffff bash -e -c "cd '$work' && $script"
+  chmod +x "$PIN_BIN/gh"
+}
+
+_pin_check() { run env PATH="$PIN_BIN:$PATH" bash -e -c "cd '$PIN_WORK' && $PIN_SCRIPT"; }
+
+# _pin_edit FILE SED — rewrite a copied workflow in place (portable sed -i).
+_pin_edit() {
+  local f="$PIN_WORK/.github/workflows/$1"
+  sed -E "$2" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+@test "ci: the codeql-action pin check passes on the live pins and reads every workflow that uses the action" {
+  _pin_setup
+  _pin_check
+  [ "$status" -eq 0 ] || { echo "rejected the live pins: $output"; return 1; }
+  local wf
+  for wf in codeql.yml codeql-reusable.yml codeql-trusted-owner-tests.yml; do
+    grep -Fq "scanned .github/workflows/$wf" <<< "$output" || { echo "did not read $wf: $output"; return 1; }
+  done
+}
+
+@test "ci: the codeql-action pin check rejects a pin whose tag resolves elsewhere" {
+  _pin_setup
+  printf '%s %s\n%s %s\n' "$PIN_TAG" ffffffffffffffffffffffffffffffffffffffff "$PIN_SHA" "$PIN_SHA" > "$PIN_BIN/refs"
+  _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a pin whose tag resolves elsewhere"; return 1; }
-  # An unannotated pin cannot be checked, so it fails closed.
-  sed -E 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1/' "$work/.github/workflows/codeql-reusable.yml" > "$work/.github/workflows/codeql-reusable.yml.tmp" \
-    && mv "$work/.github/workflows/codeql-reusable.yml.tmp" "$work/.github/workflows/codeql-reusable.yml"
-  run env PATH="$bin:$PATH" TAG="$tag" TAG_COMMIT="$sha" bash -e -c "cd '$work' && $script"
+  grep -Fq "but $PIN_TAG resolves to ffffffffffffffffffffffffffffffffffffffff" <<< "$output" \
+    || { echo "failed on something other than the tag/commit comparison: $output"; return 1; }
+}
+
+@test "ci: the codeql-action pin check rejects an unannotated pin" {
+  _pin_setup
+  _pin_edit codeql-reusable.yml 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1/'
+  _pin_check
   [ "$status" -ne 0 ] || { echo "accepted an unannotated pin"; return 1; }
+}
+
+# #1817: codeql.yml carried a CodeQL bundle tag, so Dependabot walked it onto
+# untagged dev commits. The check must read codeql.yml and refuse that comment.
+@test "ci: the codeql-action pin check rejects a codeql-bundle tag comment in codeql.yml" {
+  _pin_setup
+  _pin_edit codeql.yml 's/(codeql-action\/init@[0-9a-f]{40}) # v[0-9.]+/\1 # codeql-bundle-v2.27.0/'
+  grep -Fq '# codeql-bundle-v2.27.0' "$PIN_WORK/.github/workflows/codeql.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a bundle-tag comment in codeql.yml"; return 1; }
+  grep -Fq "codeql-action pin is not '<sha> # vX.Y.Z': .github/workflows/codeql.yml:" <<< "$output" \
+    || { echo "not rejected by the format rule: $output"; return 1; }
+}
+
+# #1817: a split Dependabot bump (#1799, #1801) leaves the uses on two commits,
+# each a valid release on its own. The check must refuse the mix, in codeql.yml
+# and in any other workflow that starts using the action.
+@test "ci: the codeql-action pin check rejects uses on more than one commit" {
+  local other=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  _pin_setup
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  _pin_edit codeql.yml "s/(codeql-action\/analyze@)[0-9a-f]{40} # v[0-9.]+/\1$other # v9.9.9/"
+  grep -Fq "analyze@$other # v9.9.9" "$PIN_WORK/.github/workflows/codeql.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted mixed SHAs in codeql.yml"; return 1; }
+  grep -Fq 'more than one commit' <<< "$output" || { echo "wrong failure: $output"; return 1; }
+
+  _pin_setup new-workflow
+  grep -Fq "$other" "$PIN_WORK/.github/workflows/codeql.yml" && { echo "second setup is not clean"; return 1; }
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: github/codeql-action/init@%s # v9.9.9\n' "$other" \
+    > "$PIN_WORK/.github/workflows/zz-new-codeql-user.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a new workflow on another commit"; return 1; }
+  grep -Fq 'zz-new-codeql-user.yml' <<< "$output" || { echo "did not read the new workflow: $output"; return 1; }
+
+  # A quoted uses value is still a use.
+  _pin_setup quoted
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: "github/codeql-action/init@%s" # v9.9.9\n' "$other" \
+    > "$PIN_WORK/.github/workflows/zz-quoted.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a quoted use on another commit"; return 1; }
+  grep -Fq 'more than one commit' <<< "$output" || { echo "wrong failure for a quoted use: $output"; return 1; }
+
+  # A reference that appears only inside the uses value's trailing comment is
+  # not the pin: the value itself (@v4) must be rejected.
+  local sha
+  sha="$PIN_SHA"
+  _pin_setup comment
+  printf 'jobs:\n  a:\n    steps:\n      - uses: "github/codeql-action/init@v4" # github/codeql-action/init@%s # v9.9.9\n' "$sha" \
+    > "$PIN_WORK/.github/workflows/zz-comment.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a pin that exists only in a comment"; return 1; }
+  grep -Fq 'not' <<< "$output" || { echo "wrong failure for comment pin: $output"; return 1; }
+}
+
+# Other valid YAML spellings of a `uses` entry are discovered and fail closed,
+# not skipped. One fixture per spelling, so a regression in either is caught:
+# each must be rejected by an error line that names its own file.
+_pin_rejects_form() {
+  local name="$1" body="$2"
+  _pin_setup "$name"
+  printf 'jobs:\n  a:\n    steps:\n%s\n' "$body" > "$PIN_WORK/.github/workflows/$name.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "skipped the $name spelling of uses: $output"; return 1; }
+  grep -E "^::error::.*\.github/workflows/$name\.yml:" <<< "$output" \
+    || { echo "no error line names $name.yml: $output"; return 1; }
+}
+
+# A quoted key is a supported spelling: it must be discovered and parsed, so a
+# quoted-key use on a second commit is refused as a mix, and @v4 as a bad pin.
+@test "ci: the codeql-action pin check discovers and parses a quoted uses key" {
+  local other=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  _pin_setup
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  printf 'jobs:\n  a:\n    steps:\n      - "uses": github/codeql-action/init@%s # v9.9.9\n' "$other" \
+    > "$PIN_WORK/.github/workflows/zz-quoted-key.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a quoted-key use on another commit"; return 1; }
+  grep -Fq 'more than one commit' <<< "$output" || { echo "quoted key not parsed: $output"; return 1; }
+  grep -Fq "zz-quoted-key.yml:" <<< "$output" || { echo "quoted key not listed: $output"; return 1; }
+  _pin_rejects_form zz-quoted-key-v4 "      - 'uses': github/codeql-action/init@v4"
+}
+
+# The first _pin_setup only reads the live $PIN_SHA/$PIN_TAG, so the fixture
+# below is a valid pin whose only fault is its spelling.
+@test "ci: the codeql-action pin check discovers and rejects a flow-mapping uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-flow-mapping "      - { uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+}
+
+@test "ci: the codeql-action pin check discovers flow mappings past a '#' and in flow sequences" {
+  _pin_setup sha
+  _pin_rejects_form zz-flow-hash "      - { name: \"C# init\", uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+  _pin_rejects_form zz-flow-seq "      - [uses: github/codeql-action/autobuild@$PIN_SHA] # $PIN_TAG"
+}
+
+# A YAML anchor holding the action, aliased into `uses`, is a use the check
+# cannot read; the anchor line is discovered and rejected.
+@test "ci: the codeql-action pin check discovers and rejects an anchored action aliased into uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-anchor "      - env: { PIN: &init github/codeql-action/init@$PIN_SHA }
+        run: 'true'
+      - uses: *init"
+  _pin_rejects_form zz-anchor-next "      - env:
+          PIN: &init
+            github/codeql-action/init@$PIN_SHA
+        run: 'true'
+      - uses: *init"
+}
+
+# An explicit `? uses` key with its value on the next line is still a use.
+@test "ci: the codeql-action pin check discovers and rejects an explicit-key uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-explicit-key "      - ? uses
+        : github/codeql-action/init@$PIN_SHA # $PIN_TAG"
+}
+
+# GitHub resolves owner/repo case-insensitively: a mixed-case use is a use.
+@test "ci: the codeql-action pin check discovers and rejects a mixed-case action name" {
+  _pin_setup sha
+  _pin_rejects_form zz-case "      - uses: GitHub/CodeQL-Action/analyze@$PIN_SHA # $PIN_TAG"
+}
+
+@test "ci: the codeql-action pin check discovers and rejects a multiline uses value" {
+  _pin_setup sha
+  _pin_rejects_form zz-multiline-plain "      - uses:
+          github/codeql-action/init@$PIN_SHA # $PIN_TAG"
+  _pin_rejects_form zz-multiline-folded "      - uses: >-
+          github/codeql-action/init@$PIN_SHA"
+}
+
+# A step name or run line that only mentions the action is not a use: it must
+# not be discovered, so the strict pin check does not reject a valid workflow.
+@test "ci: the codeql-action pin check ignores lines that only mention the action" {
+  _pin_setup
+  printf 'jobs:\n  a:\n    steps:\n      - name: Pin github/codeql-action/init@v4 check\n        run: echo github/codeql-action/init@v4\n      - run: |\n          echo "github/codeql-action/analyze@v4"\n' \
+    > "$PIN_WORK/.github/workflows/zz-mention.yml"
+  _pin_check
+  [ "$status" -eq 0 ] || { echo "a mention-only line failed the check: $output"; return 1; }
+  grep -Fq 'zz-mention.yml' <<< "$output" && { echo "discovered a mention-only workflow: $output"; return 1; }
+  grep -Fq 'scanned .github/workflows/codeql.yml' <<< "$output" || { echo "did not read codeql.yml: $output"; return 1; }
+}
+
+# YAML-escaped spellings decode to a `uses` the check cannot read: fail closed.
+@test "ci: the codeql-action pin check discovers and rejects YAML-escaped uses spellings" {
+  _pin_setup sha
+  _pin_rejects_form zz-esc-key "      - \"\\x75ses\": github/codeql-action/init@$PIN_SHA # $PIN_TAG"
+  _pin_rejects_form zz-esc-value "      - uses: \"github\\/codeql-action/init@$PIN_SHA\" # $PIN_TAG"
+}
+
+# Script text in a block scalar is not a YAML key; a uses key whose value is a
+# block scalar still fails closed.
+@test "ci: the codeql-action pin check ignores uses text inside run block scalars" {
+  _pin_setup
+  printf 'jobs:\n  a:\n    steps:\n      - run: |\n          cat <<EOF\n            uses: github/codeql-action/init@v4\n          EOF\n      - name: after\n        run: "true"\n' \
+    > "$PIN_WORK/.github/workflows/zz-heredoc.yml"
+  _pin_check
+  [ "$status" -eq 0 ] || { echo "block-scalar script text failed the check: $output"; return 1; }
+  grep -Fq 'zz-heredoc.yml' <<< "$output" && { echo "discovered script text: $output"; return 1; }
+  _pin_rejects_form zz-uses-block "      - uses: |
+          github/codeql-action/init@$PIN_SHA"
 }
 
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {

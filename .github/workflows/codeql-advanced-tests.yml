@@ -16,14 +16,11 @@ on:
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
-      - '.github/workflows/codeql-reusable.yml'
-      - '.github/workflows/codeql-trusted-owner-tests.yml'
-      - '.github/workflows/canary-rollout.yml'
+      - '.github/workflows/**'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
       - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
-      - '.github/workflows/codeql-advanced-tests.yml'
   push:
     branches: [main]
     paths:
@@ -33,14 +30,11 @@ on:
       - 'standards/codeql/**'
       - 'standards/workflows/codeql.yml'
       - 'standards/canary-rings.json'
-      - '.github/workflows/codeql-reusable.yml'
-      - '.github/workflows/codeql-trusted-owner-tests.yml'
-      - '.github/workflows/canary-rollout.yml'
+      - '.github/workflows/**'
       - 'test/scripts/codeql-languages/**'
       - 'test/scripts/codeql-model-pack/**'
       - 'test/scripts/codeql-gate/**'
       - 'test/workflows/codeql/**'
-      - '.github/workflows/codeql-advanced-tests.yml'
 
 permissions: {}
 
@@ -82,34 +76,107 @@ jobs:
       - name: bats
         run: bats --print-output-on-failure test/scripts/codeql-languages/ test/scripts/codeql-model-pack/ test/scripts/codeql-gate/ test/workflows/codeql/
 
-      # #1689 AC 5: every github/codeql-action pin in the reusable and its live
-      # fixture must be the commit its `# vX.Y.Z` release tag resolves to on
-      # GitHub, so the comment Dependabot reads tells the truth. A pin with no
-      # release-tag comment (e.g. a codeql-bundle tag) fails closed. Exercised
-      # against a fake gh by test/workflows/codeql/codeql-workflows.bats.
+      # #1689 AC 5, #1817: every github/codeql-action use in every workflow
+      # under .github/workflows (codeql.yml, the reusable, its live fixture
+      # and any new one) must sit on one commit, annotated with the `# vX.Y.Z`
+      # action release tag that resolves to it on GitHub, so the comment
+      # Dependabot reads tells the truth and a split bump cannot land. A pin
+      # with no release-tag comment (e.g. a codeql-bundle tag) or a second
+      # commit fails closed. Exercised against a fake gh by
+      # test/workflows/codeql/codeql-workflows.bats.
       - name: Verify the codeql-action pin against its release tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          pins="$(grep -hE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*github/codeql-action/' \
-            .github/workflows/codeql-reusable.yml .github/workflows/codeql-trusted-owner-tests.yml)"
+          # Discovery reads real YAML `uses` entries only: a plain or quoted
+          # key (optionally a `- ` list item), a key inside a `{ ... }` or
+          # `[ ... ]` flow collection, a key whose value continues on the next
+          # line (plain or block scalar, or an explicit `? uses` key), and an
+          # anchor (`&a github/...`, value on the same or the next line) that
+          # can be aliased into `uses`. The action name is matched
+          # case-insensitively, as GitHub resolves it. A `name:`/`run:` line
+          # that only mentions the action is not a use and is ignored (plain
+          # text with a `{` or `[` before `, uses: github/codeql-action/...`
+          # can still look like a flow mapping; that fails closed). Text inside
+          # a `|`/`>` block scalar (a `run:` script) is not YAML and is skipped,
+          # except a `uses` key whose own value is the block scalar. A
+          # double-quoted key, or a `uses` value, holding a backslash escape
+          # (`"\x75ses"`, `"github\/codeql-action/..."`) decodes to a spelling
+          # this check does not read, so it is reported and fails closed.
+          # Validation below is strict and anchored on the lowercase `uses`
+          # key, so a discovered spelling it cannot read (flow, multiline,
+          # explicit key, anchor, mixed case) fails closed instead of being
+          # skipped; a multiline value is reported as "<key line> (continued)
+          # <value line>", which never passes.
+          # shellcheck disable=SC2016 # an awk program: $0 is awk's, not the shell's
+          discover_awk='
+            BEGIN {
+              key = "[\"" q "]?uses[\"" q "]?[[:space:]]*:"
+              blk = "^[[:space:]]*(-[[:space:]]+)?" key
+              flow = "^[^#]*[{[]([^}]*,)?[[:space:]]*" key
+              more = "[[:space:]]*([|>][-+0-9]*)?[[:space:]]*(#.*)?$"
+              act = "github/codeql-action/[a-z-]+@"
+              anchor = "^[^#]*&[^[:space:]]+[[:space:]]+[\"" q "]?" act
+              xkey = "^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]+[\"" q "]?uses[\"" q "]?[[:space:]]*(#.*)?$"
+              hanchor = "^[^#]*&[^[:space:]]+" more
+              esck = "^[[:space:]]*(-[[:space:]]+)?\"[^\"]*[\\\\][^\"]*\"[[:space:]]*:"
+              escv = blk "[^#]*\"[^\"#]*[\\\\]"
+              opener = "^[^#]*:[[:space:]]*[|>][-+0-9]*[[:space:]]*(#.*)?$"
+            }
+            FNR == 1 { held = ""; bind = -1 }
+            { l = tolower($0) }
+            bind >= 0 {
+              if ($0 ~ /^[[:space:]]*$/) next
+              match($0, /^[[:space:]]*/)
+              if (RLENGTH > bind) next
+              bind = -1
+            }
+            held != "" && l !~ /^[[:space:]]*(#.*)?$/ {
+              if (l ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
+              held = ""
+            }
+            l ~ (blk more) || l ~ (flow more) || l ~ xkey || l ~ hanchor { held = $0; next }
+            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0; next }
+            l ~ esck || l ~ escv { print FILENAME ":" $0; next }
+            l !~ (blk more) && l ~ opener { match($0, /^[[:space:]]*(-[[:space:]]+)*/); bind = RLENGTH }
+          '
+          pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
+          rc=0
+          wf_files="$(find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) | sort)" || rc=$?
+          [ "${rc}" -eq 0 ] || { echo "::error::could not list .github/workflows (find exit ${rc})"; exit 1; }
+          [ -n "${wf_files}" ] || { echo "::error::no workflow files under .github/workflows"; exit 1; }
+          pins=""
+          while IFS= read -r file; do
+            rc=0
+            found="$(awk -v q="'" "${discover_awk}" "${file}")" || rc=$?
+            [ "${rc}" -eq 0 ] || { echo "::error::could not read ${file} (awk exit ${rc})"; exit 1; }
+            [ -n "${found}" ] || continue
+            echo "scanned ${file}"
+            pins+="${found}"$'\n'
+          done <<< "${wf_files}"
           [ -n "${pins}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
-          checked=""
+          shas=""
           while IFS= read -r line; do
-            if ! [[ "${line}" =~ github/codeql-action/[a-z-]+@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]]; then
+            [ -n "${line}" ] || continue
+            # Discovery prefixes "<file>:"; validate only the YAML line itself.
+            if ! [[ "${line#*:}" =~ ${pin_re} ]]; then
               echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
               exit 1
             fi
-            sha="${BASH_REMATCH[1]}"
-            tag="${BASH_REMATCH[2]}"
-            case " ${checked} " in *" ${sha}@${tag} "*) continue ;; esac
-            tag_commit="$(gh api "repos/github/codeql-action/commits/${tag}" --jq .sha)"
-            pinned_commit="$(gh api "repos/github/codeql-action/commits/${sha}" --jq .sha)"
-            if [ "${tag_commit}" != "${sha}" ] || [ "${pinned_commit}" != "${sha}" ]; then
-              echo "::error::github/codeql-action@${sha} is annotated ${tag}, but ${tag} resolves to ${tag_commit}"
-              exit 1
-            fi
-            echo "github/codeql-action ${tag} = ${sha} (verified)"
-            checked="${checked} ${sha}@${tag}"
+            shas+="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"$'\n'
           done <<< "${pins}"
+          shas="$(printf '%s' "${shas}" | sort -u)"
+          if [ "$(wc -l <<< "${shas}")" -ne 1 ]; then
+            echo "::error::github/codeql-action uses point at more than one commit (or tag); bump them together:"
+            printf '%s' "${pins}"
+            exit 1
+          fi
+          read -r sha tag <<< "${shas}"
+          tag_commit="$(gh api "repos/github/codeql-action/commits/${tag}" --jq .sha)"
+          pinned_commit="$(gh api "repos/github/codeql-action/commits/${sha}" --jq .sha)"
+          if [ "${tag_commit}" != "${sha}" ] || [ "${pinned_commit}" != "${sha}" ]; then
+            echo "::error::github/codeql-action@${sha} is annotated ${tag}, but ${tag} resolves to ${tag_commit}"
+            exit 1
+          fi
+          echo "github/codeql-action ${tag} = ${sha} (verified)"
