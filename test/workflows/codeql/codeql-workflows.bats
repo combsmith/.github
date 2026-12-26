@@ -194,7 +194,8 @@ _pin_edit() {
   grep -Fq '# codeql-bundle-v2.27.0' "$PIN_WORK/.github/workflows/codeql.yml"
   _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a bundle-tag comment in codeql.yml"; return 1; }
-  grep -Fq 'codeql.yml' <<< "$output" || { echo "error does not name codeql.yml: $output"; return 1; }
+  grep -Fq "codeql-action pin is not '<sha> # vX.Y.Z': .github/workflows/codeql.yml:" <<< "$output" \
+    || { echo "not rejected by the format rule: $output"; return 1; }
 }
 
 # #1817: a split Dependabot bump (#1799, #1801) leaves the uses on two commits,
@@ -326,6 +327,26 @@ _pin_rejects_form() {
   [ "$status" -eq 0 ] || { echo "a mention-only line failed the check: $output"; return 1; }
   grep -Fq 'zz-mention.yml' <<< "$output" && { echo "discovered a mention-only workflow: $output"; return 1; }
   grep -Fq 'scanned .github/workflows/codeql.yml' <<< "$output" || { echo "did not read codeql.yml: $output"; return 1; }
+}
+
+# YAML-escaped spellings decode to a `uses` the check cannot read: fail closed.
+@test "ci: the codeql-action pin check discovers and rejects YAML-escaped uses spellings" {
+  _pin_setup sha
+  _pin_rejects_form zz-esc-key "      - \"\\x75ses\": github/codeql-action/init@$PIN_SHA # $PIN_TAG"
+  _pin_rejects_form zz-esc-value "      - uses: \"github\\/codeql-action/init@$PIN_SHA\" # $PIN_TAG"
+}
+
+# Script text in a block scalar is not a YAML key; a uses key whose value is a
+# block scalar still fails closed.
+@test "ci: the codeql-action pin check ignores uses text inside run block scalars" {
+  _pin_setup
+  printf 'jobs:\n  a:\n    steps:\n      - run: |\n          cat <<EOF\n            uses: github/codeql-action/init@v4\n          EOF\n      - name: after\n        run: "true"\n' \
+    > "$PIN_WORK/.github/workflows/zz-heredoc.yml"
+  _pin_check
+  [ "$status" -eq 0 ] || { echo "block-scalar script text failed the check: $output"; return 1; }
+  grep -Fq 'zz-heredoc.yml' <<< "$output" && { echo "discovered script text: $output"; return 1; }
+  _pin_rejects_form zz-uses-block "      - uses: |
+          github/codeql-action/init@$PIN_SHA"
 }
 
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {

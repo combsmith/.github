@@ -98,7 +98,12 @@ jobs:
           # case-insensitively, as GitHub resolves it. A `name:`/`run:` line
           # that only mentions the action is not a use and is ignored (plain
           # text with a `{` or `[` before `, uses: github/codeql-action/...`
-          # can still look like a flow mapping; that fails closed).
+          # can still look like a flow mapping; that fails closed). Text inside
+          # a `|`/`>` block scalar (a `run:` script) is not YAML and is skipped,
+          # except a `uses` key whose own value is the block scalar. A
+          # double-quoted key, or a `uses` value, holding a backslash escape
+          # (`"\x75ses"`, `"github\/codeql-action/..."`) decodes to a spelling
+          # this check does not read, so it is reported and fails closed.
           # Validation below is strict and anchored on the lowercase `uses`
           # key, so a discovered spelling it cannot read (flow, multiline,
           # explicit key, anchor, mixed case) fails closed instead of being
@@ -115,15 +120,26 @@ jobs:
               anchor = "^[^#]*&[^[:space:]]+[[:space:]]+[\"" q "]?" act
               xkey = "^[[:space:]]*(-[[:space:]]+)?[?][[:space:]]+[\"" q "]?uses[\"" q "]?[[:space:]]*(#.*)?$"
               hanchor = "^[^#]*&[^[:space:]]+" more
+              esck = "^[[:space:]]*(-[[:space:]]+)?\"[^\"]*[\\\\][^\"]*\"[[:space:]]*:"
+              escv = blk "[^#]*\"[^\"#]*[\\\\]"
+              opener = "^[^#]*:[[:space:]]*[|>][-+0-9]*[[:space:]]*(#.*)?$"
             }
-            FNR == 1 { held = "" }
+            FNR == 1 { held = ""; bind = -1 }
             { l = tolower($0) }
+            bind >= 0 {
+              if ($0 ~ /^[[:space:]]*$/) next
+              match($0, /^[[:space:]]*/)
+              if (RLENGTH > bind) next
+              bind = -1
+            }
             held != "" && l !~ /^[[:space:]]*(#.*)?$/ {
               if (l ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
               held = ""
             }
             l ~ (blk more) || l ~ (flow more) || l ~ xkey || l ~ hanchor { held = $0; next }
-            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0 }
+            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0; next }
+            l ~ esck || l ~ escv { print FILENAME ":" $0; next }
+            l !~ (blk more) && l ~ opener { match($0, /^[[:space:]]*(-[[:space:]]+)*/); bind = RLENGTH }
           '
           pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
           rc=0
