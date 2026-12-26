@@ -89,26 +89,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Discovery is deliberately broad: any non-comment line naming the
-          # action (quoted key, flow mapping, multiline value, ...). Validation
-          # below is strict and anchored on the `uses` key, so a spelling it
-          # cannot read fails closed instead of being skipped.
-          use_re='^[^#]*github/codeql-action/[a-z-]+@'
+          # Discovery reads real YAML `uses` entries only: a plain or quoted
+          # key (optionally a `- ` list item), a key inside a `{ ... }` flow
+          # mapping, or a key whose value continues on the next line (plain or
+          # block scalar). A `name:`/`run:` line that only mentions the action
+          # is not a use and is ignored. Validation below is strict and
+          # anchored on the `uses` key, so a discovered spelling it cannot read
+          # (flow mapping, multiline value) fails closed instead of being
+          # skipped; a multiline value is reported as "<key line> (continued)
+          # <value line>", which never passes.
+          # shellcheck disable=SC2016 # an awk program: $0 is awk's, not the shell's
+          discover_awk='
+            BEGIN {
+              key = "[\"" q "]?uses[\"" q "]?[[:space:]]*:"
+              blk = "^[[:space:]]*(-[[:space:]]+)?" key
+              flow = "^[^#]*[{]([^#]*,)?[[:space:]]*" key
+              more = "[[:space:]]*([|>][-+0-9]*)?[[:space:]]*(#.*)?$"
+              act = "github/codeql-action/[a-z-]+@"
+            }
+            FNR == 1 { held = "" }
+            held != "" && $0 !~ /^[[:space:]]*(#.*)?$/ {
+              if ($0 ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
+              held = ""
+            }
+            $0 ~ (blk more) || $0 ~ (flow more) { held = $0; next }
+            $0 ~ (blk "[^#]*" act) || $0 ~ (flow "[^#]*" act) { print FILENAME ":" $0 }
+          '
           pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
           rc=0
-          files="$(grep -rlE --include='*.yml' --include='*.yaml' "${use_re}" .github/workflows)" || rc=$?
-          [ "${rc}" -le 1 ] || { echo "::error::could not read .github/workflows (grep exit ${rc})"; exit 1; }
-          files="$(sort <<< "${files}")"
-          [ -n "${files}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
+          wf_files="$(find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) | sort)" || rc=$?
+          [ "${rc}" -eq 0 ] || { echo "::error::could not list .github/workflows (find exit ${rc})"; exit 1; }
+          [ -n "${wf_files}" ] || { echo "::error::no workflow files under .github/workflows"; exit 1; }
           pins=""
           while IFS= read -r file; do
+            rc=0
+            found="$(awk -v q="'" "${discover_awk}" "${file}")" || rc=$?
+            [ "${rc}" -eq 0 ] || { echo "::error::could not read ${file} (awk exit ${rc})"; exit 1; }
+            [ -n "${found}" ] || continue
             echo "scanned ${file}"
-            pins+="$(grep -HE "${use_re}" "${file}")"$'\n'
-          done <<< "${files}"
+            pins+="${found}"$'\n'
+          done <<< "${wf_files}"
+          [ -n "${pins}" ] || { echo "::error::no github/codeql-action pins found"; exit 1; }
           shas=""
           while IFS= read -r line; do
             [ -n "${line}" ] || continue
-            # grep -H prefixes "<file>:"; validate only the YAML line itself.
+            # Discovery prefixes "<file>:"; validate only the YAML line itself.
             if ! [[ "${line#*:}" =~ ${pin_re} ]]; then
               echo "::error::codeql-action pin is not '<sha> # vX.Y.Z': ${line}"
               exit 1

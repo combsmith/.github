@@ -238,14 +238,51 @@ _pin_edit() {
   _pin_check
   [ "$status" -ne 0 ] || { echo "accepted a pin that exists only in a comment"; return 1; }
   grep -Fq 'not' <<< "$output" || { echo "wrong failure for comment pin: $output"; return 1; }
+}
 
-  # Other valid YAML spellings are discovered and fail closed, not skipped.
-  _pin_setup yamlforms
-  printf 'jobs:\n  a:\n    steps:\n      - "uses": github/codeql-action/init@v4\n      - { uses: github/codeql-action/init@v4 }\n' \
-    > "$PIN_WORK/.github/workflows/zz-forms.yml"
+# Other valid YAML spellings of a `uses` entry are discovered and fail closed,
+# not skipped. One fixture per spelling, so a regression in either is caught:
+# each must be rejected by an error line that names its own file.
+_pin_rejects_form() {
+  local name="$1" body="$2"
+  _pin_setup "$name"
+  printf 'jobs:\n  a:\n    steps:\n%s\n' "$body" > "$PIN_WORK/.github/workflows/$name.yml"
   _pin_check
-  [ "$status" -ne 0 ] || { echo "skipped a valid YAML spelling of uses"; return 1; }
-  grep -Fq 'zz-forms.yml' <<< "$output" || { echo "did not flag the YAML forms: $output"; return 1; }
+  [ "$status" -ne 0 ] || { echo "skipped the $name spelling of uses: $output"; return 1; }
+  grep -E "^::error::.*\.github/workflows/$name\.yml:" <<< "$output" \
+    || { echo "no error line names $name.yml: $output"; return 1; }
+}
+
+@test "ci: the codeql-action pin check discovers and rejects a quoted uses key" {
+  _pin_setup sha
+  _pin_rejects_form zz-quoted-key '      - "uses": github/codeql-action/init@v4'
+}
+
+# The first _pin_setup only reads the live $PIN_SHA/$PIN_TAG, so the fixture
+# below is a valid pin whose only fault is its spelling.
+@test "ci: the codeql-action pin check discovers and rejects a flow-mapping uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-flow-mapping "      - { uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+}
+
+@test "ci: the codeql-action pin check discovers and rejects a multiline uses value" {
+  _pin_setup sha
+  _pin_rejects_form zz-multiline-plain "      - uses:
+          github/codeql-action/init@$PIN_SHA # $PIN_TAG"
+  _pin_rejects_form zz-multiline-folded "      - uses: >-
+          github/codeql-action/init@$PIN_SHA"
+}
+
+# A step name or run line that only mentions the action is not a use: it must
+# not be discovered, so the strict pin check does not reject a valid workflow.
+@test "ci: the codeql-action pin check ignores lines that only mention the action" {
+  _pin_setup
+  printf 'jobs:\n  a:\n    steps:\n      - name: Pin github/codeql-action/init@v4 check\n        run: echo github/codeql-action/init@v4\n      - run: |\n          echo "github/codeql-action/analyze@v4"\n' \
+    > "$PIN_WORK/.github/workflows/zz-mention.yml"
+  _pin_check
+  [ "$status" -eq 0 ] || { echo "a mention-only line failed the check: $output"; return 1; }
+  grep -Fq 'zz-mention.yml' <<< "$output" && { echo "discovered a mention-only workflow: $output"; return 1; }
+  grep -Fq 'scanned .github/workflows/codeql.yml' <<< "$output" || { echo "did not read codeql.yml: $output"; return 1; }
 }
 
 @test "reusable: languages come from scripts/codeql-languages.sh into a matrix" {
