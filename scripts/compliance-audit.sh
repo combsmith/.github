@@ -4447,7 +4447,6 @@ main() {
   # Append the informational (non-blocking) AGENTS.md structural-findings section
   # (#645). Ordered before issue management so it is part of the summary body.
   append_structural_findings_summary
-  write_audit_status true not_started
 
   # Create/update/close issues — only when mutation is explicitly enabled (AC4).
   if mutations_enabled && [[ "$CREATE_ISSUES" = "true" ]]; then
