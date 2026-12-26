@@ -253,9 +253,19 @@ _pin_rejects_form() {
     || { echo "no error line names $name.yml: $output"; return 1; }
 }
 
-@test "ci: the codeql-action pin check discovers and rejects a quoted uses key" {
-  _pin_setup sha
-  _pin_rejects_form zz-quoted-key '      - "uses": github/codeql-action/init@v4'
+# A quoted key is a supported spelling: it must be discovered and parsed, so a
+# quoted-key use on a second commit is refused as a mix, and @v4 as a bad pin.
+@test "ci: the codeql-action pin check discovers and parses a quoted uses key" {
+  local other=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  _pin_setup
+  printf 'v9.9.9 %s\n%s %s\n' "$other" "$other" "$other" >> "$PIN_BIN/refs"
+  printf 'jobs:\n  a:\n    steps:\n      - "uses": github/codeql-action/init@%s # v9.9.9\n' "$other" \
+    > "$PIN_WORK/.github/workflows/zz-quoted-key.yml"
+  _pin_check
+  [ "$status" -ne 0 ] || { echo "accepted a quoted-key use on another commit"; return 1; }
+  grep -Fq 'more than one commit' <<< "$output" || { echo "quoted key not parsed: $output"; return 1; }
+  grep -Fq "zz-quoted-key.yml:" <<< "$output" || { echo "quoted key not listed: $output"; return 1; }
+  _pin_rejects_form zz-quoted-key-v4 "      - 'uses': github/codeql-action/init@v4"
 }
 
 # The first _pin_setup only reads the live $PIN_SHA/$PIN_TAG, so the fixture
@@ -263,6 +273,27 @@ _pin_rejects_form() {
 @test "ci: the codeql-action pin check discovers and rejects a flow-mapping uses" {
   _pin_setup sha
   _pin_rejects_form zz-flow-mapping "      - { uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+}
+
+@test "ci: the codeql-action pin check discovers flow mappings past a '#' and in flow sequences" {
+  _pin_setup sha
+  _pin_rejects_form zz-flow-hash "      - { name: \"C# init\", uses: github/codeql-action/init@$PIN_SHA } # $PIN_TAG"
+  _pin_rejects_form zz-flow-seq "      - [uses: github/codeql-action/autobuild@$PIN_SHA] # $PIN_TAG"
+}
+
+# A YAML anchor holding the action, aliased into `uses`, is a use the check
+# cannot read; the anchor line is discovered and rejected.
+@test "ci: the codeql-action pin check discovers and rejects an anchored action aliased into uses" {
+  _pin_setup sha
+  _pin_rejects_form zz-anchor "      - env: { PIN: &init github/codeql-action/init@$PIN_SHA }
+        run: 'true'
+      - uses: *init"
+}
+
+# GitHub resolves owner/repo case-insensitively: a mixed-case use is a use.
+@test "ci: the codeql-action pin check discovers and rejects a mixed-case action name" {
+  _pin_setup sha
+  _pin_rejects_form zz-case "      - uses: GitHub/CodeQL-Action/analyze@$PIN_SHA # $PIN_TAG"
 }
 
 @test "ci: the codeql-action pin check discovers and rejects a multiline uses value" {

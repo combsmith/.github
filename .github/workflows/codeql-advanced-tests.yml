@@ -90,30 +90,36 @@ jobs:
         run: |
           set -euo pipefail
           # Discovery reads real YAML `uses` entries only: a plain or quoted
-          # key (optionally a `- ` list item), a key inside a `{ ... }` flow
-          # mapping, or a key whose value continues on the next line (plain or
-          # block scalar). A `name:`/`run:` line that only mentions the action
-          # is not a use and is ignored. Validation below is strict and
-          # anchored on the `uses` key, so a discovered spelling it cannot read
-          # (flow mapping, multiline value) fails closed instead of being
-          # skipped; a multiline value is reported as "<key line> (continued)
-          # <value line>", which never passes.
+          # key (optionally a `- ` list item), a key inside a `{ ... }` or
+          # `[ ... ]` flow collection, a key whose value continues on the next
+          # line (plain or block scalar), and an anchor (`&a github/...`) that
+          # can be aliased into `uses`. The action name is matched
+          # case-insensitively, as GitHub resolves it. A `name:`/`run:` line
+          # that only mentions the action is not a use and is ignored (an
+          # Actions expression followed by `, uses:` can still look like a
+          # flow mapping; that fails closed). Validation below is strict and
+          # anchored on the lowercase `uses` key, so a discovered spelling it
+          # cannot read (flow, multiline, anchor, mixed case) fails closed
+          # instead of being skipped; a multiline value is reported as
+          # "<key line> (continued) <value line>", which never passes.
           # shellcheck disable=SC2016 # an awk program: $0 is awk's, not the shell's
           discover_awk='
             BEGIN {
               key = "[\"" q "]?uses[\"" q "]?[[:space:]]*:"
               blk = "^[[:space:]]*(-[[:space:]]+)?" key
-              flow = "^[^#]*[{]([^#]*,)?[[:space:]]*" key
+              flow = "^[^#]*[{[]([^}]*,)?[[:space:]]*" key
               more = "[[:space:]]*([|>][-+0-9]*)?[[:space:]]*(#.*)?$"
               act = "github/codeql-action/[a-z-]+@"
+              anchor = "^[^#]*&[^[:space:]]+[[:space:]]+[\"" q "]?" act
             }
             FNR == 1 { held = "" }
-            held != "" && $0 !~ /^[[:space:]]*(#.*)?$/ {
-              if ($0 ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
+            { l = tolower($0) }
+            held != "" && l !~ /^[[:space:]]*(#.*)?$/ {
+              if (l ~ ("^[^#]*" act)) print FILENAME ":" held " (continued) " $0
               held = ""
             }
-            $0 ~ (blk more) || $0 ~ (flow more) { held = $0; next }
-            $0 ~ (blk "[^#]*" act) || $0 ~ (flow "[^#]*" act) { print FILENAME ":" $0 }
+            l ~ (blk more) || l ~ (flow more) { held = $0; next }
+            l ~ (blk "[^#]*" act) || l ~ (flow "[^#]*" act) || l ~ anchor { print FILENAME ":" $0 }
           '
           pin_re='^[[:space:]]*(-[[:space:]]+)?["'"'"']?uses["'"'"']?:[[:space:]]*["'"'"']?github/codeql-action/[a-z-]+@([0-9a-f]{40})["'"'"']?[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
           rc=0
