@@ -59,6 +59,19 @@ _main() {
   grep -q 'Unknown coverage' "$TEST_TMP/summary.md"
 }
 
+@test "summary: zero findings with an inconclusive repo is not reported as fully compliant" {
+  _main 'check_labels() { mark_repo_inconclusive demo; }'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q 'coverage is incomplete' "$TEST_TMP/summary.md"
+  ! grep -q 'fully compliant' "$TEST_TMP/summary.md"
+}
+
+@test "summary: zero findings and no inconclusive repos is fully compliant" {
+  _main ':'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q 'fully compliant' "$TEST_TMP/summary.md"
+}
+
 @test "status: a failed issue write records issue management as incomplete" {
   APPLY_ENV=true _main 'ISSUE_WRITE_FAILURES=1'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

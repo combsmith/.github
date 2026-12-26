@@ -4026,7 +4026,7 @@ generate_summary() {
 
 HEREDOC
 
-  if [[ -f "$INCONCLUSIVE_REPOS_FILE" || -f "$INCONCLUSIVE_CHECKS_FILE" ]]; then
+  if [[ -s "$INCONCLUSIVE_REPOS_FILE" || -s "$INCONCLUSIVE_CHECKS_FILE" ]]; then
     {
       echo "### Unknown coverage (inconclusive checks)"
       echo
@@ -4041,7 +4041,11 @@ HEREDOC
   fi
 
   if [[ "$total_findings" -eq 0 ]]; then
-    echo "All repositories are fully compliant! No findings." >> "$SUMMARY_FILE"
+    if [[ -s "$INCONCLUSIVE_REPOS_FILE" || -s "$INCONCLUSIVE_CHECKS_FILE" ]]; then
+      echo "No findings were reported, but coverage is incomplete — see the unknown-coverage list above. This is not a clean result." >> "$SUMMARY_FILE"
+    else
+      echo "All repositories are fully compliant! No findings." >> "$SUMMARY_FILE"
+    fi
     return
   fi
 
