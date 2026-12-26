@@ -59,6 +59,14 @@ _main() {
   grep -q 'Unknown coverage' "$TEST_TMP/summary.md"
 }
 
+@test "status: an inconclusive repo recorded by an earlier run in the same REPORT_DIR is cleared" {
+  printf 'stale\n' > "$TEST_TMP/inconclusive-repos.txt"
+  _main ':'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(jq -c .inconclusive_repos "$STATUS_FILE")" = '[]' ]
+  ! grep -q 'Unknown coverage' "$TEST_TMP/summary.md"
+}
+
 @test "summary: zero findings with an inconclusive repo is not reported as fully compliant" {
   _main 'check_labels() { mark_repo_inconclusive demo; }'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

@@ -647,7 +647,7 @@ jobs:
             - Issues affecting multiple repos or org-wide concerns go in `${{ github.repository_owner }}/.github`
             - Standards improvement proposals go in `${{ github.repository_owner }}/.github`
 
-            **IMPORTANT: Every issue MUST have the `dev-lead` label** so it gets picked up for implementation.
+            **IMPORTANT: Every issue MUST have the `dev-lead` label** (except the hands-off categories below) so it gets picked up for implementation.
             Ensure the `dev-lead` label exists in the target repo before creating the issue:
             ```bash
             gh label create dev-lead --repo ${{ github.repository_owner }}/<repo> --color "8B5CF6" --description "For dev-lead agent pickup" 2>/dev/null || true
@@ -658,6 +658,12 @@ jobs:
             ```bash
             gh label create <name> --repo ${{ github.repository_owner }}/<repo> --color "<hex>" 2>/dev/null || true
             ```
+
+            **Exception — hands-off categories (any audit job result):** findings in the `rulesets`
+            and `bootstrap` categories are routed by the audit to `dev-lead:hands-off`. Never add
+            `dev-lead` to an issue for such a finding, whether creating or updating it; keep
+            `dev-lead:hands-off` on it instead. Wherever this prompt says every issue gets `dev-lead`,
+            this exception applies.
 
             **Issue creation:**
             ```bash
@@ -699,7 +705,9 @@ jobs:
               per-repo issues; your job is to identify systemic patterns and create higher-level
               issues for them.
             - If a similar issue exists, add a comment with latest findings instead
-            - When commenting on existing issues, also ensure the `dev-lead` label is present:
+            - When commenting on existing issues, also ensure the `dev-lead` label is present
+              (except for `rulesets` and `bootstrap` findings, which keep `dev-lead:hands-off`
+              and must not get `dev-lead`):
               ```bash
               gh issue edit <number> --repo ${{ github.repository_owner }}/<repo> --add-label dev-lead
               ```
@@ -786,7 +794,8 @@ jobs:
             - **Do not fix code or push changes.** Analysis and issue creation only.
             - **Do not close or modify existing issues** beyond adding the `dev-lead` label.
             - **Do not create PRs.** Only create issues with actionable recommendations.
-            - **Every issue gets the `dev-lead` label.** No exceptions.
+            - **Every issue gets the `dev-lead` label.** The only exception: `rulesets` and
+              `bootstrap` findings keep `dev-lead:hands-off` and never get `dev-lead`.
             - **Repo-specific issues go in that repo.** Org-wide issues go in `.github`.
             - **Be specific.** Include run IDs, URLs, and exact error messages.
             - **Deduplicate aggressively.** One well-written issue beats five vague ones.

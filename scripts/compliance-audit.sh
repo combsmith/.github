@@ -4345,6 +4345,7 @@ main() {
   # Record of repos actually scanned this run (issue #1036, AC2).
   : > "$AUDITED_REPOS_FILE"
   : > "$INCONCLUSIVE_CHECKS_FILE"
+  : > "$INCONCLUSIVE_REPOS_FILE"
   # Informational AGENTS.md structural findings accumulate here (never in
   # FINDINGS_FILE) so they stay non-blocking (#645).
   : > "$STRUCTURAL_FINDINGS_FILE"
