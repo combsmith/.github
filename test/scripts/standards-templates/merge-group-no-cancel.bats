@@ -58,7 +58,7 @@ required_workflow_files() {
 # One line per job: <file> TAB <job name or id> TAB <uses or empty>.
 job_table() {
   local f json
-  for f in "$REPO_WF_DIR"/*.yml "$TEMPLATE_WF_DIR"/*.yml; do
+  for f in "$REPO_WF_DIR"/*.yml "$REPO_WF_DIR"/*.yaml "$TEMPLATE_WF_DIR"/*.yml "$TEMPLATE_WF_DIR"/*.yaml; do
     [ -f "$f" ] || continue
     # Read first so a parse failure is a failure, not an empty job list.
     json="$(yq -o=json -I=0 '.jobs // {}' "$f")" || return 1
@@ -123,36 +123,36 @@ cancel_values() {
 }
 
 # Every concurrency group value in the file (top level and per job), one per line.
-# Prints the group value as-is (may be a literal string or an expression).
+# Prints the group value as-is (may be a literal string or an expression). Both
+# the map form (`group:`) and the scalar form (`concurrency: <group>`) are read.
 group_values() {
   yq -r '[.concurrency, .jobs[].concurrency]
-         | .[] | select(. != null and tag == "!!map")
-         | .["group"] | select(. != null)' "$1"
+         | .[] | select(. != null)
+         | (select(tag == "!!map") | .["group"]) // select(tag == "!!str")
+         | select(. != null)' "$1"
 }
 
 # 0 when a cancel-in-progress value can never cancel a merge_group run.
 cancel_is_safe() {
-  local v
-  # Strip all whitespace and normalize quotes so spacing/quote style can't matter.
-  v="$(tr -d '[:space:]' <<< "$1" | tr '"' "'")"
-  case "$v" in
-    false) return 0 ;;
-    "\${{github.event_name!='merge_group'}}") return 0 ;;
-    "\${{github.event_name=='pull_request'}}") return 0 ;;
-    *) return 1 ;;
-  esac
+  # Whitespace is only flexible outside the quoted literal, so a padded
+  # 'merge_group ' (which GitHub compares literally) is not accepted.
+  local v ws='[[:space:]]*' q="['\"]"
+  v="$(sed -E 's/^[[:space:]]+|[[:space:]]+$//g' <<< "$1")"
+  [ "$v" = "false" ] && return 0
+  [[ "$v" =~ ^\$\{\{${ws}github\.event_name${ws}!=${ws}${q}merge_group${q}${ws}\}\}$ ]] && return 0
+  [[ "$v" =~ ^\$\{\{${ws}github\.event_name${ws}==${ws}${q}pull_request${q}${ws}\}\}$ ]] && return 0
+  return 1
 }
 
-# 0 when a concurrency group is per-ref or per-event (safe from collisions across
-# the queue ref, PR, and push events). Accepts groups containing github.ref or
-# github.event_name.
+# 0 when a concurrency group is per-ref (distinct queue refs, PRs and pushes get
+# distinct groups, so one cannot cancel or replace another's pending run). An
+# event-name-only key is one value for every merge_group run, so it is rejected.
 group_is_safe() {
   local g
   # Strip whitespace and normalize quotes for consistent matching.
   g="$(tr -d '[:space:]' <<< "$1" | tr '"' "'")"
   case "$g" in
     *\${{github.ref}}*) return 0 ;;
-    *\${{github.event_name}}*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -189,7 +189,7 @@ setup() {
     groups="$(group_values "$f")" || { echo "could not parse ${f#"$REPO_ROOT"/}"; return 1; }
     while IFS= read -r g; do
       [ -n "$g" ] || continue
-      group_is_safe "$g" || violations+=("${f#"$REPO_ROOT"/}: group not per-ref/event: ${g}")
+      group_is_safe "$g" || violations+=("${f#"$REPO_ROOT"/}: group not per-ref: ${g}")
     done <<< "$groups"
   done <<< "$files"
   if [ "${#violations[@]}" -ne 0 ]; then
@@ -261,18 +261,25 @@ setup() {
   if cancel_is_safe "${lines[1]}"; then echo "!= 'push' accepted"; return 1; fi
   cancel_is_safe "false"
   cancel_is_safe "\${{ github.event_name != 'merge_group' }}"
+  if cancel_is_safe "\${{ github.event_name != 'merge_group ' }}"; then echo "padded literal accepted"; return 1; fi
 }
 
-@test "group_values and group_is_safe verify per-ref or per-event groups" {
+@test "group_values and group_is_safe verify per-ref groups" {
   local wf="${BATS_TEST_TMPDIR}/wf.yml"
   # shellcheck disable=SC2016  # the ${{ }} text is literal workflow YAML
-  printf 'on:\n  merge_group:\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: false\njobs:\n  x:\n    concurrency:\n      group: shared-group\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n  y:\n    concurrency:\n      group: event-${{ github.event_name }}\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n' > "$wf"
+  printf 'on:\n  merge_group:\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: false\njobs:\n  x:\n    concurrency:\n      group: shared-group\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n  y:\n    concurrency:\n      group: event-${{ github.event_name }}\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n  z:\n    concurrency: scalar-shared\n    runs-on: ubuntu-latest\n' > "$wf"
   run group_values "$wf"
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${#lines[@]}" -eq 4 ]
   group_is_safe "${lines[0]}"  # top-level group with github.ref
-  if group_is_safe "${lines[1]}"; then echo "shared group without ref/event accepted"; return 1; fi
-  group_is_safe "${lines[2]}"  # job group with github.event_name
+  if group_is_safe "${lines[1]}"; then echo "shared group without ref accepted"; return 1; fi
+  if group_is_safe "${lines[2]}"; then echo "event-only group accepted"; return 1; fi
+  if group_is_safe "${lines[3]}"; then echo "scalar shared group accepted"; return 1; fi
+  # Scalar form at workflow scope is read too.
+  printf 'concurrency: top-shared\njobs:\n  x:\n    runs-on: ubuntu-latest\n' > "$wf"
+  run group_values "$wf"
+  [ "$status" -eq 0 ]
+  [ "$output" = "top-shared" ]
 }
 
 @test "a malformed workflow fails the guard instead of reading as safe" {
