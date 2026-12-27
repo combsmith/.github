@@ -1588,6 +1588,16 @@ _sibling_setup() {
   [ ! -s "$CALLS" ]
 }
 
+@test "apply --all ./merge-queue is refused: a path spelling cannot bypass the guard" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all ./merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"never applied with --all"* ]]
+  [ ! -s "$CALLS" ]
+}
+
 @test "apply --repo merge-queue: refused for a repo its include does not name" {
   _stub_gh
   export RULESETS_LIST='[]'

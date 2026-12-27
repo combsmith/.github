@@ -1076,8 +1076,11 @@ main() {
     [[ -z "$target" ]] || { echo "::error::--all and a repo argument are mutually exclusive" >&2; return 2; }
     # Repo modes strip repository_name, so --all would copy an ORG_EXPLICIT_ONLY
     # ruleset onto every repo; it is never fleet-wide by accident.
-    for n in "${names[@]}"; do
+    # Compare the resolved file's basename, not the raw token: `./merge-queue`
+    # names the same file as `merge-queue`.
+    for n in "${files[@]}"; do
       local is_explicit=false elem
+      n="$(basename "$n" .json)"
       for elem in "${ORG_EXPLICIT_ONLY[@]}"; do
         [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
       done
