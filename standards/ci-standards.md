@@ -1718,12 +1718,14 @@ the stack block(s) matching the repo's tech stack and delete the rest.
 | Customizable job keys | `steps`, `permissions`, `runs-on`, `services`, `snapshot`, `timeout-minutes` |
 | Default branch required | Workflow only triggers when present on the default branch |
 
-**Workflow trigger pattern** (standard — validates the file on change):
+**Workflow trigger pattern** (standard — validates the file on change; the push
+branch filter keeps it off a merge queue's `gh-readonly-queue/*` branches):
 
 ```yaml
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - .github/workflows/copilot-setup-steps.yml
   pull_request:
