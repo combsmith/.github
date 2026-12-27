@@ -147,3 +147,45 @@ RENAME_ALLOWLIST=()
     return 1
   fi
 }
+
+# ── merge-queue: no Dependabot App bypass (merge-queue ADR §3.1, §4.3) ───────
+# The App goes through the queue. A bypass on merge-queue would let it merge
+# directly around the queue, so the audit requires its ABSENCE there, and still
+# requires OrganizationAdmin `always`.
+
+_mq_ruleset() {
+  local extra="${1:-}"
+  jq -cn --argjson extra "${extra:-null}" '
+    {id: 42, name: "merge-queue",
+     conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+     rules: [{type: "merge_queue", parameters: {merge_method: "SQUASH"}}],
+     bypass_actors: ([{actor_id: 1, actor_type: "OrganizationAdmin", bypass_mode: "always"}]
+                     + (if $extra == null then [] else [$extra] end))}'
+}
+
+@test "merge-queue with OrganizationAdmin only → no bypass finding" {
+  run _run_check "$(_mq_ruleset)"
+  [ "$status" -eq 0 ]
+  [ "$(jq '[.[] | select(.check | startswith("ruleset-bypass"))] | length' <<< "$output")" -eq 0 ]
+}
+
+@test "merge-queue granting the Dependabot App bypass → error, the App must go through the queue" {
+  run _run_check "$(_mq_ruleset '{"actor_id":3167543,"actor_type":"Integration","bypass_mode":"always"}')"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[] | select(.check | startswith("ruleset-bypass"))] | map(.check) | join(",")' <<< "$output")" = "ruleset-bypass-dependabot-forbidden-merge-queue" ]
+  [ "$(jq -r '.[] | select(.check == "ruleset-bypass-dependabot-forbidden-merge-queue") | .severity' <<< "$output")" = "error" ]
+}
+
+@test "merge-queue still requires OrganizationAdmin always" {
+  local rs
+  rs="$(_mq_ruleset | jq -c '.bypass_actors = []')"
+  run _run_check "$rs"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[] | .check] | join(",")' <<< "$output")" = "ruleset-bypass-orgadmin-merge-queue" ]
+}
+
+@test "the merge-queue exemption is by name: another ruleset still needs the App" {
+  run _run_check "$(_ruleset)"
+  [ "$status" -eq 0 ]
+  [ "$(_dep_ids "$output")" = "ruleset-bypass-dependabot-pr-quality" ]
+}

@@ -1685,6 +1685,11 @@ mq_resolve_inner_jobs() {
 #     `OrganizationAdmin` role. It renders similarly in the UI but is repo-scoped
 #     and does not satisfy the org-wide emergency-override requirement.
 DEPENDABOT_APP_ACTOR_ID=3167543
+# The one ruleset the Dependabot App must NOT bypass: under a merge queue the App
+# goes through the queue (merge-queue ADR §3.1, §4.3, #1836), and a bypass would
+# let it merge directly around it. OrganizationAdmin is still required there.
+# Keep in lockstep with NO_APP_BYPASS_RULESETS in scripts/fix-ruleset-bypass.sh.
+NO_APP_BYPASS_RULESETS=("merge-queue")
 
 check_ruleset_bypass_actors() {
   local repo="$1" default_branch="$2" rulesets_json="$3"
@@ -1759,6 +1764,14 @@ check_ruleset_bypass_actors() {
     fi
 
     # --- combsmith-dependabot-automrg app ---------------------------------
+    if [[ " ${NO_APP_BYPASS_RULESETS[*]} " == *" $rs_name "* ]]; then
+      if [[ "$dep_any" = "true" ]]; then
+        add_finding "$repo" "rulesets" "ruleset-bypass-dependabot-forbidden-$slug" "error" \
+          "Ruleset \`$rs_name\` (targets \`$default_branch\`) grants the \`combsmith-dependabot-automrg\` app (id $DEPENDABOT_APP_ACTOR_ID) bypass. Dependabot PRs go through the merge queue (merge-queue ADR §4.3); a bypass here lets the App merge directly around it. Remove the App from this ruleset's bypass actors (\`scripts/apply-rulesets.sh --org $rs_name\` applies the codified list)." \
+          "$std_ref"
+      fi
+      continue
+    fi
     if [[ "$dep_always" != "true" ]]; then
       if [[ "$dep_any" = "true" ]]; then
         add_finding "$repo" "rulesets" "ruleset-bypass-dependabot-mode-$slug" "error" \
@@ -1777,7 +1790,7 @@ check_ruleset_bypass_actors() {
 # Check: Legacy / non-sanctioned rulesets on the default branch
 # ---------------------------------------------------------------------------
 # The sanctioned rulesets are the codified ones that target a default branch
-# (`pr-quality`, `code-quality`, `duplicate-decl-gate`) and
+# (`pr-quality`, `code-quality`, `duplicate-decl-gate`, `merge-queue`) and
 # the `repo-required-checks` add-on that apply-rulesets.sh keeps a repo's declared
 # checks in once code-quality is an org ruleset (#1668), and
 # `code-quality-codeql-reusable`, which replaces code-quality on the repos in
@@ -1797,7 +1810,7 @@ check_ruleset_bypass_actors() {
 # drops a merge gate. This check computes that migration delta and reports it so
 # remediation is deterministic: "safe to delete" vs the exact checks to migrate
 # first.
-SANCTIONED_RULESETS=("pr-quality" "code-quality" "$CODEQL_REUSABLE_RULESET_NAME" "duplicate-decl-gate" "$ADDON_RULESET")
+SANCTIONED_RULESETS=("pr-quality" "code-quality" "$CODEQL_REUSABLE_RULESET_NAME" "duplicate-decl-gate" "merge-queue" "$ADDON_RULESET")
 
 check_legacy_rulesets() {
   local repo="$1" default_branch="$2" rulesets_json="$3"
