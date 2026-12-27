@@ -462,8 +462,15 @@ ecosystems in each check.
 
 | Setting | Value |
 |---------|-------|
-| **Require branches to be up to date** | Yes (`strict: true`) |
+| **Require branches to be up to date** | Yes (`strict: true`) until the strict flip, then **No** (`strict: false`) |
+| **Merge queue** | The `merge-queue` org ruleset (`SQUASH`, `ALLGREEN`). Live ring by ring from ADR §6.1 step 2 (ring 0 first), while strict is still on; it must be live on every repo the three strict rulesets target before the strict flip (step 4) |
 | **Enforce for admins** | Yes |
+
+> **Target state (2026-12-27, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)):**
+> the merge queue replaces "require branches to be up to date". `strict` stays `true`
+> until the queue is live on every repo `code-quality`, `code-quality-codeql-reusable`
+> and `duplicate-decl-gate` target. It then goes to `false` in all three in one org
+> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T1–T5 (ADR §6.2).
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 
