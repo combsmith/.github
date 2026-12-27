@@ -13,24 +13,41 @@
 #   date, `false` if they do not, `unknown` if that could not be determined.
 #   Always returns 0.
 auto_rebase_strict_policy() {
-  local repo="$1" branch="$2" out strict msg
+  local policy
+  policy=$(auto_rebase_base_policy "$1" "$2")
+  echo "${policy%% *}"
+}
+
+# auto_rebase_base_policy REPO BRANCH
+#   Prints `STRICT QUEUE` from one read of the branch's rules: STRICT as
+#   auto_rebase_strict_policy prints it, and QUEUE `true` if the rules carry a
+#   merge_queue rule, `false` if they are readable and do not, `unknown` if
+#   they are unreadable. A queue from classic protection is not seen here;
+#   GraphQL isMergeQueueEnabled (auto_rebase_pr_gate_state) covers it.
+#   Always returns 0.
+auto_rebase_base_policy() {
+  local repo="$1" branch="$2" out facts strict queue msg
 
   # Rulesets: the effective (active) rules for the branch, from every ruleset
   # that targets it (repo- and org-level). Readable with read access.
   if ! out=$(gh api "repos/${repo}/rules/branches/${branch}?per_page=100" --paginate --slurp 2>/dev/null); then
-    echo unknown
+    echo "unknown unknown"
     return 0
   fi
-  strict=$(printf '%s' "$out" | jq -r '
+  facts=$(printf '%s' "$out" | jq -r '
     if type == "array" then
-      [flatten[] | select(.type == "required_status_checks")
+      ([flatten[] | select(.type == "required_status_checks")
            | (.parameters.strict_required_status_checks_policy == true
-              and ((.parameters.required_status_checks // []) | length) > 0)] | any
-    else "invalid" end' 2>/dev/null) || strict=""
+              and ((.parameters.required_status_checks // []) | length) > 0)] | any | tostring)
+      + " " + ([flatten[] | select(.type == "merge_queue")] | length > 0 | tostring)
+    else "invalid invalid" end' 2>/dev/null) || facts=""
+  strict="${facts%% *}"
+  queue="${facts#* }"
+  case "$queue" in true|false) ;; *) queue=unknown ;; esac
   case "$strict" in
-    true) echo true; return 0 ;;
+    true) echo "true $queue"; return 0 ;;
     false) ;;
-    *) echo unknown; return 0 ;;
+    *) echo "unknown $queue"; return 0 ;;
   esac
 
   # Classic branch protection. A 404 naming the absence of protection / status
@@ -39,15 +56,15 @@ auto_rebase_strict_policy() {
   if out=$(gh api "repos/${repo}/branches/${branch}/protection/required_status_checks" 2>/dev/null); then
     strict=$(printf '%s' "$out" | jq -r '.strict | if type == "boolean" then tostring else "invalid" end' 2>/dev/null) || strict=""
     case "$strict" in
-      true|false) echo "$strict" ;;
-      *) echo unknown ;;
+      true|false) echo "$strict $queue" ;;
+      *) echo "unknown $queue" ;;
     esac
     return 0
   fi
   msg=$(printf '%s' "$out" | jq -r '.message // empty' 2>/dev/null) || msg=""
   case "$msg" in
-    "Branch not protected"|"Required status checks not enabled") echo false ;;
-    *) echo unknown ;;
+    "Branch not protected"|"Required status checks not enabled") echo "false $queue" ;;
+    *) echo "unknown $queue" ;;
   esac
   return 0
 }
@@ -56,47 +73,65 @@ auto_rebase_strict_policy() {
 #   Prints the PR's GraphQL MergeableState (MERGEABLE|CONFLICTING|UNKNOWN);
 #   UNKNOWN when it cannot be read. Always returns 0.
 auto_rebase_pr_mergeable() {
+  local state
+  state=$(auto_rebase_pr_gate_state "$1" "$2")
+  echo "${state%% *}"
+}
+
+# auto_rebase_pr_gate_state REPO PR_NUMBER
+#   Prints `MERGEABLE QUEUE` from one GraphQL read: the PR's MergeableState
+#   (UNKNOWN when unreadable) and whether its base ref requires a merge queue
+#   (isMergeQueueEnabled; ruleset or classic protection), `unknown` when
+#   unreadable. Always returns 0.
+auto_rebase_pr_gate_state() {
   local repo="$1" pr="$2" out state
   # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
-  local query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){mergeable}}}'
+  local query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){mergeable isMergeQueueEnabled}}}'
 
   if ! out=$(gh api graphql -f query="$query" -f owner="${repo%%/*}" \
       -f name="${repo#*/}" -F number="$pr" 2>/dev/null); then
-    echo UNKNOWN
+    echo "UNKNOWN unknown"
     return 0
   fi
-  state=$(printf '%s' "$out" | jq -r '.data.repository.pullRequest.mergeable // "UNKNOWN"' 2>/dev/null) || state=""
-  echo "${state:-UNKNOWN}"
+  state=$(printf '%s' "$out" | jq -r '.data.repository.pullRequest
+    | ((.mergeable // "UNKNOWN") | tostring) + " "
+      + (.isMergeQueueEnabled | if type == "boolean" then tostring else "unknown" end)' 2>/dev/null) || state=""
+  echo "${state:-UNKNOWN unknown}"
   return 0
 }
 
-# auto_rebase_update_decision STRICT REPO PR_NUMBER
+# auto_rebase_update_decision STRICT REPO PR_NUMBER [QUEUE]
 #   Applies auto_rebase_gate_decide, re-polling while GitHub is still computing
-#   mergeability (common right after a base push). Prints the reason; returns
-#   0 (update) or 1 (skip).
+#   mergeability (common right after a base push). QUEUE (default unknown) is
+#   the merge_queue reading from the base's rules (auto_rebase_base_policy);
+#   it is combined with the PR's isMergeQueueEnabled. Prints the reason;
+#   returns 0 (update), 1 (skip) or 2 (skip and warn).
 #   Tunables: AUTO_REBASE_MERGEABLE_POLLS (default 5),
 #             AUTO_REBASE_MERGEABLE_POLL_SECONDS (default 3).
 auto_rebase_update_decision() {
-  local strict="$1" repo="$2" pr="$3"
+  local strict="$1" repo="$2" pr="$3" rules_queue="${4:-unknown}"
   local polls="${AUTO_REBASE_MERGEABLE_POLLS:-5}"
   local delay="${AUTO_REBASE_MERGEABLE_POLL_SECONDS:-3}"
-  local mergeable reason rc i
+  local state mergeable queue="$rules_queue" reason rc i
 
-  if [[ "$strict" != "false" ]]; then
+  if [[ "$strict" == "true" ]]; then
     auto_rebase_gate_decide "$strict" ""
     return 0
   fi
 
   for ((i = 1; i <= polls; i++)); do
-    mergeable=$(auto_rebase_pr_mergeable "$repo" "$pr")
+    state=$(auto_rebase_pr_gate_state "$repo" "$pr")
+    mergeable="${state%% *}"
+    # Combine with the running reading, so a queue seen on an earlier poll is
+    # kept when a later read fails.
+    queue=$(auto_rebase_queue_combine "$queue" "${state#* }")
     rc=0
-    reason=$(auto_rebase_gate_decide "$strict" "$mergeable") || rc=$?
+    reason=$(auto_rebase_gate_decide "$strict" "$mergeable" "$queue") || rc=$?
     if [[ "$rc" -ne 3 ]]; then
       echo "$reason"
       return "$rc"
     fi
     if [[ "$i" -lt "$polls" ]]; then sleep "$delay"; fi
   done
-  echo "could not evaluate (mergeability still unknown after ${polls} checks) — updating as before"
-  return 0
+  auto_rebase_gate_polls_exhausted "$queue" "$polls"
 }

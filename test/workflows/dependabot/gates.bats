@@ -619,3 +619,35 @@ _dep_commit() { tt_commit "$1" 'dependabot[bot]' web-flow true 1; }
   [ "$status" -eq 0 ]
   [ "$output" = 'Dependency update by Dependabot.' ]
 }
+
+# ── dependabot_rebase_plan (merge-queue ADR §4.3) ───────────────────────────
+
+@test "plan: a queue and not yet queued → enqueue, behind or not" {
+  run dependabot_rebase_plan true false 0
+  [ "$output" = "enqueue" ]
+  run dependabot_rebase_plan true false 7
+  [ "$output" = "enqueue" ]
+}
+
+@test "plan: already in the queue → queued" {
+  run dependabot_rebase_plan true true 3
+  [ "$output" = "queued" ]
+}
+
+@test "plan: no queue → update when behind, merge when up to date (unchanged)" {
+  run dependabot_rebase_plan false false 2
+  [ "$output" = "update" ]
+  run dependabot_rebase_plan false false 0
+  [ "$output" = "merge" ]
+}
+
+@test "plan: unreadable queue state or a malformed count → unknown (fail closed)" {
+  run dependabot_rebase_plan unknown false 0
+  [ "$output" = "unknown" ]
+  run dependabot_rebase_plan "" "" 0
+  [ "$output" = "unknown" ]
+  run dependabot_rebase_plan false false "x"
+  [ "$output" = "unknown" ]
+  run dependabot_rebase_plan true maybe 0
+  [ "$output" = "unknown" ]
+}

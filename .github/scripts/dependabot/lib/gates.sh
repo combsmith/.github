@@ -293,3 +293,34 @@ dependabot_squash_body() {
     printf '%s\n' "$line"
   fi
 }
+
+# dependabot_rebase_plan QUEUE QUEUED BEHIND
+#   What dependabot-rebase does with one Dependabot PR (merge-queue ADR §4.3).
+#   QUEUE   true when the base branch requires a merge queue, false when it
+#           does not, anything else when that could not be read.
+#   QUEUED  true when the PR is already in the merge queue, else false.
+#   BEHIND  commits the head is behind the base (a non-negative integer).
+#   Prints one word and returns 0:
+#     enqueue  the base requires a queue: never update-branch (the queue tests
+#              against the latest base) and never merge directly (the App has
+#              no bypass on the queue); enqueue once the merge gate passes
+#     queued   already in the queue: nothing to do
+#     update   no queue and behind: update the branch (as before)
+#     merge    no queue and up to date: merge once the merge gate passes
+#     unknown  the queue state or BEHIND is unreadable: skip the PR (fail closed)
+dependabot_rebase_plan() {
+  local queue="${1:-}" queued="${2:-}" behind="${3:-}"
+  if ! [[ "$behind" =~ ^[0-9]+$ ]]; then
+    echo unknown
+  elif [[ "$queue" == "true" && "$queued" == "true" ]]; then
+    echo queued
+  elif [[ "$queue" == "true" && "$queued" == "false" ]]; then
+    echo enqueue
+  elif [[ "$queue" == "false" && "$behind" -gt 0 ]]; then
+    echo update
+  elif [[ "$queue" == "false" ]]; then
+    echo merge
+  else
+    echo unknown
+  fi
+}
