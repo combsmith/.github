@@ -5,21 +5,30 @@
 # Unlike eligibility.bats / comments.bats (which unit-test the pure library
 # helpers), this drives the reusable workflow's actual "Update behind
 # non-Dependabot PRs" run-block end to end against a stubbed `gh`. The stub
-# models the approval-survival semantics under this org's default ruleset
-# configuration (dismiss_stale_reviews_on_push: false, require_last_push_approval: false):
+# models only the update method:
 #
 #   - update-branch with update_method=merge preserves the existing commits
-#     (no SHA rewrite) → under this org's ruleset, an existing APPROVED review
-#     survives and the PR stays mergeable.
-#   - update-branch with update_method=rebase rewrites SHAs → GitHub dismisses
-#     the approval (review decision drops back to REVIEW_REQUIRED).
+#     (no SHA rewrite) → the stub keeps the APPROVED review and the PR
+#     mergeable.
+#   - update-branch with update_method=rebase rewrites SHAs → the stub
+#     dismisses the approval (review decision drops back to REVIEW_REQUIRED).
 #
-# This test proves the #929 scenario (behind + conflict-free + non-draft
-# + APPROVED → updated + still APPROVED/mergeable) and confirms the workflow
-# uses merge method. The "still-approved" assertion is non-vacuous: a regression
-# to rebase would flip the modeled approval and fail this suite. However, this
-# test cannot detect a future reversion to a strict ruleset (require_last_push_approval: true)
-# — that would require a live integration check against the real ruleset config.
+# This test proves the #929 scenario as modeled (behind + conflict-free +
+# non-draft + APPROVED → updated + still APPROVED/mergeable) and confirms the
+# workflow uses the merge method: a regression to rebase would flip the modeled
+# approval and fail this suite.
+#
+# It does NOT prove that an approval survives under the live org ruleset.
+# standards/rulesets/pr-quality.json sets dismiss_stale_reviews_on_push: true
+# and require_last_push_approval: true (they stay true under the merge-queue
+# ADR), so the merge commit an update pushes can dismiss the approval or leave
+# the PR needing a fresh one. The stub does not model either setting; that
+# would need a live integration check against the real ruleset. Once strict is
+# off under the merge queue, the update gate skips a PR that is only behind
+# (update-gate.sh, ci-standards.md §8, .github-private#2998), but only when it
+# can read the strict setting and the PR's mergeability: when either is
+# unreadable it falls back as gate-facts.sh decides, which can still update the
+# PR and so affect its approval.
 
 load 'helpers/setup'
 
