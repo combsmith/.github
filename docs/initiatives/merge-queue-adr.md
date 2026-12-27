@@ -101,9 +101,10 @@ No record is superseded. The records amended are listed in §10.
 
 A new file, `standards/rulesets/merge-queue.json`, not a rule inside `pr-quality.json`,
 so the queue can be staged by its own targeting and rolled back without touching review
-rules. It is added to `SANCTIONED_RULESETS` in `scripts/compliance-audit.sh` (today
-`pr-quality`, `code-quality`, the CodeQL-reusable variant, `duplicate-decl-gate` and the
-add-on) and to the org-ruleset table in
+rules. #1841 codified it (not applied) and added `merge-queue` to `SANCTIONED_RULESETS`
+in `scripts/compliance-audit.sh`, next to `pr-quality`, `code-quality`, the
+CodeQL-reusable variant, `duplicate-decl-gate` and the add-on. It also belongs in the
+org-ruleset table in
 [`github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets).
 
 | Field | Value |
@@ -205,8 +206,11 @@ Changes:
   (`reviewThreads`), and fails the group when it is above zero. A failed group ejects the
   PR (§6.2, T5), so a thread reopened before the group's check runs stops the merge. The
   check is one of the §3.3 required contexts and must be in place before the fleet
-  widening (step 3 of §6.1). A reopen in the seconds after that check passes remains and
-  is accepted, since the queue's merge follows the group's check directly.
+  widening (step 3 of §6.1). A residual window remains and is accepted: a thread
+  reopened after that check passes, while the group's other required checks are still
+  running, is not seen before the merge. The window lasts until the slowest required
+  check of the group completes (bounded by `check_response_timeout_minutes`, §3.1), not
+  only seconds. The sweep still dequeues the PR if it runs inside the window.
 - The header of `.github` `test/workflows/auto-rebase/approval-survival.bats` models
   `dismiss_stale_reviews_on_push: false`. The live value is `true`
   (`standards/rulesets/pr-quality.json`). Correct the header with the pr-review change.
@@ -239,16 +243,25 @@ Changes:
   (`GET repos/{owner}/{repo}/rules/branches/{branch}`) carry a `merge_queue` rule, **or**
   the PR's GraphQL `isMergeQueueEnabled` is `true` (which also covers a
   classic-protection queue and an unreadable rules call). Either source alone is enough.
-  The pre-queue fail-safe (update "as before") stands only when **both** reads say no
-  queue is required: a `200` from the rules call with no `merge_queue` rule is not enough
-  alone, because it cannot see a classic-protection queue, so `isMergeQueueEnabled` must
-  also be `false`. When neither source can say, the queue state is **unknown**: the
-  gate skips the update and warns, because an update commit to a PR in a live queue
-  withdraws its approval. The gate consults this signal on the two unreadable paths above
-  **and** on the clean-behind path while strict is still `true`: the queue goes live at
-  step 2, before the flip, and a clean behind PR on a queued branch must not be updated
-  then either. A conflicting PR is still attempted, so the conflict notice fires. The same rule decides
-  "under a queue" for `dependabot-rebase` (§4.3) and pr-review (§4.2).
+  For the auto-rebase gate, when neither source says a queue is required there is no
+  evidence of a queue and the pre-queue fail-safe (update "as before") stands. That
+  includes a rules read with no `merge_queue` rule while `isMergeQueueEnabled` is
+  unreadable: the gate runs fleet-wide and is the rollback path (§8), so skipping on an
+  unknown would strand behind PRs on strict repos with no queue. The gate consults this
+  signal only on the two unreadable paths above; with strict `true` it changes nothing,
+  and the gate updates. A conflicting PR is still attempted, so the conflict notice fires.
+  The same detection rule decides "under a queue" for `dependabot-rebase` (§4.3) and
+  pr-review (§4.2). `dependabot-rebase` fails closed instead: it merges directly under
+  the App's bypass, so when the queue state cannot be read it skips the PR for that run
+  and warns (#1840), and its pre-queue path stands only when both reads say no queue is
+  required.
+- **Between step 2 and the flip** the queue is live while strict is still `true`, and an
+  update commit to a queued PR withdraws its approval or is refused (409, decision
+  0085). Whether the gate must also skip a clean behind PR on a queued base in that
+  window depends on T2 (§6.2). If T2 passes, the gate gains that skip before step 3 and
+  this section is amended. If T2 fails, a behind PR must still be updated to merge, and
+  the rollout order is revisited. Until T2 has run, ring-0 auto-rebase is disabled
+  (§6.1 step 2).
 
 ---
 
@@ -272,8 +285,9 @@ therefore unverified, and is T1.
    gate fail-safe (§4.4), `dependabot-rebase` (§4.3), the dev-lead and pr-review
    changes (§4.1, §4.2), and the doc amendments in §10.
 2. **Ring 0, `.github-private`:** apply `merge-queue` active, with `include` narrowed to
-   `.github-private`. Run T1–T5. Disable ring-0 auto-rebase for the interim if the
-   trials need it (§9).
+   `.github-private`. Run T1–T5. Disable ring-0 auto-rebase at least until T2 has run:
+   otherwise it updates the behind trial PR and spoils T2 (§4.4). Beyond T2, keep it
+   disabled for the interim if the other trials need it (§9).
 3. **`.github`, then the other rings,** by widening `include`. A repo joins only once
    every check it requires reports on `merge_group` (§3.3).
 4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
@@ -288,7 +302,7 @@ therefore unverified, and is T1.
 | # | Trial | Pass means |
 |---|---|---|
 | T1 | The org rulesets API accepts a `merge_queue` rule on Team | `POST /orgs/combsmith/rulesets` returns 201 and the stored rule keeps `type: merge_queue`; the rule shows on `.github-private` through `rules/branches/main` |
-| T2 | A behind PR can enqueue while strict is still true | Steps 2–3 run before the flip, so this must hold |
+| T2 | A behind PR can enqueue while strict is still true | Steps 2–3 run before the flip, so this must hold. On pass, add the §4.4 clean-behind skip for queued bases to the auto-rebase gate before step 3 |
 | T3 | How the Dependabot App behaves under the queue | Its enqueue works without bypass, or its direct merge with bypass is recorded |
 | T4 | dev-lead's squash subject and body survive the queue | The commit on `main` carries them |
 | T5 | A failed group ejects and dev-lead responds | The PR is ejected with its approval standing and dev-lead's fix flow picks it up within its retry bound |
@@ -312,8 +326,9 @@ The severities not fixed above were set in the audit story (sf-architect, 2026-1
 A queue is "live" when the default branch's rules (`rules/branches/{branch}`) carry a
 `merge_queue` rule; an unreadable read fails closed. The strict checks run on every
 audited repo; the last two run only where a queue is live or `merge-queue.json`
-targets the repo. Until `merge-queue.json` is codified, the first two skip. Also add
-`merge-queue` to `SANCTIONED_RULESETS`. Before this, the audit did not compare strict.
+targets the repo. The first two skip when `merge-queue.json` is absent; it is on `main`
+since #1841, which also added `merge-queue` to `SANCTIONED_RULESETS`. Before this, the
+audit did not compare strict.
 
 ---
 

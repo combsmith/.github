@@ -1607,7 +1607,9 @@ the `<!-- auto-rebase-conflict -->` notice and the `claude-rebase` path keep fir
 is also the rollback path (ADR §8), so it is not retired. The fail-safe changes before
 the flip: where the base requires a queue, rules that cannot be read, or mergeability
 still unknown after the polls in `lib/gate-facts.sh`, **skip and warn** instead of
-updating. Until the flip, branches must be up to date and the behaviour above stands.
+updating. Until the flip, branches must be up to date and the behaviour above stands
+(ADR §4.4: a skip for clean behind PRs on queued bases before the flip is conditional
+on ring-0 trial T2).
 
 **Eligibility:** Which behind PRs to update is selectable via a tunable
 `eligibility` input:

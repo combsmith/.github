@@ -463,7 +463,7 @@ ecosystems in each check.
 | Setting | Value |
 |---------|-------|
 | **Require branches to be up to date** | Yes (`strict: true`) until the strict flip, then **No** (`strict: false`) |
-| **Merge queue** | Required from the strict flip: the `merge-queue` org ruleset (`SQUASH`, `ALLGREEN`) |
+| **Merge queue** | The `merge-queue` org ruleset (`SQUASH`, `ALLGREEN`). Live ring by ring from ADR §6.1 step 2 (ring 0 first), while strict is still on; it must be live on every repo the three strict rulesets target before the strict flip (step 4) |
 | **Enforce for admins** | Yes |
 
 > **Target state (2026-12-27, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)):**
