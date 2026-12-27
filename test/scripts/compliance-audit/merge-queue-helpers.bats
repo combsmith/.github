@@ -269,3 +269,67 @@ _wfs() {
   run mq_contexts_no_merge_group '["agent-shield / nonexistent"]' "$wf"
   [ "$output" = $'agent-shield / nonexistent\t\t' ]
 }
+
+# --- review findings on #1842 (lane MQ3b) ------------------------------------
+
+@test "workflow facts: merge_group branch filters are evaluated against the default branch" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\"release/*\"]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches-ignore: [main]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [main]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\"**\", \"!main\"]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches-ignore: [\"release/**\"]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: [checks_requested]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+}
+
+@test "push on queue: a push with only tags-ignore does not run on branches" {
+  # GitHub: with only tags/tags-ignore defined, the workflow does not run for
+  # branch pushes (workflow-syntax, on.push.<branches|tags>).
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    tags-ignore: [\"v*\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "contexts: a matrix inner job of a resolved caller provides '<caller> / <inner> (<values>)'" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":[{"name":"test","matrix":true,"reusable":false}]}]}}]'
+  run mq_contexts_no_merge_group '["ci / test (ubuntu-latest)"]' "$wf"
+  [ -z "$output" ]
+  run mq_contexts_no_merge_group '["ci / test"]' "$wf"
+  [ -z "$output" ]
+  # Not a matrix inner job: no suffix.
+  wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":[{"name":"test","matrix":false,"reusable":false}]}]}}]'
+  run mq_contexts_no_merge_group '["ci / test (ubuntu-latest)"]' "$wf"
+  [ "$output" = $'ci / test (ubuntu-latest)\t\t' ]
+}
+
+@test "contexts: a resolved inner name without matrix metadata may carry a matrix suffix" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":["test"]}]}}]'
+  run mq_contexts_no_merge_group '["ci / test (ubuntu-latest)"]' "$wf"
+  [ -z "$output" ]
+}
+
+@test "contexts: an inner job named by an expression matches any inner name" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"CI","reusable":true,"matrix":false,"inner":[{"name":"${{ inputs.label }}","matrix":false,"reusable":false}]}]}}]'
+  run mq_contexts_no_merge_group '["CI / Lint"]' "$wf"
+  [ -z "$output" ]
+}
+
+@test "contexts: a nested reusable inner job provides '<caller> / <inner> / <deeper>' only" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":[{"name":"deep","matrix":false,"reusable":true}]}]}}]'
+  run mq_contexts_no_merge_group '["ci / deep / build"]' "$wf"
+  [ -z "$output" ]
+  run mq_contexts_no_merge_group '["ci / deep"]' "$wf"
+  [ "$output" = $'ci / deep\t\t' ]
+}
+
+@test "branch facts: contexts pinned to an app other than GitHub Actions are listed" {
+  local r='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"test","integration_id":57789},{"context":"SonarCloud","integration_id":15368},{"context":"lint"}]}}]'
+  run mq_branch_facts "$r"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .contexts <<< "$output")" = '["SonarCloud","lint","test"]' ]
+  [ "$(jq -c .app_pinned <<< "$output")" = '[{"context":"test","integration_id":57789}]' ]
+}

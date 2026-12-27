@@ -17,6 +17,9 @@
 #                      most restrictive wins), "false" when none is, "none" when
 #                      no required_status_checks rule applies
 #         contexts     the required contexts, unique and sorted
+#         app_pinned   [{context, integration_id}] for each requirement pinned
+#                      to an app other than GitHub Actions (15368): no workflow
+#                      job can satisfy it, so it is never matched to one
 #       Fails (non-zero) when the input is not an array.
 #
 #   mq_repo_targeted <ruleset_json> <repo>
@@ -27,7 +30,9 @@
 #   mq_workflow_facts <workflow_json> <default_branch>
 #       <workflow_json> is one workflow file as JSON (yq -o=json). Prints
 #       {merge_group, push_on_queue, jobs}:
-#         merge_group    the top-level on: carries merge_group
+#         merge_group    the top-level on: carries merge_group and its
+#                        branches / branches-ignore filters (if any) let it run
+#                        for groups targeting <default_branch>
 #         push_on_queue  a push trigger fires on the queue's
 #                        gh-readonly-queue/<default>/pr-* branches: no branch or
 #                        tag filter, a branches list a queue ref matches (last
@@ -45,7 +50,10 @@
 #       expression (unmatchable, so possibly the real provider). A job provides a context equal to
 #       its name, its name plus " (<matrix values>)", or, for a reusable caller,
 #       its name plus " / <inner job>" (optionally with the matrix values
-#       before the slash). A `${{ }}` expression in a job name
+#       before the slash). With `inner` resolved (mq_resolve_inner_jobs), the
+#       inner job must be one of the called workflow's jobs, with its own
+#       matrix suffix or nested " / <job>" where it has one. A `${{ }}`
+#       expression in a job name
 #       matches any text; a name with no literal text before its first
 #       expression provides nothing, so it can never pass a check silently.
 
@@ -53,9 +61,11 @@
 
 # A sample queue branch: GitHub names them gh-readonly-queue/<base>/pr-<n>-<sha>.
 MQ_QUEUE_REF_SAMPLE_SUFFIX="pr-1-0123456789abcdef0123456789abcdef01234567"
+# The GitHub Actions app: the only app whose check runs a workflow job posts.
+MQ_ACTIONS_APP_ID=15368
 
 mq_branch_facts() {
-  jq -ce '
+  jq -ce --argjson actions "$MQ_ACTIONS_APP_ID" '
     if type != "array" then error("not an array") else . end
     | [ .[] | select(.type == "required_status_checks") ] as $rsc
     | {
@@ -65,7 +75,11 @@ mq_branch_facts() {
         strict: (if ($rsc | length) == 0 then "none"
                  elif any($rsc[]; .parameters.strict_required_status_checks_policy == true) then "true"
                  else "false" end),
-        contexts: ([ $rsc[] | .parameters.required_status_checks[]? | .context // empty ] | unique)
+        contexts: ([ $rsc[] | .parameters.required_status_checks[]? | .context // empty ] | unique),
+        app_pinned: ([ $rsc[] | .parameters.required_status_checks[]?
+                       | select(.context != null and .integration_id != null
+                                and .integration_id != $actions)
+                       | {context, integration_id} ] | unique)
       }' <<< "$1" 2>/dev/null
 }
 
@@ -89,7 +103,7 @@ mq_repo_targeted() {
 
 mq_workflow_facts() {
   local wf="$1" db="${2:-main}"
-  jq -c --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
+  jq -c --arg db "$db" --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
     # GitHub filter patterns: `**` crosses `/`, `*` does not; `?` and `+` act on
     # the preceding character and `[...]` is a class, as in a regex, so they
     # pass through; everything else is literal.
@@ -98,10 +112,11 @@ mq_workflow_facts() {
              | "^" + . + "$";
     def listed: if type == "array" then . elif type == "string" then [.] else [] end;
     # branches: evaluated in order, the last matching pattern wins (`!` negates).
-    def branches_fire($pats):
+    def branches_fire($ref; $pats):
       reduce ($pats | listed)[] as $p (false;
-        if ($p | startswith("!")) then (if ($q | test($p[1:] | fre)) then false else . end)
-        elif ($q | test($p | fre)) then true else . end);
+        if ($p | startswith("!")) then (if ($ref | test($p[1:] | fre)) then false else . end)
+        elif ($ref | test($p | fre)) then true else . end);
+    def ignored($ref; $pats): ($pats | listed) | any(. as $i | $ref | test($i | fre));
     def triggers:
       (.on // {}) | if type == "string" then {(.): null}
                     elif type == "array" then (map({(tostring): null}) | add // {})
@@ -109,13 +124,18 @@ mq_workflow_facts() {
     triggers as $t
     | ($t | has("push")) as $has_push
     | ($t.push // {} | if type == "object" then . else {} end) as $p
+    | ($t.merge_group // {} | if type == "object" then . else {} end) as $g
     | {
-        merge_group: ($t | has("merge_group")),
+        # merge_group branch filters match the branch the group targets.
+        merge_group: (
+          if ($t | has("merge_group") | not) then false
+          elif ($g | has("branches")) then branches_fire($db; $g.branches)
+          elif ($g | has("branches-ignore")) then (ignored($db; $g["branches-ignore"]) | not)
+          else true end),
         push_on_queue: (
           if ($has_push | not) then false
-          elif ($p | has("branches")) then branches_fire($p.branches)
-          elif ($p | has("branches-ignore")) then
-            ((($p["branches-ignore"] | listed) | any(. as $i | $q | test($i | fre))) | not)
+          elif ($p | has("branches")) then branches_fire($q; $p.branches)
+          elif ($p | has("branches-ignore")) then (ignored($q; $p["branches-ignore"]) | not)
           elif ($p | has("tags")) or ($p | has("tags-ignore")) then false
           else true end),
         jobs: [ (.jobs // {}) | to_entries[]
@@ -133,6 +153,16 @@ mq_contexts_no_merge_group() {
     def name_re:
       if test("^\\s*\\$\\{\\{") then null
       else [ splits("\\$\\{\\{.*?\\}\\}") | esc ] | join(".*") end;
+    # One resolved inner job of a called workflow as a regex: {name, matrix,
+    # reusable}, or a bare name (no metadata: possibly a matrix job). A name
+    # led by an expression matches any text (the caller part already anchors
+    # the context); a matrix job may add " (<values>)"; a nested reusable
+    # caller reports only "<inner> / <deeper job>".
+    def inner_re:
+      (if type == "object" then . else {name: tostring, matrix: true, reusable: false} end) as $j
+      | (($j.name | tostring | name_re) // ".+")
+        + (if ($j.matrix // false) then "( \\(.*\\))?" else "" end)
+        + (if ($j.reusable // false) then " / .+" else "" end);
     def provides($c):
       (.reusable // false) as $r
       | (.name | name_re) as $n
@@ -147,7 +177,7 @@ mq_contexts_no_merge_group() {
               # suffix must be one of them; otherwise any suffix is accepted.
               | (if $r then
                    (if (.inner | type) == "array"
-                    then ([ .inner[] | tostring | name_re ] | map(select(. != null))
+                    then ([ .inner[] | inner_re ]
                           | any(. as $i | $c | test("^" + $n + $sfx + " / " + $i + "$")))
                     else ($c | test("^" + $n + $sfx + " / .+$")) end)
                  else ($c | test("^" + $n + $sfx + "$")) end))

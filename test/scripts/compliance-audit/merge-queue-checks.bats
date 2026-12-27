@@ -352,3 +352,40 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   run _run "[$RSC_LOOSE,$d,$d]"
   [ "$(checks "$output")" = "merge-queue-parameter-drift-max_entries_to_build" ]
 }
+
+# --- review findings on #1842 (lane MQ3b) ------------------------------------
+
+@test "a merge_group caller whose called workflow cannot be read -> fail-closed error naming it" {
+  workflow sonarcloud.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  scan:\n    uses: ./.github/workflows/missing-reusable.yml'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"scan / anything"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *'missing-reusable.yml'*'sonarcloud.yml'* ]]
+  grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+}
+
+@test "a resolved reusable caller with a matrix inner job provides '<caller> / <inner> (<values>)'" {
+  workflow ci.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  ci:\n    uses: ./.github/workflows/tests-reusable.yml'
+  workflow tests-reusable.yml $'on:\n  workflow_call:\njobs:\n  test:\n    runs-on: x\n    strategy:\n      matrix:\n        os: [ubuntu-latest]'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"ci / test (ubuntu-latest)"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "a context pinned to a non-Actions app is reported even when a merge_group job has its name" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"SonarCloud","integration_id":57789}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+  [ "$(sev "$output" required-check-no-merge-group-sonarcloud)" = "error" ]
+  [[ "$(detail "$output" required-check-no-merge-group-sonarcloud)" == *"57789"* ]]
+}
+
+@test "a declared context pinned to a non-Actions app is reported too; one pinned to Actions is matched" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  workflow lint.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  lint:\n    runs-on: x\n  ext:\n    runs-on: x'
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"lint","integration_id":15368},{"context":"ext","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$(checks "$output")" = "required-check-no-merge-group-ext" ]
+  [[ "$(detail "$output" required-check-no-merge-group-ext)" == *"4242"* ]]
+}

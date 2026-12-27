@@ -1521,14 +1521,17 @@ check_merge_queue() {
 
   # --- Workflows: merge_group providers and push triggers -------------------
   [[ "$queue" = "true" || "$targeted" = true ]] || return 0
-  check_merge_queue_workflows "$repo" "$default_branch" "$queue" "$(jq -c '.contexts' <<< "$facts")"
+  check_merge_queue_workflows "$repo" "$default_branch" "$queue" "$(jq -c '.contexts' <<< "$facts")" \
+    "$(jq -c '.app_pinned' <<< "$facts")"
 }
 
-# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json>
+# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json> [<app_pinned_json>]
 # The required-check-no-merge-group and unfiltered-push-trigger halves of
 # check_merge_queue: read every workflow once, then decide with the pure helpers.
+# <app_pinned_json> is mq_branch_facts' app_pinned: requirements pinned to an
+# app other than GitHub Actions, which no workflow job can satisfy.
 check_merge_queue_workflows() {
-  local repo="$1" default_branch="$2" queue="$3" contexts="$4"
+  local repo="$1" default_branch="$2" queue="$3" contexts="$4" pinned="${5:-[]}"
   local no_mg_sev="warning"
   [[ "$queue" = "true" ]] && no_mg_sev="error"
 
@@ -1543,6 +1546,8 @@ check_merge_queue_workflows() {
     response_is_http_404 "$(cat "$err")" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
   elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
     contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")
+    pinned=$(jq -c --argjson d "$declared" --argjson a "$MQ_ACTIONS_APP_ID" \
+      '(. + [$d[] | select(.integration_id != $a) | {context, integration_id}]) | unique' <<< "$pinned")
   else
     mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
   fi
@@ -1570,7 +1575,7 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local wfs='[]' wf body json wfacts unread="" entry
+  local wfs='[]' wf body json wfacts unread="" entry callee
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
     # Only the first YAML document counts (GitHub reads one), so a stray
@@ -1583,8 +1588,12 @@ check_merge_queue_workflows() {
       unread+="${unread:+, }\`$wf\`"
       continue
     fi
+    # An unresolved callee may define any inner job, so (like an unreadable
+    # workflow) it leaves every provider verdict undecided: fail closed.
     if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
-      mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+      while IFS= read -r callee; do
+        [[ -n "$callee" ]] && unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
+      done < <(jq -r '.[0].facts.jobs[] | select(.reusable and (has("inner") | not)) | .uses // empty' <<< "$entry" | sort -u)
     fi
     wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
     if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
@@ -1601,19 +1610,30 @@ check_merge_queue_workflows() {
     mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
     mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
     add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
-      "Could not read or parse $unread in \`.github/workflows\`, so whether each required check reports on \`merge_group\` could not be decided (that file may be the provider). Fail closed: fix the file (one YAML document GitHub can parse) or re-run." \
+      "Could not read or parse $unread (in \`.github/workflows\` unless named otherwise), so whether each required check reports on \`merge_group\` could not be decided (that file may be the provider). Fail closed: fix the file (one YAML document GitHub can parse) or re-run." \
       "$MERGE_QUEUE_STANDARD_REF"
     return 0
   fi
 
+  # A context pinned to another app cannot come from a workflow job (Actions
+  # posts those), so it is reported below and never matched to a job.
   local missing
+  contexts=$(jq -c --argjson p "$pinned" '. - [$p[].context]' <<< "$contexts")
   if ! missing=$(mq_contexts_no_merge_group "$contexts" "$wfs" 2>/dev/null); then
     mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
     warn "Merge queue: could not compare the required contexts of $repo against its workflows"
     return 0
   fi
 
-  local line rest context files exprs slug why
+  local line rest context files exprs slug why apps
+  while IFS=$'\t' read -r context apps; do
+    [[ -z "$context" ]] && continue
+    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
+      "Required check \`$context\` is pinned to app \`integration_id\` $apps, not GitHub Actions ($MQ_ACTIONS_APP_ID), so no workflow job can satisfy it and the audit cannot tell whether that app reports on merge groups. An app-posted context cannot be relied on to report on a merge queue ref (ci-standards.md, Required-check stubs must support \`merge_group\`): bind it to GitHub Actions and provide it from a workflow that triggers on \`merge_group\`, or stop requiring it. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
+      "$MERGE_QUEUE_PROVIDER_REF"
+  done < <(jq -r 'group_by(.context)[] | [.[0].context, ([.[].integration_id | tostring] | unique | join(", "))] | @tsv' <<< "$pinned")
+
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     # Split by hand: with IFS=$'\t' read, an empty middle field collapses
@@ -1634,11 +1654,12 @@ check_merge_queue_workflows() {
   done <<< "$missing"
 }
 
-# Add `inner` (the called workflow's job names) to each reusable-caller job of a
-# one-element [{file, facts}] entry, so a required "<caller> / <inner>" context
-# is only matched by a job the called workflow really defines. Prints the entry
-# (unchanged where unresolved) and returns 1 when any callee could not be read,
-# so the caller holds the provider verdict open instead of accepting any suffix.
+# Add `inner` (the called workflow's jobs as [{name, matrix, reusable}]) to each
+# reusable-caller job of a one-element [{file, facts}] entry, so a required
+# "<caller> / <inner>" context is only matched by a job the called workflow
+# really defines. Prints the entry (a job whose callee could not be read or
+# parsed keeps no `inner`) and returns 1 when any callee was unresolved, so the
+# caller fails closed instead of accepting any suffix.
 mq_resolve_inner_jobs() {
   local repo="$1" entry="$2" rc=0 u path ref owner_repo raw names
   while IFS= read -r u; do
@@ -1652,7 +1673,10 @@ mq_resolve_inner_jobs() {
     if raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
           "repos/$owner_repo/contents/$path${ref:+?ref=$ref}" 2>/dev/null) \
       && names=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$raw" 2>/dev/null \
-        | jq -c 'if (.jobs // {}) | any(.[]; .uses != null) then error("nested") else [(.jobs // {}) | to_entries[] | (.value.name // .key) | tostring] end' 2>/dev/null); then
+        | jq -ce '[(.jobs // {}) | to_entries[]
+                   | {name: ((.value.name // .key) | tostring),
+                      matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null),
+                      reusable: (.value.uses != null)}]' 2>/dev/null); then
       entry=$(jq -c --arg u "$u" --argjson n "$names" \
         '.[0].facts.jobs |= map(if .uses == $u then . + {inner: $n} else . end)' <<< "$entry")
     else
