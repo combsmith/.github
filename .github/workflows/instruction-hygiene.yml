@@ -32,9 +32,12 @@ on:
 
 permissions: {}
 
+# A merge queue ejects a group whose required check is cancelled, so a
+# merge_group run is never cancelled (Factory decision 0206); superseded
+# runs of other events still are.
 concurrency:
   group: instruction-hygiene-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
   instruction-hygiene:
