@@ -1590,7 +1590,8 @@ check_merge_queue_workflows() {
   # merge group (its callees are read by path and run whatever their own
   # state). Unreadable states leave every provider verdict open: fail closed.
   local disabled
-  if ! disabled=$(gh api --paginate "repos/$ORG/$repo/actions/workflows?per_page=100" \
+  # gh_api: the bounded retry the other audit reads use.
+  if ! disabled=$(gh_api --paginate "repos/$ORG/$repo/actions/workflows?per_page=100" \
       --jq '.workflows[] | select(.state != "active") | .path' 2>/dev/null); then
     mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
     mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
@@ -1670,12 +1671,15 @@ check_merge_queue_workflows() {
     context=${line%%$'\t'*}; rest=${line#*$'\t'}
     files=${rest%%$'\t'*}; exprs=${rest#*$'\t'}
     slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
-    local dis="" pf
+    local dis="" pf ndis=0 nprov=0 verb="is" rest_note=""
     for pf in ${files//,/ }; do
-      grep -qxF ".github/workflows/$pf" <<< "$disabled" && dis+="${dis:+, }\`$pf\`"
+      nprov=$((nprov + 1))
+      grep -qxF ".github/workflows/$pf" <<< "$disabled" && { dis+="${dis:+, }\`$pf\`"; ndis=$((ndis + 1)); }
     done
+    [[ "$ndis" -gt 1 ]] && verb="are"
+    [[ "$ndis" -lt "$nprov" ]] && rest_note=" and the rest do not trigger on \`merge_group\`"
     if [[ -n "$dis" ]]; then
-      why="it comes from \`${files//,/\`, \`}\`, where $dis is disabled in Actions (a disabled workflow never runs) and the rest do not trigger on \`merge_group\`. Enable the provider and make sure it triggers on \`merge_group\`"
+      why="it comes from \`${files//,/\`, \`}\`, where $dis $verb disabled in Actions (a disabled workflow never runs)$rest_note. Enable the provider and make sure it triggers on \`merge_group\`"
     elif [[ -n "$files" ]]; then
       why="it comes from \`${files//,/\`, \`}\`, which does not trigger on \`merge_group\`. Add a top-level \`merge_group:\` alongside \`pull_request\` (a caller stub's template carries it; reusables need nothing)"
     elif [[ -n "$exprs" ]]; then
