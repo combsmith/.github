@@ -255,3 +255,135 @@ WRAP
   # Listing the PRs and comparing branches stay on GITHUB_TOKEN.
   grep -E '^TOKEN=read-token .*pr list' "${FIX_DIR}/calls.log"
 }
+
+# ── merge queue (merge-queue ADR §4.3) ──────────────────────────────────────
+#
+# Where the base requires a merge queue, the App has no bypass on it: no
+# update-branch (the queue tests against the latest base), no direct PUT
+# /merge, not even as the update-failed fallback. A PR that passes the merge
+# gate is enqueued instead, bound to the verified head SHA.
+
+_enqueue_calls() { grep -F 'enqueuePullRequest' "${FIX_DIR}/calls.log" 2>/dev/null || true; }
+_update_calls() { grep -F '/update-branch' "${FIX_DIR}/writes.log" 2>/dev/null || true; }
+
+# The enqueue mutation has no PR number, so the stub serves graphql_.json.
+_enqueue_ok() {
+  printf '%s\n' '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}' > "${FIX_DIR}/graphql_.json"
+}
+
+@test "queue: a green PR is enqueued at the verified head, never merged directly" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)" "$(_rules_requiring CodeQL)"
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Enqueued PR #5"* ]]
+  [ -z "$(_merge_calls)" ]
+  run _enqueue_calls
+  [ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]
+  [[ "$output" == "TOKEN=app-token "* ]]
+  [[ "$output" == *"id=PR_node5"* ]]
+  [[ "$output" == *"sha=${HEAD_SHA}"* ]]
+}
+
+@test "queue: a behind PR is not updated; it is enqueued once it passes the gate" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)" "$(_rules_requiring CodeQL)"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":4}'
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [ -z "$(_update_calls)" ]
+  [ -z "$(_merge_calls)" ]
+  [[ "$(_enqueue_calls)" == *"sha=${HEAD_SHA}"* ]]
+}
+
+@test "queue: a PR that fails the merge gate is neither enqueued nor merged" {
+  nodes="[$(tt_check_run CodeQL COMPLETED SUCCESS),$(tt_check_run 'dependency-audit / npm audit' COMPLETED FAILURE)]"
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$nodes")")" "$(_dependabot_only)"
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping"*"npm audit (failure)"* ]]
+  [ -z "$(_enqueue_calls)" ]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "queue: a non-Dependabot commit is not enqueued (#1400)" {
+  commits="[$(tt_commit "$DEP_SHA" 'dependabot[bot]' web-flow true 1),$(tt_commit "$HEAD_SHA" mallory mallory true 1)]"
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$commits"
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [ -z "$(_enqueue_calls)" ]
+}
+
+@test "queue: a PR already in the merge queue is left alone" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")" true)" "$(_dependabot_only)"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":2}'
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already in the merge queue"* ]]
+  [ -z "$(_enqueue_calls)" ]
+  [ -z "$(_update_calls)" ]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "queue: several green PRs are all enqueued (the queue serializes, not this run)" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)" "$(_rules_requiring CodeQL)"
+  printf '%s\n' '[{"number":5,"headRefName":"dependabot/npm/foo"},{"number":5,"headRefName":"dependabot/npm/foo"}]' > "${FIX_DIR}/pr_list.json"
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [ "$(_enqueue_calls | grep -c .)" -eq 2 ]
+  [[ "$output" != *"already merged a PR this run"* ]]
+}
+
+@test "queue: a refused enqueue is logged, never followed by a direct merge" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)"
+  printf '%s\n' '{"errors":[{"message":"Pull request is not mergeable"}]}' > "${FIX_DIR}/graphql_.json"
+  printf '1\n' > "${FIX_DIR}/graphql_.rc"
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Warning: failed to enqueue PR #5"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "queue: an enqueue answered without a queue entry counts as refused" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)"
+  printf '%s\n' '{"data":{"enqueuePullRequest":null}}' > "${FIX_DIR}/graphql_.json"
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Warning: failed to enqueue PR #5"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "queue: an unreadable queue state skips the PR (fail closed): no update, no merge" {
+  tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" "$(_dependabot_only)"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":3}'
+  rm -f "${FIX_DIR}/graphql_5.json"
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not read whether main requires a merge queue"* ]]
+  [ -z "$(_update_calls)" ]
+  [ -z "$(_merge_calls)" ]
+  [ -z "$(_enqueue_calls)" ]
+}
+
+@test "queue: without a queue a behind PR is still updated (unchanged)" {
+  tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" "$(_dependabot_only)"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":3}'
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$(_update_calls)" == "TOKEN=app-token PUT repos/owner/repo/pulls/5/update-branch"* ]]
+  [ -z "$(_enqueue_calls)" ]
+}
+
+@test "queue: the queue state is read with the App token" {
+  tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)"
+  _enqueue_ok
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  run grep -F 'isMergeQueueEnabled' "${FIX_DIR}/calls.log"
+  [ "$status" -eq 0 ]
+  [ -z "$(printf '%s\n' "$output" | grep -v '^TOKEN=app-token ')" ]
+}
