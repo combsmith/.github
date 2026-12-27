@@ -97,6 +97,11 @@ DRY_RUN="${DRY_RUN:-false}"
 # tag ruleset for the reusable-hosting meta-repos only and must NOT be swept fleet-
 # wide — it is applied only when named explicitly (e.g. `--repo <meta> release-channel-tags`).
 readonly FLEET_RULESETS=(code-quality pr-quality)
+# ORG_EXPLICIT_ONLY — rulesets a bare `--org` (every JSON) does NOT sweep in; they
+# are applied only when named (`--org merge-queue`). merge-queue is codified ahead
+# of its ring-0 apply, which is a separate, approved step (merge-queue ADR §6.1,
+# #1836), and each widening of its include is one too.
+readonly ORG_EXPLICIT_ONLY=(merge-queue)
 
 # FLEET_EXCLUDE — repos --all leaves alone, because a code-quality required check
 # would never report there and would block every merge (reasons per repo in the
@@ -968,10 +973,17 @@ main() {
   # *.json — that would sweep release-channel-tags fleet-wide; see FLEET_RULESETS).
   local files=()
   if [[ "$org" = true ]] && [[ "${#names[@]}" -eq 0 ]]; then
-    # Org mode: every JSON, since each carries its own repository targeting.
-    local f
+    # Org mode: every JSON, since each carries its own repository targeting,
+    # except the ORG_EXPLICIT_ONLY ones, which must be named.
+    local f n
     for f in "${RULESETS_DIR}"/*.json; do
-      [[ -f "$f" ]] && names+=("$(basename "$f" .json)")
+      [[ -f "$f" ]] || continue
+      n="$(basename "$f" .json)"
+      if [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]]; then
+        echo "  skip org ruleset '${n}': applied only when named (scripts/apply-rulesets.sh --org ${n})"
+        continue
+      fi
+      names+=("$n")
     done
     [[ "${#names[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
   fi

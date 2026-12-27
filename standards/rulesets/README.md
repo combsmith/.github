@@ -58,6 +58,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
 | `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
+| `merge-queue` | `include: [".github-private"]` (the ring-0 pilot); widened by editing `include` (merge-queue ADR §6, #1836). **Applied only when named** |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -65,7 +66,9 @@ GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org --dry-run
 GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org [<name>...]
 ```
 
-With no name, `--org` applies every JSON here. It creates a missing org ruleset and
+With no name, `--org` applies every JSON here except `merge-queue`
+(`ORG_EXPLICIT_ONLY`), which is applied only as `--org merge-queue`: its ring-0 apply
+and each widening of its `include` are separate, approved steps. It creates a missing org ruleset and
 PUTs an existing one by id, so re-running is idempotent. Like the repo mode, it never
 lowers a stricter live `code_scanning` threshold. It refuses a file with no repository
 targeting. It does **not** merge a repo's `.github/required-checks.json`, which stays
@@ -455,3 +458,16 @@ without `ci.yml` or with conflicting job IDs are reported for manual follow-up. 
 stack jobs, which is why `ci.yml` is not in `deploy-standard-workflows.sh`. It also
 seeds `.gitleaks.toml` when needed. Add the two contexts here and run
 `apply-rulesets.sh --org code-quality` **only after `--verify --all` exits 0**.
+
+## Merge-queue ruleset (#1836)
+
+[`merge-queue.json`](merge-queue.json) holds one `merge_queue` rule for the default
+branch: `SQUASH`, `ALLGREEN`, min 1 entry, no wait, max 5 to merge, max 5 to build,
+a 60-minute check timeout (merge-queue ADR §3.1). It is codified here but **not yet
+applied**: the ring-0 apply to `.github-private` is a separate, approved step
+(trial T1 is whether the org API accepts the rule on our plan), and a bare `--org`
+skips it. Its only bypass actor is `OrganizationAdmin`. The Dependabot App has **no**
+bypass on it, so Dependabot PRs go through the queue; the compliance audit flags an
+App bypass here (`ruleset-bypass-dependabot-forbidden-merge-queue`), and
+`fix-ruleset-bypass.sh` never adds one. A repo joins the queue only once every check
+it requires reports on `merge_group`.
