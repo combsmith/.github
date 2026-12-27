@@ -70,12 +70,13 @@ job_table() {
 # Files whose jobs provide <context>, one per line. Matching is on the raw
 # `name:` text (or job id) on purpose: a matrix or expression name never
 # matches, so such a context fails test 1 (closed) instead of passing. A caller
-# matches on its `<caller> / ` half only, which can over-include a file (and so
+# (a job with `uses:`) never matches a plain context by its own name: it matches
+# on its `<caller> / ` half only, which can over-include a file (and so
 # only makes the guard stricter).
 providers_of() {
   local ctx="$1"
   awk -F '\t' -v c="$ctx" '
-    $2 == c || ($3 != "" && index(c, $2 " / ") == 1) { print $1 }
+    ($3 == "" && $2 == c) || ($3 != "" && index(c, $2 " / ") == 1) { print $1 }
   ' <<< "$JOBS"
 }
 
@@ -221,7 +222,7 @@ setup() {
   local d="${BATS_TEST_TMPDIR}"
   mkdir -p "$d/rulesets" "$d/repo" "$d/tpl"
   printf '{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"plain"},{"context":"caller / inner"}]}},{"type":"workflows","parameters":{"workflows":[{"path":"req.yml","repository_id":1},{"path":"far.yml","repository_id":2}]}}]}' > "$d/rulesets/a.json"
-  printf '{"version":1,"required_status_checks":[{"context":"declared"}]}' > "$d/declared.json"
+  printf '{"version":1,"required_status_checks":[{"context":"declared"},{"context":"declared / inner"}]}' > "$d/declared.json"
   printf 'jobs:\n  p:\n    name: plain\n    runs-on: x\n' > "$d/repo/plain.yml"
   printf 'jobs:\n  caller:\n    uses: ./.github/workflows/inner-reusable.yml\n' > "$d/tpl/caller.yml"
   printf 'jobs:\n  declared:\n    uses: combsmith/.github/.github/workflows/pinned-reusable.yml@x/v1-stable\n' > "$d/tpl/declared-stub.yml"
