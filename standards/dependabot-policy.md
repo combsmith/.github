@@ -307,6 +307,25 @@ they do not test the change, unless the rulesets require them. A Dependabot PR h
 (e.g. a gitleaks false positive) needs a human to fix the check or merge it.
 Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README.md).
 
+**Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+§4.3, 2026-12-27).** This workflow is built on `strict: true`. On a base branch that requires a merge
+queue (GraphQL `isMergeQueueEnabled` is `true`, which covers a ruleset,
+classic-protection or hand-managed queue; ADR §4.4; the org `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
+and later steps elsewhere, whether or not strict is still on) a merge queue tests each
+PR against the latest `main`, so a behind Dependabot PR no longer needs updating to merge.
+The `merge-queue` ruleset gives the App no bypass, so a direct `PUT .../merge` is refused
+there:
+
+- `dependabot-automerge.yml` (`--auto`) enqueues the PR unchanged.
+- `dependabot-rebase.yml` is routed through the queue: the `merge-queue` ruleset gives
+  the App no bypass, the workflow drops `update-branch` and enqueues instead of calling
+  `PUT .../merge`. The "strict false" direct-merge fallback above changes in the same
+  release.
+- If ring-0 trial T3 (ADR §6.2) shows the App cannot use the queue, the App keeps its
+  bypass and its own lane, and the ADR records why.
+
+Where `isMergeQueueEnabled` is `false`, this section stands as written. Where it cannot be read, the PR is skipped for that run with a warning (fail closed; ADR §4.4).
+
 ### Caller Stub Format
 
 The repo-level `dependabot-rebase.yml` is a thin caller stub. It must use
