@@ -1521,3 +1521,96 @@ _sibling_setup() {
   [[ "$output" == *"[dry-run] DELETE orgs/combsmith/rulesets/12"* ]]
   if grep -q 'method DELETE' "$GH_LOG"; then false; fi
 }
+
+# ── merge-queue (merge-queue ADR §3.1, #1836) ────────────────────────────────
+# Codified but NOT applied: the ring-0 apply is a separate, approved step. So a
+# bare `--org` (every JSON) must not sweep it in; it is applied only when named.
+
+@test "merge-queue.json: the ADR §3.1 queue parameters, exactly" {
+  local f="$RULESETS_DIR/merge-queue.json"
+  [ "$(jq -r .name "$f")" = "merge-queue" ]
+  [ "$(jq -r .target "$f")" = "branch" ]
+  [ "$(jq -r .enforcement "$f")" = "active" ]
+  [ "$(jq -c .conditions.ref_name "$f")" = '{"include":["~DEFAULT_BRANCH"],"exclude":[]}' ]
+  [ "$(jq -c '[.rules[].type]' "$f")" = '["merge_queue"]' ]
+  [ "$(jq -cS '.rules[0].parameters' "$f")" = "$(jq -cnS '{
+      merge_method: "SQUASH", grouping_strategy: "ALLGREEN",
+      min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0,
+      max_entries_to_merge: 5, max_entries_to_build: 5,
+      check_response_timeout_minutes: 60}')" ]
+}
+
+@test "merge-queue.json: pilot targeting is .github-private only" {
+  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private"],"exclude":[]}' ]
+}
+
+@test "merge-queue.json: OrganizationAdmin is the only bypass actor (no Dependabot App bypass)" {
+  [ "$(jq -c '.bypass_actors' "$RULESETS_DIR/merge-queue.json")" = '[{"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ]
+}
+
+@test "apply --org with no name does not apply merge-queue (explicit only)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "" --org
+  [ "$status" -eq 0 ]
+  if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
+  [[ "$output" == *"skip org ruleset 'merge-queue'"* ]]
+  # The other org rulesets are still applied.
+  _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
+}
+
+@test "apply --org merge-queue applies it when named, as the file" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org merge-queue
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 1 ]
+  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/merge-queue.json")" ]
+}
+
+@test "apply --all with no name never applies merge-queue" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":".github-private","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true},{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
+  if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
+}
+
+@test "apply --all merge-queue is refused: it would copy the queue onto every repo" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"never applied with --all"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --all ./merge-queue is refused: a path spelling cannot bypass the guard" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all ./merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"never applied with --all"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: refused for a repo its include does not name" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/acme merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"does not target combsmith/acme"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: allowed for the pilot repo its include names" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/.github-private merge-queue
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
+}
