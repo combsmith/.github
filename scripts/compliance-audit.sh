@@ -978,7 +978,7 @@ check_rulesets() {
   check_ruleset_contents "$repo" "$rulesets_json"
   check_declared_required_checks "$repo" "$rulesets_json" "$default_branch"
   check_code_scanning_rule "$repo" "$default_branch"
-  check_merge_queue "$repo" "$default_branch"
+  check_merge_queue "$repo" "$default_branch" "$rulesets_json"
 }
 
 # ---------------------------------------------------------------------------
@@ -1437,7 +1437,7 @@ MERGE_QUEUE_STANDARD_REF="docs/initiatives/merge-queue-adr.md#7-compliance-check
 MERGE_QUEUE_PROVIDER_REF="standards/ci-standards.md#centralization-tiers"
 
 check_merge_queue() {
-  local repo="$1" default_branch="${2:-main}"
+  local repo="$1" default_branch="${2:-main}" rulesets_json="${3:-}"
 
   local rules="" api_ok=0 facts
   rules=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$default_branch" 2>/dev/null | jq -cs 'add // []' 2>/dev/null) || api_ok=$?
@@ -1522,16 +1522,19 @@ check_merge_queue() {
   # --- Workflows: merge_group providers and push triggers -------------------
   [[ "$queue" = "true" || "$targeted" = true ]] || return 0
   check_merge_queue_workflows "$repo" "$default_branch" "$queue" "$(jq -c '.contexts' <<< "$facts")" \
-    "$(jq -c '.app_pinned' <<< "$facts")"
+    "$(jq -c '.app_pinned' <<< "$facts")" "$rulesets_json"
 }
 
-# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json> [<app_pinned_json>]
+# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json> [<app_pinned_json>] [<rulesets_json>]
 # The required-check-no-merge-group and unfiltered-push-trigger halves of
 # check_merge_queue: read every workflow once, then decide with the pure helpers.
 # <app_pinned_json> is mq_branch_facts' app_pinned: requirements pinned to an
 # app other than GitHub Actions, which no workflow job can satisfy.
+# <rulesets_json> is the repo's ruleset list (check_rulesets); empty when it
+# could not be read, and then every declaration is kept (the repo is already
+# inconclusive for rulesets-unfetchable).
 check_merge_queue_workflows() {
-  local repo="$1" default_branch="$2" queue="$3" contexts="$4" pinned="${5:-[]}"
+  local repo="$1" default_branch="$2" queue="$3" contexts="$4" pinned="${5:-[]}" rulesets_json="${6:-}"
   local no_mg_sev="warning"
   [[ "$queue" = "true" ]] && no_mg_sev="error"
 
@@ -1545,6 +1548,23 @@ check_merge_queue_workflows() {
   if [[ "$rc" -ne 0 ]]; then
     response_is_http_404 "$(cat "$err")" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
   elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
+    # Audit only the effective declarations, as check_declared_required_checks
+    # does: under a repo-level code-quality the applier keeps a codified entry
+    # over a same-context declaration (rc_merge_payload), so that declaration's
+    # app pin is never live. An org code-quality keeps every declaration whose
+    # pin differs (apply_addon, rc_drop_codified strict), so nothing is dropped.
+    local cq_src
+    if [[ -n "$rulesets_json" ]] \
+      && ! jq -e 'any(.[]?; .name == "code-quality" and .source_type == "Organization")' >/dev/null 2>&1 <<< "$rulesets_json"; then
+      if ! cq_src=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$cq_src" ]] \
+        || ! cq_src=$(rc_drop_codified "$cq_src" "$declared" 2>/dev/null) || [[ -z "$cq_src" ]]; then
+        # check_declared_required_checks reports the unusable source; keep every
+        # declaration (never drop one unverified) and hold this check open.
+        mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+      else
+        declared="$cq_src"
+      fi
+    fi
     contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")
     pinned=$(jq -c --argjson d "$declared" --argjson a "$MQ_ACTIONS_APP_ID" \
       '(. + [$d[] | select(.integration_id != $a) | {context, integration_id}]) | unique' <<< "$pinned")

@@ -51,9 +51,11 @@ codified() {
 # workflow <file> <yaml>: serve a workflow file from the mock.
 workflow() { printf '%s\n' "$2" > "$TEST_TMP/wf/$1"; }
 
-# _run <rules_json|FAIL>: mock gh, run check_merge_queue demo-repo main, print findings.
+# _run <rules_json|FAIL> [<rulesets_json>]: mock gh, run check_merge_queue
+# demo-repo main [<rulesets_json>], print findings.
 _run() {
   printf '%s' "$1" > "$TEST_TMP/rules"
+  printf '%s' "${2:-}" > "$TEST_TMP/rulesets"
   cat > "$MOCK_BIN/gh" <<MOCK
 #!/usr/bin/env bash
 path="" jqexpr="" prev=""
@@ -92,7 +94,7 @@ MOCK
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
-    check_merge_queue "demo-repo" "main"
+    check_merge_queue "demo-repo" "main" "$(cat "$REPORT_DIR/rulesets")"
     cat "$REPORT_DIR/findings.json"
   ' 2>"$TEST_TMP/stderr"
 }
@@ -448,5 +450,45 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   printf 'FAIL' > "$TEST_TMP/wfstate"
   run _run "[$RSC_LOOSE,$MQ_RULE]"
   [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+}
+
+# --- Effective declarations (Codex PRRT_kwDORyesfc7JVSmq) ---------------------
+# A repo-level code-quality: apply-rulesets.sh keeps the codified entry over a
+# same-context declaration (rc_merge_payload), so its app pin does not apply.
+CQ_SRC='{"name":"code-quality","rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"SonarCloud","integration_id":15368}]}}]}'
+RSC_LIVE_PINNED='{"type":"required_status_checks","ruleset_id":1,"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"SonarCloud","integration_id":15368}]}}'
+
+@test "repo-level code-quality: a declaration of a codified context does not override its app pin" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"}]'
+  [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "repo-level code-quality: an uncodified declared context keeps its app pin" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  workflow lint.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  ext:\n    runs-on: x'
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242},{"context":"ext","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-ext" ]
+}
+
+@test "org code-quality: the add-on keeps a declaration pinned to another app, so its pin is reported" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":7,"name":"code-quality","source_type":"Organization"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+}
+
+@test "repo-level code-quality with an unusable codified source -> declarations kept, check held inconclusive" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf 'not json' > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
   grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
 }
