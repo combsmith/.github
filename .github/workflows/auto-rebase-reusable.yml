@@ -135,8 +135,10 @@ jobs:
           . .auto-rebase-tooling/.github/scripts/auto-rebase/lib/gate-facts.sh
 
           # Effective strict-up-to-date policy per base branch (true|false|unknown),
-          # read once per base from its rulesets + classic protection.
+          # read once per base from its rulesets + classic protection, and whether its
+          # rules carry a merge_queue rule (true|false|unknown).
           declare -A STRICT_BY_BASE=()
+          declare -A QUEUE_BY_BASE=()
 
           # Find open non-Dependabot PRs from the same repo (exclude forks)
           PRS=$(gh api "repos/$REPO/pulls?state=open&per_page=100" \
@@ -173,15 +175,21 @@ jobs:
 
             # Update gate (#1272): being behind is only a reason to push when the
             # base's rules require up-to-date branches. Conflicting PRs are still attempted (conflict notice
-            # below); an unreadable gate fails safe to updating.
+            # below); an unreadable gate fails safe to updating, except where the base
+            # requires a merge queue: there it skips and warns (merge-queue ADR §4.4).
             if [[ -z "${STRICT_BY_BASE[$BASE_BRANCH]:-}" ]]; then
-              STRICT_BY_BASE[$BASE_BRANCH]=$(auto_rebase_strict_policy "$REPO" "$BASE_BRANCH")
+              BASE_POLICY=$(auto_rebase_base_policy "$REPO" "$BASE_BRANCH")
+              STRICT_BY_BASE[$BASE_BRANCH]="${BASE_POLICY%% *}"
+              QUEUE_BY_BASE[$BASE_BRANCH]="${BASE_POLICY#* }"
             fi
             GATE_RC=0
             GATE_REASON=$(auto_rebase_update_decision "${STRICT_BY_BASE[$BASE_BRANCH]}" \
-              "$REPO" "$PR_NUMBER") || GATE_RC=$?
+              "$REPO" "$PR_NUMBER" "${QUEUE_BY_BASE[$BASE_BRANCH]}") || GATE_RC=$?
             if [[ "$GATE_RC" -ne 0 ]]; then
               echo "PR #$PR_NUMBER ($HEAD_REF) is $BEHIND commit(s) behind $BASE_BRANCH — skipping update [gate: $GATE_REASON]"
+              if [[ "$GATE_RC" -eq 2 ]]; then
+                echo "::warning title=auto-rebase gate::PR #$PR_NUMBER: $GATE_REASON. Not updated: the merge queue tests it against $BASE_BRANCH."
+              fi
               continue
             fi
 

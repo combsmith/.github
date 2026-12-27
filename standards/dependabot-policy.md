@@ -195,7 +195,8 @@ Behavior:
   completes. The required approval of the last push should block a merge in that
   window, but this has not been tested end to end. The maintainer accepted this
   and kept native auto-merge. The direct merger is not exposed: it re-runs both
-  gates and merges with `sha=`.
+  gates and merges with `sha=`. Under a merge queue it re-runs both gates and
+  enqueues with `expectedHeadOid=` instead (to be confirmed live in trial T3).
 - **Required before `stable` (decided 2026-11-03):** the backstop above must be
   tested live before `dependabot-automerge/v2-stable` or
   `dependabot-rebase/v2-stable` moves to a release containing these gates. On a
@@ -241,6 +242,33 @@ This workflow fires on every push to `main` (and can be triggered manually via
    has auto-merge enabled, is `MERGEABLE`, and passes the merge gate (see
    *Merge-readiness check* below). The merge is bound to the verified head SHA.
 
+**Where `main` requires a merge queue** (GraphQL `isMergeQueueEnabled`;
+merge-queue ADR §4.3, `docs/initiatives/merge-queue-adr.md`, #1836), the App has
+no bypass on the queue and the workflow changes for that PR:
+
+- no `update-branch`: the queue tests each entry against the latest `main`;
+- no direct merge, not even as the fallback below: a PR that passes the same
+  merge gate is **enqueued** (`enqueuePullRequest`, bound to the verified head
+  with `expectedHeadOid`), and counts as enqueued only when GitHub answers with
+  a queue entry;
+- no one-merge-per-run limit for enqueues: the queue serializes;
+- a PR already in the queue is left alone;
+- if the queue state cannot be read, the PR is skipped for this run with a
+  warning (fail closed); the next push to `main` or the 4-hour schedule retries.
+
+A required check must also run on the PR (`pull_request`), not only on
+`merge_group`: the merge gate requires every required check on the PR head, so a
+check that runs only on the queue keeps every Dependabot PR out of it.
+
+**Open for trial T3:** an entry the queue ejects (a red merge group) keeps green
+PR checks, so the next run enqueues it again; nothing bounds the retries yet.
+
+The queue builds the squash commit from the repository's squash settings, so the
+fixed squash body (#1572) applies only to the direct merge. A repo whose squash
+message is the PR body ([`squash-pr-body-repos.json`](squash-pr-body-repos.json))
+should not run the Dependabot lanes under a queue until trial T4 shows the queue
+keeps the auto-merge body (open question in the ADR).
+
 Using the app token for merges ensures each merge triggers a new push to `main`,
 creating a self-sustaining chain that serializes Dependabot PR merges.
 
@@ -258,9 +286,10 @@ the updated permissions on the org installation.
 This prevents the serialization chain from stalling in repos where no PR merges
 to `main` occur for extended periods, without relying solely on external pushes.
 
-**Fallback merge when `update-branch` fails:** If `update-branch` fails (e.g., due to merge conflicts), the
+**Fallback merge when `update-branch` fails (no merge queue only):** If `update-branch` fails (e.g., due to merge conflicts), the
 workflow falls through to the direct merge attempt instead of skipping the PR
-permanently. The bypass actor (`bypass_mode: always`) can call `gh api .../merge`
+permanently. Where `main` requires a merge queue there is no `update-branch` and
+no fallback: the PR is enqueued instead (above). The bypass actor (`bypass_mode: always`) can call `gh api .../merge`
 directly when the branch is behind `main`, provided the PR's own CI has passed
 and `strict_required_status_checks_policy` is `false` for the repo. If a repo
 enforces `strict_required_status_checks_policy: true` (branches must be up to
@@ -306,6 +335,25 @@ moved after the check. Org agent jobs (`dev-lead / *`, `pr-auto-review / *`,
 they do not test the change, unless the rulesets require them. A Dependabot PR held back by a failing non-required check
 (e.g. a gitleaks false positive) needs a human to fix the check or merge it.
 Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README.md).
+
+**Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+§4.3, 2026-12-27).** This workflow is built on `strict: true`. On a base branch that requires a merge
+queue (GraphQL `isMergeQueueEnabled` is `true`, which covers a ruleset,
+classic-protection or hand-managed queue; ADR §4.4; the org `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
+and later steps elsewhere, whether or not strict is still on) a merge queue tests each
+PR against the latest `main`, so a behind Dependabot PR no longer needs updating to merge.
+The `merge-queue` ruleset gives the App no bypass, so a direct `PUT .../merge` is refused
+there:
+
+- `dependabot-automerge.yml` (`--auto`) enqueues the PR unchanged.
+- `dependabot-rebase.yml` is routed through the queue: the `merge-queue` ruleset gives
+  the App no bypass, the workflow drops `update-branch` and enqueues instead of calling
+  `PUT .../merge`. The "strict false" direct-merge fallback above changes in the same
+  release.
+- If ring-0 trial T3 (ADR §6.2) shows the App cannot use the queue, the App keeps its
+  bypass and its own lane, and the ADR records why.
+
+Where `isMergeQueueEnabled` is `false`, this section stands as written. Where it cannot be read, the PR is skipped for that run with a warning (fail closed; ADR §4.4).
 
 ### Caller Stub Format
 
