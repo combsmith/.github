@@ -1,0 +1,315 @@
+# ADR: GitHub Merge Queue in Place of "Require Branches to Be Up to Date"
+
+- **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
+  merge queue, stop the update-branch automation from keeping PRs current, and turn off
+  "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
+  trials T1–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
+  each trial passes and its result is appended here.
+- **Date:** 2026-12-27
+- **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
+  root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
+- **Scope of this record:** documentation only. **No** ruleset JSON, workflow or script
+  is changed here. The standards amended alongside it (§10) describe the target state
+  and say that it takes effect at the strict flip (§6, step 4).
+
+This ADR records the merge-queue pattern for the org: the problem it solves, the queue
+configuration, what changes for the automation that merges PRs today, the order of
+rollout, the trials that gate it, the compliance checks, and the rollback.
+
+---
+
+## 1. Context
+
+### 1.1 Why an unchanged PR cannot get approved (#2998)
+
+The root cause in #2998 was measured on `.github-private#2872` on 2026-12-26/27:
+
+1. **`main` moves about every 45 minutes.** Nine first-parent merges landed between
+   15:49 and 22:18 CT on 2026-12-26.
+2. **auto-rebase merges `main` into every PR that falls behind** (`eligibility: all`,
+   on every push to `main`). The rulesets require branches to be up to date
+   (`strict_required_status_checks_policy: true`), so this is mandatory. #2872 got 7
+   `Merge branch 'main'` commits between 23:28Z and 04:19Z.
+3. **The PR's net diff doesn't change.** `git diff <head>^2 <head>` hashes the same
+   (`40e27ffa62`, 5 files) at `e52df514`, `6ec7c5cf` and `be9f74eb`.
+4. **The review bots still rewrite their summaries.** Each merge is a new head, so a
+   `synchronize` event. CodeRabbit's summary was edited 52 times, the last three 9–11 s
+   after the pushes at 02:49:05, 03:28:51 and 04:19:34. CodeAnt's summary was edited 27
+   times, about a minute after each push. Only the commit pointer changes.
+5. **pr-review's comment gate (#2008) fails closed on any edit after a disposition**, so
+   dev-lead's earlier disposition goes stale and the PR needs another dev-lead run.
+6. **CI takes about 45 minutes or more under the runner backlog**, about as long as
+   `main` takes to move again. The PR is often behind again before it is green.
+
+An unchanged PR can only be approved in the gap between "dev-lead re-dispositions and
+CI goes green" and "`main` moves again", and that gap is often zero. #2998's option C
+is the workflow fix: adopt a merge queue so PRs need not be kept up to date by hand.
+Options A and B (fixes inside the comment gate) remain worthwhile, because the queue
+does nothing for real pushes to a PR (§9).
+
+### 1.2 What is live today
+
+| Fact | Where it is recorded |
+|---|---|
+| `strict_required_status_checks_policy: true` is set in **three** rulesets | [`standards/rulesets/code-quality.json`](../../standards/rulesets/code-quality.json), [`code-quality-codeql-reusable.json`](../../standards/rulesets/code-quality-codeql-reusable.json), [`duplicate-decl-gate.json`](../../standards/rulesets/duplicate-decl-gate.json). Rules add up and the most restrictive one wins ([org-rulesets ADR §3.3](org-rulesets-adr.md#33-how-org-and-repo-rulesets-combine)), so turning off one leaves strict on |
+| No `merge_queue` rule is live on either meta-repo | `GET repos/combsmith/{.github,.github-private}/rules/branches/main` on 2026-12-27: `required_status_checks` (twice, both strict), `code_scanning`, `workflows`, `deletion`, `non_fast_forward`, `pull_request`. Every ruleset is org-sourced: `code-quality`, `duplicate-decl-gate`, `instruction-hygiene`, `pr-quality`, `release-channel-tags` |
+| `.github-private` ran a queue from 2026-10-09 | [`scripts/lib/codeql-advanced.sh`](../../scripts/lib/codeql-advanced.sh) (the `CODEQL_ADVANCED_EXCEPTIONS` comment) and the "Cut-over repos" table of [`ci-standards.md` §2](../../standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow). Its `merge_group` runs span 2026-10-11 to 2026-11-06 and none since. **No record says why it stopped** (§9) |
+| The auto-rebase update gate already skips a behind PR when strict is off | [`ci-standards.md` §8, "Update gate (#1272)"](../../standards/ci-standards.md#8-auto-rebase-auto-rebaseyml) and `.github/scripts/auto-rebase/lib/update-gate.sh`. It still attempts a conflicting PR so the conflict notice fires, and fails safe to updating when the rules are unreadable |
+| The Factory runs a queue | `combsmith/software-factory` ruleset `main` (24886320), listed in [org-rulesets ADR §5.2](org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level) |
+
+### 1.3 Evidence on queue behaviour
+
+| Record | What it shows |
+|---|---|
+| Factory decision 0085 (`combsmith/software-factory` `docs/decisions/0085-…`) | The queue merges a person's enqueue after checking the group's own commit. A failing group ejects its PR unmerged, **with its approval standing**. An App's push to a queued branch is refused (409). A draft is refused the queue |
+| Factory decision 0089 | Under a ruleset that requires threads resolved, the queue refuses an enqueue with a thread open but merges a PR that gains a thread while it waits: **the requirement holds only at the enqueue** |
+| Factory decision 0103 (P-37) | In 228 groups of a queue that builds five at once, each group's base is the head of the group ahead |
+| Factory decision 0206 | A merge group's run is never cancelled: a cancelled run ejects its entries |
+| [`.github-private#2174`](https://github.com/combsmith/.github-private/issues/2174) | Reviews are checked only when a PR joins the queue; the fleet must dequeue a PR whose last approval it withdraws |
+| Factory ruleset 24886320 (live, 2026-12-27) | `SQUASH`, `ALLGREEN`, min 1, wait 0, max merge 5, max build 5, timeout 75 min |
+
+---
+
+## 2. Decision (summary)
+
+1. **Adopt GitHub merge queue** on every repo the strict rulesets target, through a new
+   org ruleset `merge-queue` (§3).
+2. **Turn strict off** in all three rulesets, in **one** org apply, and only after the
+   queue is live on every repo they target (§6, step 4). With strict off and no queue,
+   two PRs that are each green against an older `main` can merge untested together.
+3. **Keep auto-rebase, as a conflict notifier only.** With strict off the update gate
+   already stops updating behind PRs that merge cleanly. It still attempts conflicting
+   ones so the `<!-- auto-rebase-conflict: -->` notice and dev-lead's rebase path fire.
+   It is also the rollback path (§8). It is not retired.
+4. **Keep `dismiss_stale_reviews_on_push` and `require_last_push_approval` true** in
+   `pr-quality`.
+5. **Every required check reports on `merge_group`** (§3.3). A required check without
+   the trigger stalls the queue for the full timeout and ejects the entry.
+6. **Status "Recommended".** [ADR-0000](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0000-adr-process.md)
+   in `.github-private` allows `proposed` / `accepted` / `superseded-by-NNNN`, and the
+   other `.github` initiatives use "Proposed". The maintainer asked for
+   "Recommended": it is the pattern's standing, and the T1–T5 trials are the
+   preconditions for fleet rollout.
+
+No record is superseded. The records amended are listed in §10.
+
+---
+
+## 3. Configuration
+
+### 3.1 The ruleset
+
+A new file, `standards/rulesets/merge-queue.json`, not a rule inside `pr-quality.json`,
+so the queue can be staged by its own targeting and rolled back without touching review
+rules. It is added to `SANCTIONED_RULESETS` in `scripts/compliance-audit.sh` (today
+`pr-quality`, `code-quality`, the CodeQL-reusable variant, `duplicate-decl-gate` and the
+add-on) and to the org-ruleset table in
+[`github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets).
+
+| Field | Value |
+|---|---|
+| `target` | `branch`; `ref_name.include: ["~DEFAULT_BRANCH"]` |
+| `enforcement` | `active`. On Team, `evaluate` gives no signal ([org-rulesets ADR §4](org-rulesets-adr.md#4-plan-facts-relevant-to-the-migration); [`standards/rulesets/README.md` § Instruction-hygiene ruleset](../../standards/rulesets/README.md#instruction-hygiene-ruleset-1736), #1765) |
+| `conditions.repository_name` | Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The end state matches `code-quality`'s targeting |
+| `bypass_actors` | `OrganizationAdmin` only. **No** Dependabot App bypass (§4.3), unless T3 fails |
+
+| `merge_queue` parameter | Value | Basis |
+|---|---|---|
+| `merge_method` | `SQUASH` | Matches dev-lead's `--squash` and the Factory queue |
+| `grouping_strategy` | `ALLGREEN` | Every entry in a group must pass its required checks. Factory ruleset 24886320 |
+| `min_entries_to_merge` | `1` | No batching wait at our throughput |
+| `min_entries_to_merge_wait_minutes` | `0` | Same |
+| `max_entries_to_merge` | `5` | Factory ruleset 24886320 |
+| `max_entries_to_build` | `5` | Factory ruleset 24886320; decision 0103 (P-37) observed five concurrent groups |
+| `check_response_timeout_minutes` | `60` | Past `.github-private` merge-group required checks had a median of 0–1 min and a max of 16. The Factory uses 75. **Raise toward 75 if the p95 exceeds 30 min** |
+
+### 3.2 `strict`
+
+`strict_required_status_checks_policy` goes to `false` in `code-quality.json`,
+`code-quality-codeql-reusable.json` and `duplicate-decl-gate.json` together, in one
+`apply-rulesets.sh --org` run, at step 4 of §6. Changing one or two changes nothing on
+a repo the third still targets (§1.2), and changing all three before the queue is live
+lets untested combinations merge.
+
+### 3.3 Required checks that must report on `merge_group`
+
+A queue merges an entry only once each required check has reported on the queue's
+`gh-readonly-queue/*` ref, and a workflow reports there only if it triggers on
+`merge_group` ([`ci-standards.md` § Centralization tiers, "Required-check stubs must support `merge_group`"](../../standards/ci-standards.md#centralization-tiers)).
+
+| Required context | Provider | Ready? |
+|---|---|---|
+| `SonarCloud` | Fleet: [`standards/workflows/sonarcloud.yml`](../../standards/workflows/sonarcloud.yml). Meta-repos: their own `sonarcloud.yml` | **Blocker for the fleet.** The template has no `merge_group` trigger; its header says "triggers: push + pull_request to main". It needs the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no quality-gate wait on `merge_group`: copy what `.github`'s own `.github/workflows/sonarcloud.yml` does ([`ci-standards.md` §3](../../standards/ci-standards.md#3-sonarcloud-analysis-sonarcloudyml): "`push` and `merge_group` runs do not wait") |
+| `CodeQL` / `CodeQL / CodeQL` | `codeql.yml` stub or the meta-repos' inline `codeql.yml` | Yes. Default setup cannot report on `merge_group` ([`ci-standards.md` §2](../../standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow)), so a repo on default setup cannot join the queue |
+| `agent-shield / AgentShield`, `dependency-audit / Audit gate`, `nosonar-marker-gate / nosonar-marker-gate` | Org stubs | Yes, guarded by `test/scripts/standards-templates/merge-group-required-checks.bats` |
+| `duplicate-decl-gate` | Meta-repos' `duplicate-decl-gate.yml` | Yes, guarded by `test/workflows/required-checks/merge-group.bats` |
+| `instruction-hygiene` (a `workflows` rule) | `combsmith/.github` `.github/workflows/instruction-hygiene.yml` | Yes, it triggers on `merge_group` |
+| Each repo's `.github/required-checks.json` entries (e.g. `mutation (all)` in `empower-personal-dashboard`) | The repo's own workflows | **Unchecked.** Each must gain `merge_group` before that repo joins the queue ([ADR-0015](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0015-repo-declared-required-checks.md) stands; the standard is amended, not the ADR) |
+| contexts from `standards/workflows/ci.yml` | Fleet CI template | No `merge_group` today. Matters only once the #581 contexts are required |
+
+Rules for providers:
+
+- A caller stub template gets a top-level `merge_group:` with no keys. Reusables are
+  `workflow_call` and need nothing.
+- No required workflow may cancel a merge-group run through a shared concurrency
+  group: a cancelled run ejects the entry (Factory decision 0206).
+- Never require an app-posted context. `SonarCloud Code Analysis` from the SonarCloud
+  app is not required ([`ci-standards.md` §3](../../standards/ci-standards.md#3-sonarcloud-analysis-sonarcloudyml),
+  the check-run table), and `CodeQL` is bound to the GitHub Actions app (15368,
+  #1793, [`github-settings.md` § Required Check Categories](../../standards/github-settings.md#required-check-categories)).
+- The `code_scanning` rule does not apply to merge groups
+  ([`github-settings.md` § Code scanning merge protection, "Limits"](../../standards/github-settings.md#code-scanning-merge-protection-all-repositories)).
+  The group is gated by the `CodeQL` status check alone.
+
+---
+
+## 4. Behaviour changes
+
+### 4.1 dev-lead
+
+dev-lead's auto-merge (`gh pr merge --auto --squash --match-head-commit`,
+`.github-private` `scripts/lib/auto-merge.sh` and `scripts/dev-lead-fix-reviews.sh`) is
+compatible: on a branch with a queue, `--auto` enqueues once requirements are met.
+Changes:
+
+- Treat a PR with a `mergeQueueEntry` as handled, and never push to a queued branch:
+  the push is refused (409, Factory decision 0085).
+- Classify an ejection (a failed group or a timeout) as fix-flow input, with a retry
+  bound, since the approval stands after ejection (decision 0085).
+- Confirm that `--subject` / `--body` survive the queue's squash (T4).
+
+### 4.2 pr-review
+
+- `.github-private` `scripts/post-pr-review.sh` (the "Check merge state and rebase if
+  needed" block, lines 790–830) calls `update-branch` after approving a `BEHIND` PR.
+  Skip that when the base branch requires a queue.
+- Reviews and threads are checked only at the enqueue (decision 0089, #2174), so a
+  withdrawn approval must dequeue the PR, as #2174 does.
+- The header of `.github` `test/workflows/auto-rebase/approval-survival.bats` models
+  `dismiss_stale_reviews_on_push: false`. The live value is `true`
+  (`standards/rulesets/pr-quality.json`). Correct the header with the pr-review change.
+
+### 4.3 Dependabot
+
+- `dependabot-automerge` (`--auto`) enqueues unchanged.
+- `dependabot-rebase` updates behind Dependabot PRs and then merges with `PUT .../merge`
+  under the App's bypass ([`dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow)).
+  Under a queue it is routed through the queue: no App bypass on `merge-queue`, no
+  `update-branch`, enqueue instead. Its "strict false" direct-merge fallback changes in
+  the same release.
+- **If T3 fails**, keep the App's bypass and its own lane, and record why here.
+
+### 4.4 auto-rebase
+
+- With strict off, the update gate skips a behind PR that merges cleanly, and still
+  attempts a conflicting one, so the conflict notice and dev-lead's rebase path keep
+  working. [ADR-0012](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0012-comment-gate-exemption-set.md)'s
+  exemption for the `auto-rebase-conflict:` marker stays valid.
+- Fix the fail-safe before the flip: today, when the rules are unreadable, or
+  mergeability is still unknown after the polls in `lib/gate-facts.sh` (5 × 3 s by
+  default), the gate updates "as before". Under a queue it should skip and warn.
+
+---
+
+## 5. Delivery
+
+Each change ships through its channel and rings
+([ADR-0001](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0001-thin-caller-reusable-two-tier.md),
+[ADR-0002](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0002-channel-tag-release-and-rings.md);
+[canary-rollout ADR](canary-rollout-adr.md)). The org ruleset is governed by the
+[org-rulesets ADR](org-rulesets-adr.md), which lists `merge_queue` only on hand-managed
+repo rulesets (§5.2). Whether the org API accepts a `merge_queue` rule on Team is
+therefore unverified, and is T1.
+
+---
+
+## 6. Rollout
+
+### 6.1 Steps
+
+1. **Prerequisites through the rings:** the fleet `sonarcloud.yml` template (§3.3), the
+   gate fail-safe (§4.4), `dependabot-rebase` (§4.3), the dev-lead and pr-review
+   changes (§4.1, §4.2), and the doc amendments in §10.
+2. **Ring 0, `.github-private`:** apply `merge-queue` active, with `include` narrowed to
+   `.github-private`. Run T1–T5. Disable ring-0 auto-rebase for the interim if the
+   trials need it (§9).
+3. **`.github`, then the other rings,** by widening `include`. A repo joins only once
+   every check it requires reports on `merge_group` (§3.3).
+4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
+   queue is live on every repo they target.
+
+### 6.2 Trials (ring 0)
+
+| # | Trial | Pass means |
+|---|---|---|
+| T1 | The org rulesets API accepts a `merge_queue` rule on Team | `POST /orgs/combsmith/rulesets` returns 201 and the stored rule keeps `type: merge_queue`; the rule shows on `.github-private` through `rules/branches/main` |
+| T2 | A behind PR can enqueue while strict is still true | Steps 2–3 run before the flip, so this must hold |
+| T3 | How the Dependabot App behaves under the queue | Its enqueue works without bypass, or its direct merge with bypass is recorded |
+| T4 | dev-lead's squash subject and body survive the queue | The commit on `main` carries them |
+| T5 | A failed group ejects and dev-lead responds | The PR is ejected with its approval standing and dev-lead's fix flow picks it up within its retry bound |
+
+---
+
+## 7. Compliance checks
+
+`scripts/compliance-audit.sh` gains:
+
+| Finding | When |
+|---|---|
+| `merge-queue-rule-missing` | A repo `merge-queue` targets has no live `merge_queue` rule |
+| merge-queue parameter drift | A live parameter differs from `merge-queue.json` |
+| `strict-off-without-merge-queue` (**error**) | strict is off on a default branch with no queue |
+| `strict-enabled-with-merge-queue` | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1) |
+| `required-check-no-merge-group` | A live or declared required context has no provider that triggers on `merge_group` |
+| unfiltered `push` trigger (**warning**) | A workflow's `push` trigger has no branch filter, so it also fires on `gh-readonly-queue/*` |
+
+The other severities are set in the audit story. Also add `merge-queue` to
+`SANCTIONED_RULESETS`. The audit does not compare strict today.
+
+---
+
+## 8. Rollback
+
+1. Drain the queue. What disabling the rule does to queued entries is unverified.
+2. Restore strict `true` in the three JSONs and apply.
+3. Disable `merge-queue`.
+
+The update gate then resumes updating behind PRs, because auto-rebase was kept.
+
+---
+
+## 9. Risks and open questions
+
+- **Why the earlier `.github-private` queue stopped** is unknown; no record was found.
+- **Plan limits.** A queue on a private repo needed Enterprise. Every fleet repo is
+  public today.
+- **The Dependabot bypass** (§4.3, T3).
+- **The org-owner apply and the T1 probe** need an `admin:org` token, as in
+  [org-rulesets ADR §8](org-rulesets-adr.md#8-open-items-that-need-an-org-owner-token).
+- **Actions capacity:** up to five speculative groups per repo.
+- **Disabling ring-0 auto-rebase in the interim** while the trials run.
+- **Only required checks gate a group.** Non-required `.github-private` workflows such
+  as `test.yml` and `ci.yml` have no `merge_group` trigger, so they never run on a group.
+- **Unfiltered `push` triggers** also fire on `gh-readonly-queue/*` branches (§7).
+- **The queue does not fix real pushes.** A push to the PR still edits the bot
+  summaries, so #2998's options A and B remain worthwhile.
+- **A declared check without `merge_group`** stalls the queue for the full timeout
+  before ejecting.
+
+---
+
+## 10. Records amended (none superseded)
+
+| Record | Amendment |
+|---|---|
+| `.github-private` [`docs/initiatives/auto-rebase-vs-merge-queue.md`](https://github.com/combsmith/.github-private/blob/main/docs/initiatives/auto-rebase-vs-merge-queue.md) | Dated update closing G4 as "go" (its no-go lean rested on a 2026-07 reading), citing #2998 and this ADR |
+| [`standards/github-settings.md` § `code-quality` → Additional Settings](../../standards/github-settings.md#additional-settings) | Up-to-date row: `strict: false` from the flip; new merge-queue row |
+| [`docs/agents/ci-quality-gates.md` § Classic Branch Protection](../agents/ci-quality-gates.md#classic-branch-protection-all-repos) | Same |
+| [`standards/ci-standards.md` §8 Auto-Rebase](../../standards/ci-standards.md#8-auto-rebase-auto-rebaseyml) | Purpose under a queue; the fail-safe change |
+| [`standards/ci-standards.md` § Centralization tiers, "Required-check stubs must support `merge_group`"](../../standards/ci-standards.md#centralization-tiers) | Extended to the fleet `sonarcloud.yml` template and to repo-declared checks |
+| [`docs/initiatives/pull-request-limits-adr.md`](pull-request-limits-adr.md) | Dated update to the strict premise of §1, §4 and §9 |
+| [`standards/pr-limits.md` §1](../../standards/pr-limits.md#1-what-is-limited) | Same |
+| [`standards/dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow) | Behaviour under a queue |
+
+Records that stay as they are: [org-rulesets ADR](org-rulesets-adr.md) (governs
+delivery, §5), ADR-0012, ADR-0015 (the standard is amended instead) and ADR-0001/0002.
