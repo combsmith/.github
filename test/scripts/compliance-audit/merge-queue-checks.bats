@@ -165,7 +165,8 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   [ "$status" -eq 0 ]
   [ "$(checks "$output")" = "merge-queue-rule-missing" ]
   [ "$(sev "$output" merge-queue-rule-missing)" = "warning" ]
-  [[ "$(detail "$output" merge-queue-rule-missing)" == *"apply-rulesets.sh --org merge-queue"*"approved"* ]]
+  [[ "$(detail "$output" merge-queue-rule-missing)" == *"apply-rulesets.sh --repo combsmith/demo-repo merge-queue"*"approved"* ]]
+  [[ "$(detail "$output" merge-queue-rule-missing)" != *"--org"* ]]
 }
 
 @test "not targeted and no queue -> nothing, and no workflow is read" {
@@ -192,6 +193,9 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   [ "$(checks "$output")" = "merge-queue-parameter-drift-check_response_timeout_minutes merge-queue-parameter-drift-merge_method" ]
   [ "$(sev "$output" merge-queue-parameter-drift-merge_method)" = "error" ]
   [[ "$(detail "$output" merge-queue-parameter-drift-check_response_timeout_minutes)" == *'expected `60`, actual `30`'* ]]
+  # merge_queue is repo-level only on Team (T1): the remedy is the repo mode.
+  [[ "$(detail "$output" merge-queue-parameter-drift-merge_method)" == *"apply-rulesets.sh --repo combsmith/demo-repo merge-queue"* ]]
+  [[ "$(detail "$output" merge-queue-parameter-drift-merge_method)" != *"--org"* ]]
 }
 
 @test "drift is checked on a live queue even where merge-queue.json does not target the repo" {

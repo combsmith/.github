@@ -339,7 +339,7 @@ Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README
 **Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow is built on `strict: true`. On a base branch that requires a merge
 queue (GraphQL `isMergeQueueEnabled` is `true`, which covers a ruleset,
-classic-protection or hand-managed queue; ADR §4.4; the org `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
+classic-protection or hand-managed queue; ADR §4.4; the repo-level `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
 and later steps elsewhere, whether or not strict is still on) a merge queue tests each
 PR against the latest `main`, so a behind Dependabot PR no longer needs updating to merge.
 The `merge-queue` ruleset gives the App no bypass, so a direct `PUT .../merge` is refused

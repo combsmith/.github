@@ -1544,28 +1544,57 @@ _sibling_setup() {
   [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private"],"exclude":[]}' ]
 }
 
+@test "merge-queue.json: include is a literal ring list (no patterns, no ~ALL, no exclude)" {
+  # The repo mode matches include entries exactly (explicit_only_repo_allowed),
+  # while the audit (mq_repo_targeted) also honours patterns and exclude. A literal
+  # list keeps the two in agreement (merge-queue ADR §3.1, §5).
+  jq -e '.conditions.repository_name
+    | (.include | length > 0 and all(type == "string" and test("^[A-Za-z0-9._-]+$") and . != "~ALL"))
+      and ((.exclude // []) == [])' "$RULESETS_DIR/merge-queue.json" >/dev/null
+}
+
 @test "merge-queue.json: OrganizationAdmin is the only bypass actor (no Dependabot App bypass)" {
   [ "$(jq -c '.bypass_actors' "$RULESETS_DIR/merge-queue.json")" = '[{"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ]
 }
 
-@test "apply --org with no name does not apply merge-queue (explicit only)" {
+@test "apply --org with no name does not apply merge-queue (repo-level only)" {
   _stub_gh
   export RULESETS_LIST='[]'
   run _apply_listed "" --org
   [ "$status" -eq 0 ]
   if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
-  [[ "$output" == *"skip org ruleset 'merge-queue'"* ]]
+  [[ "$output" == *"skip 'merge-queue': repo-level only"* ]]
   # The other org rulesets are still applied.
   _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
 }
 
-@test "apply --org merge-queue applies it when named, as the file" {
+@test "apply --org merge-queue is refused: merge_queue is repo-level only on Team (T1)" {
+  # The org API returned 422 for a merge_queue rule on Team (merge-queue ADR §6.2, T1).
   _stub_gh
   export RULESETS_LIST='[]'
   run bash "$APPLY" --org merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org ./merge-queue pr-quality is refused before any write" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org pr-quality ./merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org with no name: the skip message points to the repo mode" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "" --org
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 1 ]
-  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/merge-queue.json")" ]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
+  [[ "$output" != *"--org merge-queue"* ]]
 }
 
 @test "apply --all with no name never applies merge-queue" {
@@ -1585,6 +1614,7 @@ _sibling_setup() {
   run bash "$APPLY" --all merge-queue
   [ "$status" -eq 2 ]
   [[ "$output" == *"never applied with --all"* ]]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
   [ ! -s "$CALLS" ]
 }
 
@@ -1604,6 +1634,8 @@ _sibling_setup() {
   run bash "$APPLY" --repo combsmith/acme merge-queue
   [ "$status" -eq 2 ]
   [[ "$output" == *"does not target combsmith/acme"* ]]
+  [[ "$output" == *"apply with --repo combsmith/acme merge-queue"* ]]
+  [[ "$output" != *"--org"* ]]
   [ ! -s "$CALLS" ]
 }
 
