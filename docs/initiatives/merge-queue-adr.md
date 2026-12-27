@@ -15,7 +15,8 @@
   compliance-audit remediation for it names the repo mode.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
-- **Scope of this record:** documentation only. **No** ruleset JSON, workflow or script
+- **Scope of this record:** documentation only (the original record; the 2026-12-27
+  update above also changes code). **No** ruleset JSON, workflow or script
   is changed here. The standards amended alongside it (§10) describe the target state
   and say that it takes effect at the strict flip (§6, step 4).
 
@@ -119,7 +120,7 @@ it covers (§5), listed with the repo-level rulesets the applier manages in
 |---|---|
 | `target` | `branch`; `ref_name.include: ["~DEFAULT_BRANCH"]` |
 | `enforcement` | `active`. On Team, `evaluate` gives no signal ([org-rulesets ADR §4](org-rulesets-adr.md#4-plan-facts-relevant-to-the-migration); [`standards/rulesets/README.md` § Instruction-hygiene ruleset](../../standards/rulesets/README.md#instruction-hygiene-ruleset-1736), #1765) |
-| `conditions.repository_name` | The ring list. Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its exact, unqualified name, so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
+| `conditions.repository_name` | The ring list. Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
 | `bypass_actors` | `OrganizationAdmin` only. **No** Dependabot App bypass (§4.3), unless T3 fails |
 
 | `merge_queue` parameter | Value | Basis |
@@ -293,8 +294,11 @@ So the queue is delivered one repo at a time:
 - **Apply per repo.** `GH_TOKEN=<admin> scripts/apply-rulesets.sh --repo <owner/repo> merge-queue`
   creates the repo ruleset, or PUTs the existing one of that name, so a re-run is
   idempotent. The repo mode strips `repository_name` and refuses a repo that `include`
-  does not name (`explicit_only_repo_allowed`). `--all` refuses `merge-queue`, and
-  `--org` refuses it too, before any write, pointing at `--repo` (`REPO_LEVEL_ONLY`).
+  does not name (`explicit_only_repo_allowed`; names match case-insensitively, and the
+  owner must be the org). `--all` refuses `merge-queue`, and `--org` refuses it too,
+  before any write, pointing at `--repo` (`REPO_LEVEL_ONLY`). The applier recognises
+  the ruleset by its content (its `name`, or any `merge_queue` rule), not by the name
+  typed, so a case variant or a renamed copy is refused as well.
   A local refusal is clearer than the API's 422, and it keeps delivery from splitting
   between org and repo copies if the org API ever starts accepting the rule.
 - **Widening** (§6.1, step 3) is a PR that adds the repo to `include`, then one `--repo`

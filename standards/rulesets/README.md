@@ -481,7 +481,7 @@ GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh --repo combsmith/.github-p
 
 - `conditions.repository_name.include` is the ring list: a literal list of repo names
   (no patterns, no `~ALL`), because the repo mode compares each entry to the repo name
-  exactly and refuses a repo the list does not name. Widening is a PR to `include`,
+  literally (ignoring case) and refuses a repo the list does not name. Widening is a PR to `include`,
   then that repo's apply.
 - A parameter change is a PR here, then a `--repo` apply on every repo in `include`.
   The weekly self-heal does not apply it, so the audit's `merge-queue-parameter-drift`

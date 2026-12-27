@@ -1524,7 +1524,14 @@ check_merge_queue() {
   fi
 
   if [[ -n "$codified" && "$queue" = "true" ]]; then
-    local live drift param expected actual slug seen=" "
+    local live drift param expected actual slug seen=" " converge
+    # The applier writes merge-queue only to a repo its include names, so a
+    # remedy for a repo outside it cannot be the bare --repo apply.
+    if [[ "$targeted" = true ]]; then
+      converge="converge with \`scripts/apply-rulesets.sh --repo $ORG/$repo merge-queue\` (repo-level only on Team, merge-queue ADR §5)."
+    else
+      converge="note that \`merge-queue.json\`'s \`repository_name.include\` does not name this repo, so the applier refuses it: add the repo to \`include\` (an approved widening, merge-queue ADR §6.1) and then run \`scripts/apply-rulesets.sh --repo $ORG/$repo merge-queue\`, or fix or delete this repo's \`merge_queue\` ruleset by hand (merge-queue ADR §8)."
+    fi
     while IFS= read -r live; do
       [[ -z "$live" ]] && continue
       if ! drift=$(jq -rn --argjson exp "$exp_params" --argjson act "$live" "$RULESET_DRIFT_JQ" 2>/dev/null); then
@@ -1541,7 +1548,7 @@ check_merge_queue() {
         [[ "$seen" == *" $slug "* ]] && continue
         seen+="$slug "
         add_finding "$repo" "rulesets" "merge-queue-parameter-drift-$slug" "error" \
-          "The live \`merge_queue\` rule on \`$default_branch\` has drifted on \`$param\` from \`standards/rulesets/merge-queue.json\`: expected \`$expected\`, actual \`$actual\`. Change the JSON first if the value should move (merge-queue ADR §3.1); otherwise converge with \`scripts/apply-rulesets.sh --repo $ORG/$repo merge-queue\` (repo-level only on Team, merge-queue ADR §5)." \
+          "The live \`merge_queue\` rule on \`$default_branch\` has drifted on \`$param\` from \`standards/rulesets/merge-queue.json\`: expected \`$expected\`, actual \`$actual\`. Change the JSON first if the value should move (merge-queue ADR §3.1); otherwise $converge" \
           "$MERGE_QUEUE_STANDARD_REF"
       done <<< "$drift"
     done < <(jq -c '.queue_rules[].parameters' <<< "$facts")
@@ -1896,7 +1903,7 @@ check_ruleset_bypass_actors() {
     if [[ " ${NO_APP_BYPASS_RULESETS[*]} " == *" $rs_name "* ]]; then
       if [[ "$dep_any" = "true" ]]; then
         add_finding "$repo" "rulesets" "ruleset-bypass-dependabot-forbidden-$slug" "error" \
-          "Ruleset \`$rs_name\` (targets \`$default_branch\`) grants the \`combsmith-dependabot-automrg\` app (id $DEPENDABOT_APP_ACTOR_ID) bypass. Dependabot PRs go through the merge queue (merge-queue ADR §4.3); a bypass here lets the App merge directly around it. Remove the App from this ruleset's bypass actors (\`scripts/apply-rulesets.sh --repo $ORG/$repo $rs_name\` applies the codified list; \`$rs_name\` is repo-level only on Team, merge-queue ADR §5)." \
+          "Ruleset \`$rs_name\` (targets \`$default_branch\`) grants the \`combsmith-dependabot-automrg\` app (id $DEPENDABOT_APP_ACTOR_ID) bypass. Dependabot PRs go through the merge queue (merge-queue ADR §4.3); a bypass here lets the App merge directly around it. Remove the App from this ruleset's bypass actors: \`scripts/apply-rulesets.sh --repo $ORG/$repo $rs_name\` applies the codified list when \`$rs_name.json\`'s \`repository_name.include\` names this repo (\`$rs_name\` is repo-level only on Team, merge-queue ADR §5); otherwise remove it by hand." \
           "$std_ref"
       fi
       continue

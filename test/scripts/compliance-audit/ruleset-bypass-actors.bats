@@ -178,6 +178,7 @@ _mq_ruleset() {
   local d
   d="$(jq -r '.[] | select(.check == "ruleset-bypass-dependabot-forbidden-merge-queue") | .detail' <<< "$output")"
   [[ "$d" == *"apply-rulesets.sh --repo combsmith/"*" merge-queue"* ]]
+  [[ "$d" == *"include"*"by hand"* ]]
   [[ "$d" != *"--org"* ]]
 }
 

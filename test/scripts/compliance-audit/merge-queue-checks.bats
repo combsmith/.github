@@ -203,6 +203,12 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   workflow sonarcloud.yml "$SONAR_MG"
   run _run "[$RSC_LOOSE,$(jq -c '.parameters.max_entries_to_build = 2' <<< "$MQ_RULE")]"
   [ "$(checks "$output")" = "merge-queue-parameter-drift-max_entries_to_build" ]
+  # The applier refuses `--repo` for a repo outside include, so the remedy must not
+  # offer it bare: widen include first, or fix or delete the ruleset by hand.
+  local d; d="$(detail "$output" merge-queue-parameter-drift-max_entries_to_build)"
+  [[ "$d" == *"does not name this repo"* ]]
+  [[ "$d" == *"include"*"--repo combsmith/demo-repo merge-queue"* ]]
+  [[ "$d" == *"by hand"* ]]
 }
 
 @test "merge-queue.json absent -> rule-missing and drift skip (queue live, drifted)" {

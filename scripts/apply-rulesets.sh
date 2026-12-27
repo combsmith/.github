@@ -938,21 +938,37 @@ classify_fleet_repos() {
        else "apply" end) + "\t" + .name' "${FLEET_EXCLUDE[@]}"
 }
 
+# is_repo_level_only <file> — true when the file is a REPO_LEVEL_ONLY ruleset.
+# Decided from its content as well as its name: its `name`, or any merge_queue
+# rule (the rule the org API rejects on Team). The token alone is not enough: on a
+# case-insensitive filesystem `MERGE-QUEUE` opens merge-queue.json, and a renamed
+# copy carries the same rule. The basename is compared case-insensitively too, so
+# an unreadable file of that name still counts.
+is_repo_level_only() {
+  local f="$1" n elem
+  n="$(basename "$f" .json | tr '[:upper:]' '[:lower:]')"
+  for elem in "${REPO_LEVEL_ONLY[@]}"; do
+    [[ "$n" = "$elem" ]] && return 0
+  done
+  jq -e --arg l "${REPO_LEVEL_ONLY[*]}" '(.name // "" | ascii_downcase) as $n
+    | ($l | split(" ") | index($n)) != null
+      or any(.rules[]?; .type == "merge_queue")' "$f" >/dev/null 2>&1
+}
+
 # explicit_only_repo_allowed <owner/repo> <file>... — a repo mode strips
 # repository_name, so a REPO_LEVEL_ONLY ruleset may be written to a repo only
-# when its file's repository_name.include names that repo. Fails (with an error)
-# otherwise; other rulesets always pass.
+# when that repo is in $ORG and its file's repository_name.include names it.
+# Names match case-insensitively, as GitHub repo names and the audit's
+# mq_repo_targeted do. Fails (with an error) otherwise; other rulesets always pass.
 explicit_only_repo_allowed() {
-  local repo="$1" f n is_explicit elem; shift
+  local repo="$1" f n; shift
   local name="${repo##*/}"  # repository_name.include lists unqualified names
+  local owner="${repo%/*}"
   for f in "$@"; do
     n="$(basename "$f" .json)"
-    is_explicit=false
-    for elem in "${REPO_LEVEL_ONLY[@]}"; do
-      [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
-    done
-    [[ "$is_explicit" = false ]] && continue
-    if ! jq -e --arg r "$name" '(.conditions.repository_name.include // []) | map(. == $r) | any' "$f" >/dev/null 2>&1; then
+    is_repo_level_only "$f" || continue
+    if [[ "$(tr '[:upper:]' '[:lower:]' <<< "$owner")" != "$(tr '[:upper:]' '[:lower:]' <<< "$ORG")" ]] \
+      || ! jq -e --arg r "$name" '(.conditions.repository_name.include // []) | map(ascii_downcase == ($r | ascii_downcase)) | any' "$f" >/dev/null 2>&1; then
       echo "::error::'${n}' does not target ${repo} (repository_name.include in ${n}.json); add it to the include (an approved ring widening, merge-queue ADR §6.1), then apply with --repo ${repo} ${n}" >&2
       return 1
     fi
@@ -1006,7 +1022,7 @@ main() {
     for f in "${RULESETS_DIR}"/*.json; do
       [[ -f "$f" ]] || continue
       n="$(basename "$f" .json)"
-      if [[ " ${REPO_LEVEL_ONLY[*]} " == *" $n "* ]]; then
+      if is_repo_level_only "$f"; then
         echo "  skip '${n}': repo-level only, applied per repo (scripts/apply-rulesets.sh --repo <owner/repo> ${n})"
         continue
       fi
@@ -1025,15 +1041,13 @@ main() {
   if [[ "$org" = true ]]; then
     # A named REPO_LEVEL_ONLY ruleset is refused before any write: the org API
     # rejects it on Team (T1). Compare the resolved basename (`./merge-queue`).
-    local rf rn relem
+    local rf rn
     for rf in "${files[@]}"; do
       rn="$(basename "$rf" .json)"
-      for relem in "${REPO_LEVEL_ONLY[@]}"; do
-        if [[ "$rn" = "$relem" ]]; then
-          echo "::error::'${rn}' is repo-level only: the org rulesets API rejects a merge_queue rule on Team (merge-queue ADR §6.2, T1). Apply it with --repo <owner/repo> ${rn}, for each repo its repository_name.include names" >&2
-          return 2
-        fi
-      done
+      if is_repo_level_only "$rf"; then
+        echo "::error::'${rn}' is repo-level only: the org rulesets API rejects a merge_queue rule on Team (merge-queue ADR §6.2, T1). Apply it with --repo <owner/repo> ${rn}, for each repo its repository_name.include names" >&2
+        return 2
+      fi
     done
     # The variant targets exactly the listed repos (org_cq_targeting): with none
     # listed it would target nothing, so it is not applied (#1706).
@@ -1094,15 +1108,12 @@ main() {
     [[ -z "$target" ]] || { echo "::error::--all and a repo argument are mutually exclusive" >&2; return 2; }
     # Repo modes strip repository_name, so --all would copy a REPO_LEVEL_ONLY
     # ruleset onto every repo; it is never fleet-wide by accident.
-    # Compare the resolved file's basename, not the raw token: `./merge-queue`
-    # names the same file as `merge-queue`.
-    for n in "${files[@]}"; do
-      local is_explicit=false elem
-      n="$(basename "$n" .json)"
-      for elem in "${REPO_LEVEL_ONLY[@]}"; do
-        [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
-      done
-      if [[ "$is_explicit" = true ]]; then
+    # is_repo_level_only reads the resolved file, not the raw token, so
+    # `./merge-queue`, `MERGE-QUEUE` and a renamed copy are all caught.
+    local af
+    for af in "${files[@]}"; do
+      n="$(basename "$af" .json)"
+      if is_repo_level_only "$af"; then
         echo "::error::'${n}' is never applied with --all; apply it with --repo <owner/repo> ${n}, one repo at a time, for each repo its repository_name.include names" >&2
         return 2
       fi
