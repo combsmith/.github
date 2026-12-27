@@ -137,6 +137,9 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   [ "$status" -eq 0 ]
   [ "$(checks "$output")" = "strict-enabled-with-merge-queue" ]
   [ "$(sev "$output" strict-enabled-with-merge-queue)" = "warning" ]
+  # The org apply leaves repo-required-checks (strict copied from code-quality)
+  # untouched: the detail must name the per-repository applier (ADR §6.1 step 4).
+  [[ "$(detail "$output" strict-enabled-with-merge-queue)" == *"repo-required-checks"* ]]
 }
 
 @test "queue live and strict off -> no strict finding" {

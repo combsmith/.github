@@ -129,9 +129,12 @@ mq_workflow_facts() {
         # merge_group branch filters are evaluated against the name of the
         # target branch, and a workflow with both branches and
         # branches-ignore for one event is invalid (docs.github.com, Actions
-        # workflow syntax, on.merge_group.<branches|branches-ignore>).
+        # workflow syntax, on.merge_group.<branches|branches-ignore>). A
+        # `types` list without checks_requested (the only merge_group activity
+        # type) never runs for a queue entry.
         merge_group: (
           if ($t | has("merge_group") | not) then false
+          elif ($g | has("types")) and (($g.types | listed | index("checks_requested")) == null) then false
           elif ($g | has("branches")) and ($g | has("branches-ignore")) then false
           elif ($g | has("branches")) then branches_fire($db; $g.branches)
           elif ($g | has("branches-ignore")) then (ignored($db; $g["branches-ignore"]) | not)

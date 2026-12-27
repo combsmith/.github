@@ -340,6 +340,20 @@ _wfs() {
   [ "$(jq -r .merge_group <<< "$output")" = "false" ]
 }
 
+@test "workflow facts: merge_group types without checks_requested never run for the queue, no provider" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: [other]\n    branches: [main]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: other')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+}
+
+@test "workflow facts: merge_group types including checks_requested (list or string) is a provider" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: [checks_requested]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: checks_requested')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+}
+
 @test "branch facts: contexts pinned to an app other than GitHub Actions are listed" {
   local r='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"test","integration_id":57789},{"context":"SonarCloud","integration_id":15368},{"context":"lint"}]}}]'
   run mq_branch_facts "$r"
