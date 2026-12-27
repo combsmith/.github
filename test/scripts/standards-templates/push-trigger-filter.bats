@@ -31,7 +31,7 @@ push_is_filtered() {
   esac
   yq -e '.on | has("push")' "$f" > /dev/null 2>&1 || return 0
   if yq -e '.on.push | select(tag == "!!map") | has("branches")' "$f" > /dev/null 2>&1; then
-    if yq -r '.on.push.branches[]' "$f" | grep -q '[*?+[!]'; then
+    if yq -r '.on.push.branches | select(. != null) | (select(tag == "!!seq")[] // .)' "$f" | grep -q '[*?+[!]'; then
       echo "push.branches has a pattern that may match gh-readonly-queue/*"; return 1
     fi
     return 0
@@ -62,12 +62,14 @@ push_is_filtered() {
   printf 'on:\n  push:\n' > "$d/e.yml"
   printf 'on:\n  push:\n    branches: [main+]\n' > "$d/f.yml"
   printf 'on: [push\n' > "$d/g.yml"
+  printf 'on:\n  push:\n    branches: "main*"\n' > "$d/h.yml"
   printf 'on:\n  push:\n    branches: [main]\n    paths: [x.yml]\n' > "$d/ok1.yml"
+  printf 'on:\n  push:\n    branches: main\n' > "$d/ok4.yml"
   printf 'on:\n  push:\n    tags: ["v*"]\n' > "$d/ok2.yml"
   printf 'on:\n  pull_request:\n' > "$d/ok3.yml"
   local f bad=()
-  for f in a b c d e f g; do push_is_filtered "$d/$f.yml" > /dev/null && bad+=("$f accepted"); done
-  for f in ok1 ok2 ok3; do push_is_filtered "$d/$f.yml" > /dev/null || bad+=("$f rejected"); done
+  for f in a b c d e f g h; do push_is_filtered "$d/$f.yml" > /dev/null && bad+=("$f accepted"); done
+  for f in ok1 ok2 ok3 ok4; do push_is_filtered "$d/$f.yml" > /dev/null || bad+=("$f rejected"); done
   [ "${#bad[@]}" -eq 0 ] || { printf '%s\n' "${bad[@]}"; return 1; }
 }
 

@@ -34,11 +34,12 @@ cancel_values() {
 # 0 when a cancel-in-progress value can never cancel a merge_group run.
 cancel_is_safe() {
   local v
-  v="$(tr -s '[:space:]' ' ' <<< "$1" | sed -E 's/^ //; s/ $//')"
+  # Strip all whitespace and normalize quotes so spacing/quote style can't matter.
+  v="$(tr -d '[:space:]' <<< "$1" | tr '"' "'")"
   case "$v" in
     false) return 0 ;;
-    "\${{ github.event_name != 'merge_group' }}") return 0 ;;
-    "\${{ github.event_name == 'pull_request' }}") return 0 ;;
+    "\${{github.event_name!='merge_group'}}") return 0 ;;
+    "\${{github.event_name=='pull_request'}}") return 0 ;;
     *) return 1 ;;
   esac
 }
