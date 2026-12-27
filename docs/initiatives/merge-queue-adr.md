@@ -145,7 +145,7 @@ A queue merges an entry only once each required check has reported on the queue'
 | `duplicate-decl-gate` | Meta-repos' `duplicate-decl-gate.yml` | Yes, guarded by `test/workflows/required-checks/merge-group.bats` |
 | `instruction-hygiene` (a `workflows` rule) | `combsmith/.github` `.github/workflows/instruction-hygiene.yml` | Yes, it triggers on `merge_group` |
 | Each repo's `.github/required-checks.json` entries (e.g. `mutation (all)` in `empower-personal-dashboard`) | The repo's own workflows | **Unchecked.** Each must gain `merge_group` before that repo joins the queue ([ADR-0015](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0015-repo-declared-required-checks.md) stands; the standard is amended, not the ADR) |
-| contexts from `standards/workflows/ci.yml` | Fleet CI template | No `merge_group` today. Matters only once the #581 contexts are required |
+| contexts from `.github/workflows/ci.yml` | Per-repo CI workflow (no central template) | No `merge_group` today. Matters only once the #581 contexts are required |
 
 Rules for providers:
 
@@ -257,11 +257,11 @@ therefore unverified, and is T1.
 | Finding | When |
 |---|---|
 | `merge-queue-rule-missing` | A repo `merge-queue` targets has no live `merge_queue` rule |
-| merge-queue parameter drift | A live parameter differs from `merge-queue.json` |
+| `merge-queue-parameter-drift` | A live parameter differs from `merge-queue.json` |
 | `strict-off-without-merge-queue` (**error**) | strict is off on a default branch with no queue |
 | `strict-enabled-with-merge-queue` | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1) |
 | `required-check-no-merge-group` | A live or declared required context has no provider that triggers on `merge_group` |
-| unfiltered `push` trigger (**warning**) | A workflow's `push` trigger has no branch filter, so it also fires on `gh-readonly-queue/*` |
+| `unfiltered-push-trigger` (**warning**) | A workflow's `push` trigger has no branch filter, so it also fires on `gh-readonly-queue/*` |
 
 The other severities are set in the audit story. Also add `merge-queue` to
 `SANCTIONED_RULESETS`. The audit does not compare strict today.

@@ -54,7 +54,7 @@ This org enforces branch protection via **classic branch protection rules** and 
 |---------|-------|
 | **Required status checks** | Repo-specific (see table below) |
 | **Require branches to be up to date** | `strict: true` until the strict flip, then `strict: false` |
-| **Merge queue** | Required from the strict flip (`merge-queue` org ruleset) |
+| **Merge queue** | Live per repo before the strict flip (ADR §6 steps 2–3), then required with strict off (`merge-queue` org ruleset) |
 | **Require approving reviews** | 1 |
 | **Dismiss stale reviews** | No |
 | **Require code owner reviews** | No |
