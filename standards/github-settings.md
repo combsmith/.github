@@ -175,6 +175,7 @@ can therefore add to an org ruleset but never loosen it.
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
 | `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1706) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
+| `merge-queue` | `.github-private` only, the ring-0 pilot; widened repo by repo (merge-queue ADR §6, #1836). Codified, **not yet applied**: `apply-rulesets.sh --org` applies it only when named |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
   repo's copy of the same name is deleted. `apply-rulesets.sh <repo>` (the weekly
@@ -230,6 +231,14 @@ ruleset applied to the same branch. Every such ruleset must include:
 |-------|------|--------------|--------|
 | `combsmith-dependabot-automrg` | GitHub App | `always` | Merges Dependabot PRs via API; rejected without bypass in every active ruleset |
 | `OrganizationAdmin` | Role | `always` | Emergency admin override |
+
+**One exception: `merge-queue`.** The `merge-queue` ruleset
+([`rulesets/merge-queue.json`](rulesets/merge-queue.json), merge-queue ADR §3.1, #1836)
+grants `OrganizationAdmin` only. The Dependabot App must **not** bypass it: under a
+merge queue, Dependabot PRs are enqueued rather than merged directly, and a bypass
+would let the App merge around the queue. The compliance audit reports an App bypass
+there as `ruleset-bypass-dependabot-forbidden-merge-queue`, and
+`scripts/fix-ruleset-bypass.sh` leaves the App off it.
 
 **Why `bypass_mode: always`:** `pull_request` bypass mode only works when the
 bypass actor *opens* the PR. Dependabot opens its own PRs, so the
