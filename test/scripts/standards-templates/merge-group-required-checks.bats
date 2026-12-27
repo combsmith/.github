@@ -209,8 +209,17 @@ fleet_required_contexts() {
 }
 
 @test "fleet_required_contexts fails when a fleet ruleset is missing" {
-  FLEET_RULESETS=(code-quality.json no-such-ruleset.json) run fleet_required_contexts
+  # Assign the array on its own line: a command-prefix assignment
+  # (`FLEET_RULESETS=(a b) run ...`) sets one string, parentheses included.
+  FLEET_RULESETS=(code-quality.json no-such-ruleset.json)
+  run fleet_required_contexts
   [ "$status" -ne 0 ]
+  [[ "$output" == *"fleet ruleset missing: no-such-ruleset.json"* ]]
+  # Positive control: the same two-element form with real files succeeds.
+  FLEET_RULESETS=(code-quality.json code-quality-codeql-reusable.json)
+  run fleet_required_contexts
+  [ "$status" -eq 0 ]
+  [ -n "$output" ]
 }
 
 # Succeeds when the `merge_group:` key under `on:` has any non-blank, non-comment
@@ -225,7 +234,8 @@ merge_group_has_nested_keys() {
 }
 
 # Print every concurrency group in a workflow, at workflow or job scope, in block
-# (`group:` child), inline-map (`{group: x}`) or scalar (`concurrency: x`) form.
+# (`group:` child), flow-map (`{group: x}`, on one line or spread over several)
+# or scalar (`concurrency: x`) form.
 concurrency_groups() {
   awk '
     function indent(l) { match(l, /^[ ]*/); return RLENGTH }
@@ -233,7 +243,17 @@ concurrency_groups() {
       sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+#.*$/, "", v)
       sub(/[[:space:]]+$/, "", v); return v
     }
+    function flow_group(v,  g) {
+      if (match(v, /group:[[:space:]]*[^,}]+/)) {
+        g = substr(v, RSTART + 6, RLENGTH - 6); print clean(g)
+      }
+    }
     /^[[:space:]]*#/ { next }
+    inflow {
+      flow = flow " " clean($0)
+      if (flow ~ /\}/) { inflow = 0; flow_group(flow) }
+      next
+    }
     inblk && /^[[:space:]]*$/ { next }
     inblk && indent($0) <= cind { inblk = 0 }
     inblk && /^[[:space:]]+group:/ { v = $0; sub(/^[[:space:]]+group:/, "", v); print clean(v); next }
@@ -241,9 +261,8 @@ concurrency_groups() {
       v = $0; sub(/^[[:space:]]*concurrency:/, "", v); v = clean(v)
       if (v == "") { inblk = 1; cind = indent($0) }
       else if (v ~ /^\{/) {
-        if (match(v, /group:[[:space:]]*[^,}]+/)) {
-          g = substr(v, RSTART + 6, RLENGTH - 6); print clean(g)
-        }
+        if (v ~ /\}/) flow_group(v)
+        else { inflow = 1; flow = v }
       } else print v
     }
   ' "$1"
@@ -293,15 +312,52 @@ group_keyed_on_ref() {
   grep -Eq '^    name: SonarCloud[[:space:]]*$' "${WF_DIR}/sonarcloud.yml"
 }
 
+# Succeeds when the sonarcloud job wires merge_group.base_ref into the scans:
+# the `branch` step reads it (env BASE_REF) and writes the `name` output, and
+# both scanner steps (`sonar` and `sonar_retry`) pass that output as
+# sonar.branch.name in their `with.args`. Prints what is missing otherwise.
+sonar_branch_wiring() {
+  local f="$1" id args base run
+  command -v yq >/dev/null || { echo "yq (mikefarah) is required"; return 1; }
+  base="$(yq '.jobs.sonarcloud.steps[] | select(.id == "branch") | .env.BASE_REF // ""' "$f")"
+  [[ "$base" == *'github.event.merge_group.base_ref'* ]] \
+    || { echo "step 'branch' does not read github.event.merge_group.base_ref into BASE_REF"; return 1; }
+  run="$(yq '.jobs.sonarcloud.steps[] | select(.id == "branch") | .run // ""' "$f")"
+  [[ "$run" == *'BASE_REF'* && "$run" == *'name='*'GITHUB_OUTPUT'* ]] \
+    || { echo "step 'branch' does not write the name output from BASE_REF"; return 1; }
+  for id in sonar sonar_retry; do
+    [ "$(yq ".jobs.sonarcloud.steps[] | select(.id == \"${id}\") | .uses // \"\"" "$f")" != "" ] \
+      || { echo "scanner step '${id}' not found"; return 1; }
+    args="$(yq ".jobs.sonarcloud.steps[] | select(.id == \"${id}\") | .with.args // \"\"" "$f")"
+    [[ "$args" == *"-Dsonar.branch.name={0}', steps.branch.outputs.name"* ]] \
+      || { echo "scanner step '${id}' does not pass steps.branch.outputs.name as sonar.branch.name"; return 1; }
+  done
+}
+
 @test "the sonarcloud template names the base branch on a merge queue run" {
   # Without it every queued PR is recorded as a new long-lived branch in
   # SonarCloud. Same wiring as this repo's own .github/workflows/sonarcloud.yml.
-  local f="${WF_DIR}/sonarcloud.yml" n
-  grep -v '^[[:space:]]*#' "$f" | grep -Fq 'github.event.merge_group.base_ref' \
-    || { echo "no step reads github.event.merge_group.base_ref"; return 1; }
-  n="$(grep -v '^[[:space:]]*#' "$f" | grep -c -- '-Dsonar.branch.name=')"
-  # Both the first scan and its retry must pass the argument.
-  [ "$n" -eq 2 ] || { echo "expected sonar.branch.name on scan and retry, found ${n}"; return 1; }
+  run sonar_branch_wiring "${WF_DIR}/sonarcloud.yml"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "sonar_branch_wiring rejects wiring that is not on the scan steps" {
+  # Negative control: the literals present only in an unused step, with the
+  # scans not passing the branch, must fail.
+  local f
+  f="$(mktemp)"
+  yq '(.jobs.sonarcloud.steps[] | select(.id == "sonar" or .id == "sonar_retry") | .with.args) = "-Dsonar.qualitygate.wait=true"
+      | .jobs.sonarcloud.steps += [{"name": "unused", "run": "echo -Dsonar.branch.name=${{ format(\x27-Dsonar.branch.name={0}\x27, steps.branch.outputs.name) }}"}]' \
+    "${WF_DIR}/sonarcloud.yml" > "$f"
+  run sonar_branch_wiring "$f"
+  [ "$status" -ne 0 ] || { rm -f "$f"; echo "disconnected wiring accepted"; return 1; }
+  [[ "$output" == *"scanner step 'sonar'"* ]] || { rm -f "$f"; echo "unexpected: $output"; return 1; }
+  # And a branch step that no longer reads merge_group.base_ref.
+  yq '(.jobs.sonarcloud.steps[] | select(.id == "branch") | .env.BASE_REF) = "${{ github.base_ref }}"' \
+    "${WF_DIR}/sonarcloud.yml" > "$f"
+  run sonar_branch_wiring "$f"
+  rm -f "$f"
+  [ "$status" -ne 0 ] || { echo "branch step without merge_group.base_ref accepted"; return 1; }
 }
 
 @test "the sonarcloud template header lists the merge_group trigger" {
@@ -339,12 +395,13 @@ group_keyed_on_ref() {
 @test "concurrency_groups and group_keyed_on_ref catch shared groups in every form" {
   local f g
   f="$(mktemp)"
-  printf 'concurrency: {group: shared, cancel-in-progress: true}\njobs:\n  a:\n    concurrency:\n      group: job-shared\n      cancel-in-progress: true\n    runs-on: x\n  b:\n    concurrency: scalar-shared\n' > "$f"
+  printf 'concurrency: {group: shared, cancel-in-progress: true}\njobs:\n  a:\n    concurrency:\n      group: job-shared\n      cancel-in-progress: true\n    runs-on: x\n  b:\n    concurrency: scalar-shared\n  c:\n    concurrency: {\n      group: multiline-shared,\n      cancel-in-progress: true\n    }\n    runs-on: x\n' > "$f"
   g="$(concurrency_groups "$f")"; rm -f "$f"
-  [ "$(wc -l <<< "$g")" -eq 3 ] || { echo "expected 3 groups, got: ${g}"; return 1; }
+  [ "$(wc -l <<< "$g")" -eq 4 ] || { echo "expected 4 groups, got: ${g}"; return 1; }
   grep -Fxq 'shared' <<< "$g"
   grep -Fxq 'job-shared' <<< "$g"
   grep -Fxq 'scalar-shared' <<< "$g"
+  grep -Fxq 'multiline-shared' <<< "$g" || { echo "multiline flow map group missed: ${g}"; return 1; }
   if group_keyed_on_ref 'codeql-${{ github.ref_type }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_type }}'; return 1; fi
   if group_keyed_on_ref 'codeql-${{ github.ref_name }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_name }}'; return 1; fi
   if group_keyed_on_ref 'sonarcloud'; then echo "wrongly accepted: "'sonarcloud'; return 1; fi
