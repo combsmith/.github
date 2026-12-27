@@ -42,8 +42,9 @@ That premise is now out of date:
 
 1. **Org rulesets are available to us on Team** for the rule types we use today:
    pull-request, required status checks, code scanning, deletion, non-fast-forward,
-   and tag update/deletion/creation. Every live repo ruleset in §5 can be expressed
-   as an org ruleset.
+   and tag update/deletion/creation. Every live repo ruleset in §5.1 can be expressed
+   as an org ruleset. **Not `merge_queue`** (update 2026-12-27, §4): it stays
+   repo-level, as on the §5.2 hand-managed rulesets.
 2. **The `workflows` rule ("Require workflows to pass before merging") is accepted
    by the org rulesets API on Team.** GitHub documents it only in the **Enterprise
    Cloud** docs, and the Free/Pro/Team version of the page leaves it out (§3.1). But
@@ -197,6 +198,13 @@ What this means for the migration:
 - Org rulesets target repos by **all repos**, **a selected list**, **name pattern**
   (`fnmatch` include/exclude), or **property filter** (custom or system properties).
   The org page documents all four for Team/Enterprise (§6).
+- **`merge_queue` is repo-level only on Team** (update 2026-12-27). `POST
+  /orgs/combsmith/rulesets` with a `merge_queue` rule (`standards/rulesets/merge-queue.json`)
+  returned **422** `Invalid property /rules/0: data matches no possible input`, for a
+  public target repo ([merge-queue ADR §6.2, T1](merge-queue-adr.md#62-trials-ring-0)).
+  A repo-level `merge_queue` rule works (§5.2). So the `merge-queue` ruleset is applied
+  per repo with `apply-rulesets.sh --repo <owner/repo> merge-queue`, and `--org` refuses
+  it ([merge-queue ADR §5](merge-queue-adr.md#5-delivery)).
 
 ---
 
@@ -267,7 +275,10 @@ Rule shapes (all target `~DEFAULT_BRANCH` unless noted, all with std bypass):
 | `software-factory-control-room` | `main: no force push, no deletion` (28910357) | `~DEFAULT_BRANCH` | deletion, non_fast_forward |
 
 `software-factory` and `software-factory-canary` are in `apply-rulesets.sh`'s
-`FLEET_EXCLUDE`. `software-factory-control-room` was created on 2026-12-07 and has no
+`FLEET_EXCLUDE`. Their `merge_queue` rules are repo-level, which on Team is the only way
+to have one (§4, update 2026-12-27). The fleet's `merge-queue` ruleset is repo-level for
+the same reason, but it is codified and applied by `apply-rulesets.sh --repo` rather
+than hand-managed ([merge-queue ADR §5](merge-queue-adr.md#5-delivery)). `software-factory-control-room` was created on 2026-12-07 and has no
 `code-quality` / `pr-quality` yet. Its fleet membership needs a decision before
 cutover, because "all repos" targeting would include it automatically.
 
