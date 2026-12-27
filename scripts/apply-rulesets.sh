@@ -77,7 +77,8 @@ set -euo pipefail
 #                                                                                 # minus GHSA forks and FLEET_EXCLUDE
 #   GH_TOKEN=<owner> ./scripts/apply-rulesets.sh --org             [--dry-run] [<name>...]
 #                                                                  # once at /orgs/$ORG/rulesets; no name →
-#                                                                  # every JSON in RULESETS_DIR
+#                                                                  # every JSON in RULESETS_DIR except
+#                                                                  # ORG_EXPLICIT_ONLY (merge-queue)
 #
 # Env:
 #   GH_TOKEN       token with administration:write on the target repo(s) (required for writes);
@@ -97,6 +98,11 @@ DRY_RUN="${DRY_RUN:-false}"
 # tag ruleset for the reusable-hosting meta-repos only and must NOT be swept fleet-
 # wide — it is applied only when named explicitly (e.g. `--repo <meta> release-channel-tags`).
 readonly FLEET_RULESETS=(code-quality pr-quality)
+# ORG_EXPLICIT_ONLY — rulesets a bare `--org` (every JSON) does NOT sweep in; they
+# are applied only when named (`--org merge-queue`). merge-queue is codified ahead
+# of its ring-0 apply, which is a separate, approved step (merge-queue ADR §6.1,
+# #1836), and each widening of its include is one too.
+readonly ORG_EXPLICIT_ONLY=(merge-queue)
 
 # FLEET_EXCLUDE — repos --all leaves alone, because a code-quality required check
 # would never report there and would block every merge (reasons per repo in the
@@ -927,6 +933,27 @@ classify_fleet_repos() {
        else "apply" end) + "\t" + .name' "${FLEET_EXCLUDE[@]}"
 }
 
+# explicit_only_repo_allowed <owner/repo> <file>... — a repo mode strips
+# repository_name, so an ORG_EXPLICIT_ONLY ruleset may be written to a repo only
+# when its file's repository_name.include names that repo. Fails (with an error)
+# otherwise; other rulesets always pass.
+explicit_only_repo_allowed() {
+  local repo="$1" f n is_explicit elem; shift
+  local name="${repo##*/}"  # repository_name.include lists unqualified names
+  for f in "$@"; do
+    n="$(basename "$f" .json)"
+    is_explicit=false
+    for elem in "${ORG_EXPLICIT_ONLY[@]}"; do
+      [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
+    done
+    [[ "$is_explicit" = false ]] && continue
+    if ! jq -e --arg r "$name" '(.conditions.repository_name.include // []) | map(. == $r) | any' "$f" >/dev/null 2>&1; then
+      echo "::error::'${n}' does not target ${repo} (repository_name.include in ${n}.json); widen the include and apply with --org ${n}" >&2
+      return 1
+    fi
+  done
+}
+
 # resolve_repo <arg> — echo owner/repo: pass through an owner/repo, else prefix $ORG.
 resolve_repo() {
   case "$1" in */*) printf '%s' "$1" ;; *) printf '%s/%s' "$ORG" "$1" ;; esac
@@ -968,10 +995,17 @@ main() {
   # *.json — that would sweep release-channel-tags fleet-wide; see FLEET_RULESETS).
   local files=()
   if [[ "$org" = true ]] && [[ "${#names[@]}" -eq 0 ]]; then
-    # Org mode: every JSON, since each carries its own repository targeting.
-    local f
+    # Org mode: every JSON, since each carries its own repository targeting,
+    # except the ORG_EXPLICIT_ONLY ones, which must be named.
+    local f n
     for f in "${RULESETS_DIR}"/*.json; do
-      [[ -f "$f" ]] && names+=("$(basename "$f" .json)")
+      [[ -f "$f" ]] || continue
+      n="$(basename "$f" .json)"
+      if [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]]; then
+        echo "  skip org ruleset '${n}': applied only when named (scripts/apply-rulesets.sh --org ${n})"
+        continue
+      fi
+      names+=("$n")
     done
     [[ "${#names[@]}" -gt 0 ]] || { echo "  no ruleset files to apply"; return 0; }
   fi
@@ -1041,6 +1075,21 @@ main() {
 
   if [[ "$all" = true ]]; then
     [[ -z "$target" ]] || { echo "::error::--all and a repo argument are mutually exclusive" >&2; return 2; }
+    # Repo modes strip repository_name, so --all would copy an ORG_EXPLICIT_ONLY
+    # ruleset onto every repo; it is never fleet-wide by accident.
+    # Compare the resolved file's basename, not the raw token: `./merge-queue`
+    # names the same file as `merge-queue`.
+    for n in "${files[@]}"; do
+      local is_explicit=false elem
+      n="$(basename "$n" .json)"
+      for elem in "${ORG_EXPLICIT_ONLY[@]}"; do
+        [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
+      done
+      if [[ "$is_explicit" = true ]]; then
+        echo "::error::'${n}' is never applied with --all; apply it with --org ${n} (its repository_name targeting decides the repos)" >&2
+        return 2
+      fi
+    done
     echo "[apply-rulesets] fetching non-archived repos in ${ORG} ..."
     local repos_json classified action repo failed=0 repos_rc=0
     local repos=()
@@ -1069,6 +1118,7 @@ main() {
   fi
 
   [[ -n "$target" ]] || { echo "::error::usage: $0 --repo owner/repo | <repo-name> | --all | --org  [--dry-run] [<name>...]" >&2; return 2; }
+  explicit_only_repo_allowed "$(resolve_repo "$target")" "${files[@]}" || return 2
   apply_repo "$(resolve_repo "$target")" "${files[@]}"
   echo "[apply-rulesets] done (${#files[@]} ruleset(s))"
 }
