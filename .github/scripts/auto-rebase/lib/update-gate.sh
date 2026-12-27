@@ -5,33 +5,45 @@
 # BEHIND its base should actually be updated.
 # Being merely behind blocks nothing unless the base branch's effective rules
 # require branches to be up to date (strict required status checks — from
-# rulesets or classic protection). Merge-queue membership and auto-merge are
-# deliberately NOT conditions: with the strict policy off, being behind does not
-# stop a PR entering the queue, and the queue builds its own merge commit.
+# rulesets or classic protection). A PR's own merge-queue membership and
+# auto-merge are deliberately NOT conditions: with the strict policy off, being
+# behind does not stop a PR entering the queue, and the queue builds its own
+# merge commit.
 #
 # A conflicting PR is still attempted so the reusable's existing conflict
-# notice → dev-lead recovery path fires. Anything that cannot be read fails
-# safe to the pre-gate behaviour (update) and says so.
+# notice → dev-lead recovery path fires.
+#
+# Fail safe. Anything that cannot be read fails safe to the pre-gate behaviour
+# (update) and says so — EXCEPT when the base branch requires a merge queue
+# (merge-queue ADR §4.4). There the queue, not this workflow, tests each PR
+# against the latest base, so an update is only churn: unreadable strict rules
+# are decided as strict-off, and mergeability still unknown after polling skips
+# with a warning instead of updating. A conflicting PR is still attempted.
+# Whether the base requires a queue is consulted only on those two paths.
 #
 # Facts are gathered by lib/gate-facts.sh (the I/O glue).
 #
 # Tested by test/workflows/auto-rebase/update-gate.bats.
 # Contract: see .github/scripts/auto-rebase/README.md
 
-# auto_rebase_gate_decide STRICT MERGEABLE
-#   Pure decision. Prints the reason and returns:
+# auto_rebase_gate_decide STRICT MERGEABLE [QUEUE]
+#   Pure decision. STRICT is true|false|unknown; QUEUE (default unknown) is
+#   true when the base branch requires a merge queue. Prints the reason and
+#   returns:
 #     0  update (strict is required, the PR conflicts, or the gate could not be
-#        evaluated — fail safe to the pre-gate behaviour)
+#        evaluated and the base has no known queue — fail safe to the pre-gate
+#        behaviour)
 #     1  skip (strict up-to-date not required)
-#     3  undecided: strict is not required and mergeability is not yet computed
+#     2  skip and warn (strict unreadable, but the base requires a merge queue)
+#     3  undecided: mergeability is not yet computed
 auto_rebase_gate_decide() {
-  local strict="$1" mergeable="$2"
+  local strict="$1" mergeable="$2" queue="${3:-unknown}"
 
   if [[ "$strict" == "true" ]]; then
     echo "base branch rules require branches to be up to date"
     return 0
   fi
-  if [[ "$strict" != "false" ]]; then
+  if [[ "$strict" != "false" && "$queue" != "true" ]]; then
     echo "could not evaluate (base branch rules unreadable) — updating as before"
     return 0
   fi
@@ -41,12 +53,30 @@ auto_rebase_gate_decide() {
       return 0
       ;;
     MERGEABLE)
-      echo "none applied (strict up-to-date not required)"
-      return 1
+      if [[ "$strict" == "false" ]]; then
+        echo "none applied (strict up-to-date not required)"
+        return 1
+      fi
+      echo "could not evaluate (base branch rules unreadable); the base requires a merge queue — skipping"
+      return 2
       ;;
     *)
       echo "mergeability not yet computed"
       return 3
       ;;
   esac
+}
+
+# auto_rebase_queue_combine A B
+#   Pure. Combines two readings of "the base requires a merge queue"
+#   (true|false|unknown): true if either is true, false if both are false,
+#   otherwise unknown.
+auto_rebase_queue_combine() {
+  if [[ "$1" == "true" || "$2" == "true" ]]; then
+    echo true
+  elif [[ "$1" == "false" && "$2" == "false" ]]; then
+    echo false
+  else
+    echo unknown
+  fi
 }

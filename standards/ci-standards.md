@@ -1565,10 +1565,16 @@ On each run the workflow:
 **Update gate (#1272):** being behind only matters if it blocks something, and
 each update restarts every review/CI cycle on the PR. A behind PR is updated only
 when the base branch's *effective* rules (rulesets and classic protection, read
-via the API) require branches to be up to date; merge-queue membership and
-auto-merge are not conditions. Conflicting PRs are still
+via the API) require branches to be up to date; a PR's own merge-queue
+membership and auto-merge are not conditions. Conflicting PRs are still
 attempted so the conflict notice fires, and an unreadable gate fails safe to
-updating. The pure decision lives in `.github/scripts/auto-rebase/lib/update-gate.sh`;
+updating, except where the base branch requires a merge queue
+(merge-queue ADR §4.4, `docs/initiatives/merge-queue-adr.md` (#1836)): there,
+unreadable strict rules are decided as strict-off, and mergeability still
+unknown after polling skips with a warning. The base requires a queue when its
+rules carry a `merge_queue` rule or the PR's GraphQL `isMergeQueueEnabled` is
+true; that signal is consulted only on those two paths.
+The pure decision lives in `.github/scripts/auto-rebase/lib/update-gate.sh`;
 facts are gathered by `lib/gate-facts.sh`.
 
 **Eligibility:** Which behind PRs to update is selectable via a tunable
