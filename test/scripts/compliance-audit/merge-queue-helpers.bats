@@ -1,0 +1,213 @@
+#!/usr/bin/env bats
+# Tests for the pure merge-queue audit helpers in scripts/lib/merge-queue-audit.sh
+# (merge-queue ADR §7, docs/initiatives/merge-queue-adr.md, #1836).
+#
+#   mq_branch_facts          one rules/branches read -> queue, strict, contexts
+#   mq_repo_targeted         does merge-queue.json's repository_name target a repo
+#   mq_workflow_facts        one workflow (as JSON) -> merge_group, push-on-queue, jobs
+#   mq_contexts_no_merge_group  required contexts with no merge_group provider
+
+bats_require_minimum_version 1.5.0
+
+REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd)"
+
+setup() {
+  # shellcheck source=../../../scripts/lib/merge-queue-audit.sh
+  . "$REPO_ROOT/scripts/lib/merge-queue-audit.sh"
+}
+
+# yaml <text> -> the workflow as compact JSON, the form the audit feeds the helpers.
+yaml() { printf '%s\n' "$1" | yq -o=json -I=0 '.'; }
+
+RSC_STRICT='{"type":"required_status_checks","ruleset_id":1,"parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"SonarCloud"},{"context":"CodeQL"}]}}'
+RSC_LOOSE='{"type":"required_status_checks","ruleset_id":2,"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"duplicate-decl-gate"},{"context":"CodeQL"}]}}'
+MQ_RULE='{"type":"merge_queue","ruleset_id":9,"parameters":{"merge_method":"SQUASH","grouping_strategy":"ALLGREEN","min_entries_to_merge":1,"min_entries_to_merge_wait_minutes":0,"max_entries_to_merge":5,"max_entries_to_build":5,"check_response_timeout_minutes":60}}'
+
+# --- mq_branch_facts --------------------------------------------------------
+
+@test "branch facts: a merge_queue rule means a queue; contexts pooled and unique" {
+  run mq_branch_facts "[$RSC_STRICT,$RSC_LOOSE,$MQ_RULE]"
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .queue <<< "$output")" = "true" ]
+  [ "$(jq -c .contexts <<< "$output")" = '["CodeQL","SonarCloud","duplicate-decl-gate"]' ]
+  [ "$(jq -r '.queue_rules[0].ruleset_id' <<< "$output")" = "9" ]
+}
+
+@test "branch facts: strict is on when any required_status_checks rule is strict" {
+  run mq_branch_facts "[$RSC_LOOSE,$RSC_STRICT]"
+  [ "$(jq -r .strict <<< "$output")" = "true" ]
+  [ "$(jq -r .queue <<< "$output")" = "false" ]
+}
+
+@test "branch facts: strict is off when every required_status_checks rule is loose" {
+  run mq_branch_facts "[$RSC_LOOSE]"
+  [ "$(jq -r .strict <<< "$output")" = "false" ]
+}
+
+@test "branch facts: no required_status_checks rule -> strict none" {
+  run mq_branch_facts '[{"type":"deletion"}]'
+  [ "$(jq -r .strict <<< "$output")" = "none" ]
+  [ "$(jq -c .contexts <<< "$output")" = "[]" ]
+}
+
+@test "branch facts: a non-array input fails" {
+  run mq_branch_facts '{"message":"Not Found"}'
+  [ "$status" -ne 0 ]
+}
+
+# --- mq_repo_targeted -------------------------------------------------------
+
+@test "targeted: a repo named in include" {
+  run mq_repo_targeted '{"conditions":{"repository_name":{"include":[".github-private"],"exclude":[]}}}' .github-private
+  [ "$status" -eq 0 ]
+}
+
+@test "targeted: a repo not named in include" {
+  run mq_repo_targeted '{"conditions":{"repository_name":{"include":[".github-private"],"exclude":[]}}}' .github
+  [ "$status" -eq 1 ]
+}
+
+@test "targeted: ~ALL minus an exclude" {
+  local c='{"conditions":{"repository_name":{"include":["~ALL"],"exclude":["broodly"]}}}'
+  run mq_repo_targeted "$c" markets
+  [ "$status" -eq 0 ]
+  run mq_repo_targeted "$c" broodly
+  [ "$status" -eq 1 ]
+}
+
+@test "targeted: a glob pattern matches as fnmatch" {
+  local c='{"conditions":{"repository_name":{"include":["bmad-*"]}}}'
+  run mq_repo_targeted "$c" bmad-bgreat-suite
+  [ "$status" -eq 0 ]
+  run mq_repo_targeted "$c" xbmad-x
+  [ "$status" -eq 1 ]
+  run mq_repo_targeted '{"conditions":{"repository_name":{"include":[".github"]}}}' xgithub
+  [ "$status" -eq 1 ]
+}
+
+@test "targeted: no repository_name condition -> undecidable (2)" {
+  run mq_repo_targeted '{"conditions":{"repository_property":{"include":[]}}}' markets
+  [ "$status" -eq 2 ]
+}
+
+# --- mq_workflow_facts ------------------------------------------------------
+
+@test "workflow facts: merge_group in the on: map" {
+  run mq_workflow_facts "$(yaml $'on:\n  pull_request:\n  merge_group:\njobs:\n  scan:\n    name: SonarCloud\n    runs-on: x')" main
+  [ "$status" -eq 0 ]
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"SonarCloud","reusable":false}]' ]
+}
+
+@test "workflow facts: on as a string or a list" {
+  run mq_workflow_facts "$(yaml 'on: merge_group')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml 'on: [push, pull_request]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+}
+
+@test "workflow facts: job name falls back to the id; a uses: job is a reusable caller" {
+  run mq_workflow_facts "$(yaml $'on: pull_request\njobs:\n  agent-shield:\n    uses: combsmith/.github/.github/workflows/agent-shield-reusable.yml@stable')" main
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"agent-shield","reusable":true}]' ]
+}
+
+@test "push on queue: bare push and push with only paths fire on gh-readonly-queue" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    paths: [\"src/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+}
+
+@test "push on queue: branches: [main] or tags only do not fire" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [main]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    tags: [\"v*\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "push on queue: branches: ['**'] fires; ['*'] does not (no slash)" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"*\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "push on queue: a negated pattern after ** stops it" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"**\", \"!gh-readonly-queue/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "push on queue: branches-ignore fires unless it ignores the queue ref" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches-ignore: [\"dependabot/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches-ignore: [\"gh-readonly-queue/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "push on queue: no push trigger" {
+  run mq_workflow_facts "$(yaml $'on:\n  workflow_call:')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+# --- mq_contexts_no_merge_group --------------------------------------------
+
+_wfs() {
+  # file|merge_group|job-name|reusable ...
+  local out='[]' spec f mg n r
+  for spec in "$@"; do
+    IFS='|' read -r f mg n r <<< "$spec"
+    out=$(jq -c --arg f "$f" --argjson mg "$mg" --arg n "$n" --argjson r "$r" \
+      '. + [{file:$f, facts:{merge_group:$mg, push_on_queue:false, jobs:[{name:$n, reusable:$r}]}}]' <<< "$out")
+  done
+  printf '%s' "$out"
+}
+
+@test "contexts: a provider with merge_group -> nothing reported" {
+  run mq_contexts_no_merge_group '["SonarCloud"]' "$(_wfs 'sonarcloud.yml|true|SonarCloud|false')"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "contexts: a provider without merge_group -> context and file" {
+  run mq_contexts_no_merge_group '["SonarCloud"]' "$(_wfs 'sonarcloud.yml|false|SonarCloud|false')"
+  [ "$output" = $'SonarCloud\tsonarcloud.yml\t' ]
+}
+
+@test "contexts: no provider at all -> none" {
+  run mq_contexts_no_merge_group '["CodeQL"]' "$(_wfs 'sonarcloud.yml|true|SonarCloud|false')"
+  [ "$output" = $'CodeQL\t\t' ]
+}
+
+@test "contexts: a reusable caller provides '<job> / <inner>'; a plain job does not" {
+  run mq_contexts_no_merge_group '["agent-shield / AgentShield"]' "$(_wfs 'agent-shield.yml|true|agent-shield|true')"
+  [ -z "$output" ]
+  run mq_contexts_no_merge_group '["agent-shield / AgentShield"]' "$(_wfs 'agent-shield.yml|true|agent-shield|false')"
+  [ "$output" = $'agent-shield / AgentShield\t\t' ]
+}
+
+@test "contexts: a matrix job provides 'name (values)'" {
+  run mq_contexts_no_merge_group '["mutation (all)"]' "$(_wfs 'mutation.yml|false|mutation|false')"
+  [ "$output" = $'mutation (all)\tmutation.yml\t' ]
+}
+
+@test "contexts: one provider with merge_group is enough" {
+  run mq_contexts_no_merge_group '["CodeQL"]' "$(_wfs 'a.yml|false|CodeQL|false' 'codeql.yml|true|CodeQL|false')"
+  [ -z "$output" ]
+}
+
+@test "contexts: an expression in the job name matches as a wildcard" {
+  run mq_contexts_no_merge_group '["test (ubuntu)"]' "$(_wfs 'ci.yml|false|test (${{ matrix.os }})|false')"
+  [ "$output" = $'test (ubuntu)\tci.yml\t' ]
+}
+
+@test "contexts: regex metacharacters in a job name are literal" {
+  run mq_contexts_no_merge_group '["build+test"]' "$(_wfs 'ci.yml|true|build.test|false')"
+  [ "$output" = $'build+test\t\t' ]
+}
+
+@test "contexts: a job name that is only an expression provides nothing (never passes silently)" {
+  run mq_contexts_no_merge_group '["SonarCloud"]' "$(_wfs 'x.yml|true|${{ inputs.name }}|false')"
+  # Third column: the files whose expression-only job names could not be matched.
+  [ "$output" = $'SonarCloud\t\tx.yml' ]
+}

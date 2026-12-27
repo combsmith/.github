@@ -386,6 +386,12 @@ RULESETS_SRC_DIR="${RULESETS_SRC_DIR:-$SCRIPT_DIR/../standards/rulesets}"
 # shellcheck source=lib/required-checks.sh
 . "$SCRIPT_DIR/lib/required-checks.sh"
 
+# Merge-queue audit decisions (merge-queue ADR §7, #1836) — mq_branch_facts,
+# mq_repo_targeted, mq_workflow_facts, mq_contexts_no_merge_group. Pure; the
+# reads are done by check_merge_queue below.
+# shellcheck source=lib/merge-queue-audit.sh
+. "$SCRIPT_DIR/lib/merge-queue-audit.sh"
+
 # AGENTS.md structural linter — the pure, data-driven driver (amdl_lint) and its
 # default rule-set path (AMDL_DEFAULT_RULES). Sourced, not exec'd: agents-md-lint.sh
 # guards its CLI behind a BASH_SOURCE check, so sourcing only defines functions.
@@ -944,6 +950,7 @@ check_rulesets() {
       "Could not list or parse the rulesets that apply to this repo (\`repos/$ORG/$repo/rulesets?includes_parents=true\`), so no ruleset check ran. Treating as unknown, not a pass (fail closed)." \
       "standards/github-settings.md#repository-rulesets"
     check_code_scanning_rule "$repo" "$default_branch"
+    check_merge_queue "$repo" "$default_branch"
     return 0
   fi
 
@@ -971,6 +978,7 @@ check_rulesets() {
   check_ruleset_contents "$repo" "$rulesets_json"
   check_declared_required_checks "$repo" "$rulesets_json" "$default_branch"
   check_code_scanning_rule "$repo" "$default_branch"
+  check_merge_queue "$repo" "$default_branch"
 }
 
 # ---------------------------------------------------------------------------
@@ -1392,6 +1400,213 @@ check_code_scanning_rule() {
         "$CODE_SCANNING_STANDARD_REF"
     fi
   done <<< "$shortfall"
+}
+
+# ---------------------------------------------------------------------------
+# Check: merge queue and strict (merge-queue ADR §7, docs/initiatives/merge-queue-adr.md)
+# ---------------------------------------------------------------------------
+# One read of the rules that apply to the default branch decides whether a queue
+# is live (a merge_queue rule; classic-protection queues are not sanctioned) and
+# whether strict ("require branches to be up to date") is on (any
+# required_status_checks rule strict: the most restrictive wins). Severities the
+# ADR left to the audit were ruled by sf-architect (2026-12-27):
+#
+#   strict-off-without-merge-queue   error    every repo: strict off, no queue
+#   strict-enabled-with-merge-queue  warning  every repo: strict still on where
+#                                             the queue is live (expected between
+#                                             §6.1 steps 2 and 4 only)
+#   merge-queue-rule-missing         warning  merge-queue.json targets the repo,
+#                                             no live rule (the apply is a gated,
+#                                             Maintainer-approved step; raise to
+#                                             error once T1 passes and include widens)
+#   merge-queue-parameter-drift-<p>  error    a live merge_queue parameter differs
+#                                             from merge-queue.json (exact compare)
+#   required-check-no-merge-group-<c>         a live or declared required context no
+#                                    error where the queue is live,
+#                                    warning where only targeted:
+#                                             workflow triggering on merge_group
+#                                             provides (or none provides at all)
+#   unfiltered-push-trigger-<wf>     warning  a push trigger that also fires on the
+#                                             queue's gh-readonly-queue/* branches
+#
+# The last two run only on a repo with a live queue or one merge-queue.json
+# targets. merge-queue.json is absent until it is codified (#1841): then the
+# targeted set is empty and rule-missing / drift skip, while the strict checks
+# still run. A file that is present but unusable fails closed.
+MERGE_QUEUE_STANDARD_REF="docs/initiatives/merge-queue-adr.md#7-compliance-checks"
+MERGE_QUEUE_PROVIDER_REF="standards/ci-standards.md#centralization-tiers"
+
+check_merge_queue() {
+  local repo="$1" default_branch="${2:-main}"
+
+  local rules="" api_ok=0 facts
+  rules=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$default_branch" 2>/dev/null | jq -cs 'add // []' 2>/dev/null) || api_ok=$?
+  if [[ "$api_ok" -ne 0 ]] || ! facts=$(mq_branch_facts "$rules"); then
+    mark_repo_inconclusive "$repo"
+    add_finding "$repo" "rulesets" "merge-queue-rules-unreadable" "error" \
+      "Could not read the rules that apply to \`$default_branch\` (\`GET repos/$ORG/$repo/rules/branches/$default_branch\`), so the merge-queue and strict checks did not run. Treating as unknown, not as \"no queue\" or \"strict off\" (fail closed)." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  local queue strict
+  queue=$(jq -r '.queue' <<< "$facts")
+  strict=$(jq -r '.strict' <<< "$facts")
+
+  if [[ "$strict" = "false" && "$queue" != "true" ]]; then
+    add_finding "$repo" "rulesets" "strict-off-without-merge-queue" "error" \
+      "No required-status-checks ruleset on \`$default_branch\` requires branches to be up to date (\`strict_required_status_checks_policy\` is false on every one) and no merge queue is live, so two pull requests that each passed alone can merge untested together. Restore strict (\`scripts/apply-rulesets.sh --org code-quality\`) or put the repo under the \`merge-queue\` ruleset first (merge-queue ADR §3.2, §6.1)." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  elif [[ "$strict" = "true" && "$queue" = "true" ]]; then
+    add_finding "$repo" "rulesets" "strict-enabled-with-merge-queue" "warning" \
+      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). That is expected only between rollout steps 2 and 4 (merge-queue ADR §6.1); strict comes off fleet-wide in one org apply of \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` once the queue is live on every repo they target." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  fi
+
+  # --- The codified merge-queue ruleset ------------------------------------
+  local codified_file="$RULESETS_SRC_DIR/merge-queue.json" codified="" exp_params="" targeted=false trc=0
+  if [[ ! -f "$codified_file" ]]; then
+    : # Not codified yet: nothing targets the repo (logged once, in main).
+  elif ! codified=$(jq -c . "$codified_file" 2>/dev/null) \
+    || ! exp_params=$(jq -c '[.rules[]? | select(.type == "merge_queue") | .parameters][0] // empty' <<< "$codified" 2>/dev/null) \
+    || [[ -z "$exp_params" ]]; then
+    mark_repo_inconclusive "$repo"
+    add_finding "$repo" "rulesets" "merge-queue-source-invalid" "error" \
+      "Cannot audit the merge queue: the codified source \`standards/rulesets/merge-queue.json\` is unparseable or has no \`merge_queue\` rule parameters. Fail closed." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    codified=""
+  else
+    mq_repo_targeted "$codified" "$repo" || trc=$?
+    case "$trc" in
+      0) targeted=true ;;
+      1) ;;
+      *)
+        mark_repo_inconclusive "$repo"
+        add_finding "$repo" "rulesets" "merge-queue-source-invalid" "error" \
+          "Cannot tell whether \`standards/rulesets/merge-queue.json\` targets this repo: it has no \`conditions.repository_name\`. Fail closed." \
+          "$MERGE_QUEUE_STANDARD_REF"
+        codified="" ;;
+    esac
+  fi
+
+  if [[ "$targeted" = true && "$queue" != "true" ]]; then
+    add_finding "$repo" "rulesets" "merge-queue-rule-missing" "warning" \
+      "\`standards/rulesets/merge-queue.json\` targets this repo, but no \`merge_queue\` rule applies to \`$default_branch\`. Applying it (\`scripts/apply-rulesets.sh --org merge-queue\`) is a separate, Maintainer-approved rollout step (merge-queue ADR §6.1); do not run it without that approval." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  fi
+
+  if [[ -n "$codified" && "$queue" = "true" ]]; then
+    local live drift param expected actual slug
+    while IFS= read -r live; do
+      [[ -z "$live" ]] && continue
+      if ! drift=$(jq -rn --argjson exp "$exp_params" --argjson act "$live" "$RULESET_DRIFT_JQ" 2>/dev/null); then
+        mark_repo_inconclusive "$repo"
+        add_finding "$repo" "rulesets" "merge-queue-parameter-uncomparable" "error" \
+          "Could not compare the live \`merge_queue\` rule on \`$default_branch\` against \`standards/rulesets/merge-queue.json\`. Fail closed." \
+          "$MERGE_QUEUE_STANDARD_REF"
+        continue
+      fi
+      while IFS=$'\t' read -r param expected actual || [[ -n "$param" ]]; do
+        [[ -z "$param" ]] && continue
+        slug=$(printf '%s' "$param" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+        add_finding "$repo" "rulesets" "merge-queue-parameter-drift-$slug" "error" \
+          "The live \`merge_queue\` rule on \`$default_branch\` has drifted on \`$param\` from \`standards/rulesets/merge-queue.json\`: expected \`$expected\`, actual \`$actual\`. Change the JSON first if the value should move (merge-queue ADR §3.1); otherwise converge with \`scripts/apply-rulesets.sh --org merge-queue\`." \
+          "$MERGE_QUEUE_STANDARD_REF"
+      done <<< "$drift"
+    done < <(jq -c '.queue_rules[].parameters' <<< "$facts")
+  fi
+
+  # --- Workflows: merge_group providers and push triggers -------------------
+  [[ "$queue" = "true" || "$targeted" = true ]] || return 0
+  check_merge_queue_workflows "$repo" "$default_branch" "$queue" "$(jq -c '.contexts' <<< "$facts")"
+}
+
+# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json>
+# The required-check-no-merge-group and unfiltered-push-trigger halves of
+# check_merge_queue: read every workflow once, then decide with the pure helpers.
+check_merge_queue_workflows() {
+  local repo="$1" default_branch="$2" queue="$3" contexts="$4"
+  local no_mg_sev="warning"
+  [[ "$queue" = "true" ]] && no_mg_sev="error"
+
+  # Declared contexts (.github/required-checks.json). A 404 declares nothing;
+  # an unreadable or invalid file is reported by check_declared_required_checks,
+  # so here it only holds this check's open issues open.
+  local raw err rc=0 declared
+  err=$(mktemp)
+  raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
+    "repos/$ORG/$repo/contents/$RC_DECLARED_PATH" 2>"$err") || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    grep -q 'HTTP 404' "$err" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+  elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
+    contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")
+  else
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+  fi
+  rm -f "$err"
+
+  local names list_rc=0
+  names=$(list_workflow_files "$repo") || list_rc=$?
+  if [[ "$list_rc" -eq 1 ]]; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not list \`.github/workflows\`, so the merge-queue workflow checks (required checks reporting on \`merge_group\`, push triggers on queue branches) did not run. Fail closed." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  local wfs='[]' wf body json wfacts unread=false
+  while IFS= read -r wf; do
+    [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
+    if ! body=$(gh api -H "Accept: application/vnd.github.raw+json" \
+        "repos/$ORG/$repo/contents/.github/workflows/$wf" 2>/dev/null) \
+      || ! json=$(yq -o=json -I=0 '.' <<< "$body" 2>/dev/null) \
+      || ! wfacts=$(mq_workflow_facts "$json" "$default_branch") || [[ -z "$wfacts" ]]; then
+      warn "Merge queue: could not read or parse .github/workflows/$wf in $repo; its jobs are not counted as providers"
+      mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+      mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+      unread=true
+      continue
+    fi
+    wfs=$(jq -c --arg f "$wf" --argjson x "$wfacts" '. + [{file: $f, facts: $x}]' <<< "$wfs")
+    if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
+      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "unfiltered-push-trigger-$wf" "warning" \
+        "Workflow \`$wf\` has a \`push\` trigger that also fires on the merge queue's \`gh-readonly-queue/$default_branch/*\` branches (no branch filter, or one that matches them), so every queued group runs it twice. Filter it, e.g. \`branches: [$default_branch]\`." \
+        "$MERGE_QUEUE_STANDARD_REF"
+    fi
+  done <<< "$names"
+
+  # A workflow that could not be read or parsed may be the provider (with
+  # merge_group) of any context, so no provider verdict is definite: report none.
+  [[ "$unread" = true ]] && return 0
+
+  local missing
+  if ! missing=$(mq_contexts_no_merge_group "$contexts" "$wfs" 2>/dev/null); then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    warn "Merge queue: could not compare the required contexts of $repo against its workflows"
+    return 0
+  fi
+
+  local line rest context files exprs slug why
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    # Split by hand: with IFS=$'\t' read, an empty middle field collapses
+    # (tab is IFS whitespace) and the third column would land in the second.
+    context=${line%%$'\t'*}; rest=${line#*$'\t'}
+    files=${rest%%$'\t'*}; exprs=${rest#*$'\t'}
+    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+    if [[ -n "$files" ]]; then
+      why="it comes from \`${files//,/\`, \`}\`, which does not trigger on \`merge_group\`. Add a top-level \`merge_group:\` alongside \`pull_request\` (a caller stub's template carries it; reusables need nothing)"
+    elif [[ -n "$exprs" ]]; then
+      why="no workflow job in \`.github/workflows\` has it as a literal name, and \`${exprs//,/\`, \`}\` names a job only by a \`\${{ }}\` expression the audit cannot evaluate. Give that job a literal name (or a literal prefix) so the provider can be verified, and make sure its workflow triggers on \`merge_group\`"
+    else
+      why="no workflow in \`.github/workflows\` provides it (an app-posted context, CodeQL default setup, or a renamed job), so it can never report on a merge group. Provide it from a workflow that triggers on \`merge_group\`, or stop requiring it"
+    fi
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
+      "Required check \`$context\` cannot report on a merge group: $why. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
+      "$MERGE_QUEUE_PROVIDER_REF"
+  done <<< "$missing"
 }
 
 # ---------------------------------------------------------------------------
@@ -4308,6 +4523,10 @@ main() {
       # Fall through: the zero-repo tail still writes summary.md and issue-counts.json.
       info "All repositories in $ORG are excluded (not-served); audit completes with no findings"
     fi
+  fi
+
+  if [[ ! -f "$RULESETS_SRC_DIR/merge-queue.json" ]]; then
+    info "Merge queue: standards/rulesets/merge-queue.json is not codified yet; merge-queue-rule-missing and parameter-drift are skipped (the strict checks still run)"
   fi
 
   local repo_count=0

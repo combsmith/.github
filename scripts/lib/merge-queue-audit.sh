@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# merge-queue-audit.sh — pure decision helpers for the merge-queue compliance
+# checks in scripts/compliance-audit.sh (merge-queue ADR §7,
+# docs/initiatives/merge-queue-adr.md, #1836). Sourced, never executed.
+#
+# Every function takes JSON in and prints a result; none calls the API, so the
+# audit does the reads and these decide. Tested by
+# test/scripts/compliance-audit/merge-queue-helpers.bats.
+#
+#   mq_branch_facts <rules_json>
+#       <rules_json> is GET repos/{o}/{r}/rules/branches/{branch} (a flat array).
+#       Prints {queue, queue_rules, strict, contexts}:
+#         queue        true when a merge_queue rule applies (the audit's queue
+#                      detection; classic-protection queues are not sanctioned)
+#         queue_rules  [{ruleset_id, parameters}] per live merge_queue rule
+#         strict       "true" when any required_status_checks rule is strict (the
+#                      most restrictive wins), "false" when none is, "none" when
+#                      no required_status_checks rule applies
+#         contexts     the required contexts, unique and sorted
+#       Fails (non-zero) when the input is not an array.
+#
+#   mq_repo_targeted <ruleset_json> <repo>
+#       0 when the ruleset's conditions.repository_name include matches <repo>
+#       (fnmatch: `*`, `?`, and `~ALL`) and no exclude does; 1 when it does not;
+#       2 when the ruleset has no repository_name condition (undecidable here).
+#
+#   mq_workflow_facts <workflow_json> <default_branch>
+#       <workflow_json> is one workflow file as JSON (yq -o=json). Prints
+#       {merge_group, push_on_queue, jobs}:
+#         merge_group    the top-level on: carries merge_group
+#         push_on_queue  a push trigger fires on the queue's
+#                        gh-readonly-queue/<default>/pr-* branches: no branch or
+#                        tag filter, a branches list a queue ref matches (last
+#                        match wins, `!` negates), or a branches-ignore that
+#                        does not ignore it
+#         jobs           [{name, reusable}] with name = `name:` or the job id,
+#                        reusable = the job is a `uses:` caller
+#
+#   mq_contexts_no_merge_group <contexts_json> <workflows_json>
+#       <workflows_json> is [{file, facts}] (facts from mq_workflow_facts).
+#       Prints one TSV line per context that no merge_group workflow provides:
+#       <context>\t<comma-joined provider files>\t<expression-named files>: the
+#       provider files are empty when no workflow provides the context at all,
+#       and then the third column lists the files with a job named only by an
+#       expression (unmatchable, so possibly the real provider). A job provides a context equal to
+#       its name, its name plus " (<matrix values>)", or, for a reusable caller,
+#       its name plus " / <inner job>". A `${{ }}` expression in a job name
+#       matches any text; a name with no literal text before its first
+#       expression provides nothing, so it can never pass a check silently.
+
+# shellcheck disable=SC2016  # jq program text throughout
+
+# A sample queue branch: GitHub names them gh-readonly-queue/<base>/pr-<n>-<sha>.
+MQ_QUEUE_REF_SAMPLE_SUFFIX="pr-1-0123456789abcdef0123456789abcdef01234567"
+
+mq_branch_facts() {
+  jq -ce '
+    if type != "array" then error("not an array") else . end
+    | [ .[] | select(.type == "required_status_checks") ] as $rsc
+    | {
+        queue: any(.[]; .type == "merge_queue"),
+        queue_rules: [ .[] | select(.type == "merge_queue")
+                       | {ruleset_id: (.ruleset_id // null), parameters: (.parameters // {})} ],
+        strict: (if ($rsc | length) == 0 then "none"
+                 elif any($rsc[]; .parameters.strict_required_status_checks_policy == true) then "true"
+                 else "false" end),
+        contexts: ([ $rsc[] | .parameters.required_status_checks[]? | .context // empty ] | unique)
+      }' <<< "$1" 2>/dev/null
+}
+
+mq_repo_targeted() {
+  local rs="$1" repo="$2" verdict
+  verdict=$(jq -r --arg r "$repo" '
+    def re: gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; ".*") | gsub("\\?"; ".")
+            | "^" + . + "$";
+    def m($r): . as $p | ($p == "~ALL") or ($r | test($p | re));
+    (.conditions.repository_name // null) as $c
+    | if $c == null then "undecidable"
+      elif ((($c.include // []) | any(m($r))) and ((($c.exclude // []) | any(m($r))) | not)) then "yes"
+      else "no" end' <<< "$rs" 2>/dev/null) || return 2
+  case "$verdict" in
+    yes) return 0 ;;
+    no) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+mq_workflow_facts() {
+  local wf="$1" db="${2:-main}"
+  jq -c --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
+    # GitHub filter patterns: `**` crosses `/`, `*` does not; the rest literal.
+    def fre: gsub("(?<c>[.+?^$(){}|\\[\\]\\\\])"; "\\\(.c)")
+             | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*")
+             | "^" + . + "$";
+    def listed: if type == "array" then . elif type == "string" then [.] else [] end;
+    # branches: evaluated in order, the last matching pattern wins (`!` negates).
+    def branches_fire($pats):
+      reduce ($pats | listed)[] as $p (false;
+        if ($p | startswith("!")) then (if ($q | test($p[1:] | fre)) then false else . end)
+        elif ($q | test($p | fre)) then true else . end);
+    def triggers:
+      (.on // {}) | if type == "string" then {(.): null}
+                    elif type == "array" then (map({(tostring): null}) | add // {})
+                    elif type == "object" then . else {} end;
+    triggers as $t
+    | ($t | has("push")) as $has_push
+    | ($t.push // {} | if type == "object" then . else {} end) as $p
+    | {
+        merge_group: ($t | has("merge_group")),
+        push_on_queue: (
+          if ($has_push | not) then false
+          elif ($p | has("branches")) then branches_fire($p.branches)
+          elif ($p | has("branches-ignore")) then
+            ((($p["branches-ignore"] | listed) | any(. as $i | $q | test($i | fre))) | not)
+          elif ($p | has("tags")) or ($p | has("tags-ignore")) then false
+          else true end),
+        jobs: [ (.jobs // {}) | to_entries[]
+                | {name: ((.value.name // .key) | tostring), reusable: (.value.uses != null)} ]
+      }' <<< "$wf" 2>/dev/null
+}
+
+mq_contexts_no_merge_group() {
+  jq -rn --argjson ctx "$1" --argjson wfs "$2" '
+    def esc: gsub("(?<c>[.+*?^$(){}|\\[\\]\\\\])"; "\\\(.c)");
+    # The job name as a regex: literal text, each ${{ }} expression as `.*`.
+    # null when the name has no literal text before its first expression.
+    def name_re:
+      if test("^\\s*\\$\\{\\{") then null
+      else [ splits("\\$\\{\\{[^}]*\\}\\}") | esc ] | join(".*") end;
+    def provides($c):
+      (.reusable // false) as $r
+      | (.name | name_re) as $n
+      | if $n == null then false
+        else ($c | test("^" + $n + "( \\(.*\\))?$"))
+          or ($r and ($c | test("^" + $n + " / .+$")))
+        end;
+    $ctx[] as $c
+    | [ $wfs[] | select(any(.facts.jobs[]?; provides($c))) ] as $prov
+    | select(any($prov[]; .facts.merge_group) | not)
+    | [ $wfs[] | select(any(.facts.jobs[]?; (.name | name_re) == null)) | .file ] as $expr
+    | [ $c, ([ $prov[].file ] | join(",")), (if ($prov | length) == 0 then $expr | join(",") else "" end) ]
+    | @tsv'
+}
