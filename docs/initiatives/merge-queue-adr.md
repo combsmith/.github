@@ -198,6 +198,15 @@ Changes:
   sweep (as dev-lead-retry does) and again at enqueue time. A new comment still fires
   `pull_request_review_comment`, but an "Unresolve conversation" click fires nothing, so
   the sweep is what catches it and what re-enqueues after a resolve.
+- **Closing the gap between a reopen and the next sweep.** A sweep alone leaves a window:
+  a thread reopened after the enqueue can still merge before the sweep sees it. So the
+  queue needs a merge-time control as well: a required check that triggers on
+  `merge_group`, reads the unresolved-thread count of the entry's PR through GraphQL
+  (`reviewThreads`), and fails the group when it is above zero. A failed group ejects the
+  PR (§6.2, T5), so a thread reopened before the group's check runs stops the merge. The
+  check is one of the §3.3 required contexts and must be in place before the fleet
+  widening (step 3 of §6.1). A reopen in the seconds after that check passes remains and
+  is accepted, since the queue's merge follows the group's check directly.
 - The header of `.github` `test/workflows/auto-rebase/approval-survival.bats` models
   `dismiss_stale_reviews_on_push: false`. The live value is `true`
   (`standards/rulesets/pr-quality.json`). Correct the header with the pr-review change.
