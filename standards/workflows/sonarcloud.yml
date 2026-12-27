@@ -14,7 +14,7 @@
 #          SONAR_BOOTSTRAP says
 #        • SONAR_BOOTSTRAP repo variable = "true" → green no-op for same-repo
 #          runs (explicit bootstrap; delete the variable once onboarded)
-#        • same-repo run (push, same-repo PR) → green no-op with a warning: the
+#        • same-repo run (push, same-repo PR, merge queue) → green no-op with a warning: the
 #          repo has no token yet, so a fresh repo is not blocked on day 0
 #
 # CONVENTIONS (enforced by the standard):
@@ -23,7 +23,9 @@
 #     required check must report on the merge queue's gh-readonly-queue/* ref,
 #     or the queue never merges); checkout with fetch-depth: 0
 #   • on merge_group the scan passes sonar.branch.name from
-#     merge_group.base_ref, so a queued PR is not recorded as a new branch
+#     merge_group.base_ref, so a queued PR is not recorded as a new branch;
+#     the queue candidate is analysed as that base branch, so an entry the
+#     queue later ejects shows on it until the next push run
 #   • SONAR_TOKEN is scoped to the gate and scan steps ONLY — never job- or
 #     workflow-level `env:`. A step that builds or tests the checked-out code
 #     must not see it; generate coverage in a separate job without secrets and

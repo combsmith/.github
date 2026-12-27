@@ -960,6 +960,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:  # the required check must report on the merge queue's ref
 
 jobs:
   sonarcloud:
@@ -974,6 +975,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # On merge_group, name the base branch so a queued PR is not recorded as
+      # a new SonarCloud branch. Empty on push and pull_request.
+      - name: Resolve Sonar branch name
+        id: branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: ...  # see standards/workflows/sonarcloud.yml
       # Token gate: outputs present=true|false; fails a fork PR that has no
       # token, whatever vars.SONAR_BOOTSTRAP says. Full script:
       # standards/workflows/sonarcloud.yml (the canonical copy).
@@ -992,20 +1001,30 @@ jobs:
       - name: SonarCloud Scan
         id: sonar
         if: steps.token.outputs.present == 'true'
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
-          args: ${{ github.event_name == 'pull_request' && '-Dsonar.qualitygate.wait=true' || '' }}
+          args: >-
+            ${{ steps.branch.outputs.name != '' &&
+            format('-Dsonar.branch.name={0}', steps.branch.outputs.name)
+            || '' }}
+            ${{ github.event_name == 'pull_request' &&
+            '-Dsonar.qualitygate.wait=true' || '' }}
         continue-on-error: true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: SonarCloud Scan (retry)
         id: sonar_retry
         if: steps.token.outputs.present == 'true' && steps.sonar.outcome == 'failure' && hashFiles('.scannerwork/report-task.txt') == ''
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
-          args: ${{ github.event_name == 'pull_request' && '-Dsonar.qualitygate.wait=true' || '' }}
+          args: >-
+            ${{ steps.branch.outputs.name != '' &&
+            format('-Dsonar.branch.name={0}', steps.branch.outputs.name)
+            || '' }}
+            ${{ github.event_name == 'pull_request' &&
+            '-Dsonar.qualitygate.wait=true' || '' }}
       - name: Fail on SonarCloud quality gate
         if: steps.token.outputs.present == 'true' && steps.sonar.outcome == 'failure' && steps.sonar_retry.outcome == 'skipped'
         run: exit 1

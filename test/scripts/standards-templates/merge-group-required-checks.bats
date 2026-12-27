@@ -45,6 +45,9 @@ REQUIRED_CHECK_STUBS=(
 RULESETS_DIR="${REPO_ROOT}/standards/rulesets"
 # The org rulesets that require checks across the fleet (not only the meta-repos).
 FLEET_RULESETS=(code-quality.json code-quality-codeql-reusable.json)
+# Rulesets that require checks only on the meta-repos, whose own workflows are
+# guarded by test/workflows/required-checks/merge-group.bats instead.
+META_REPO_RULESETS=(duplicate-decl-gate.json)
 
 # required-check context | template that provides it
 TEMPLATE_PROVIDERS=(
@@ -147,27 +150,89 @@ job_header_lines() {
   done
 }
 
+# Fails (no output) when a listed ruleset is missing or unreadable, so a renamed
+# file cannot silently drop its contexts from the check.
 fleet_required_contexts() {
-  local f files=()
-  for f in "${FLEET_RULESETS[@]}"; do files+=("${RULESETS_DIR}/${f}"); done
-  jq -r '.rules[]? | select(.type == "required_status_checks")
-         | .parameters.required_status_checks[].context' "${files[@]}" | sort -u
+  local f files=() out
+  for f in "${FLEET_RULESETS[@]}"; do
+    [ -f "${RULESETS_DIR}/${f}" ] || { echo "fleet ruleset missing: ${f}" >&2; return 1; }
+    files+=("${RULESETS_DIR}/${f}")
+  done
+  out="$(jq -r '.rules[]? | select(.type == "required_status_checks")
+         | .parameters.required_status_checks[].context' "${files[@]}")" || return 1
+  sort -u <<< "$out"
+}
+
+@test "every ruleset that requires checks is classed as fleet or meta-repo" {
+  # A new ruleset with required contexts must be added to FLEET_RULESETS (so its
+  # contexts need a template) or to META_REPO_RULESETS, never neither.
+  local unclassed=() f base listed n l
+  for f in "${RULESETS_DIR}"/*.json; do
+    base="$(basename "$f")"
+    n="$(jq '[.rules[]? | select(.type == "required_status_checks")
+              | .parameters.required_status_checks[]] | length' "$f")"
+    [ "$n" -gt 0 ] || continue
+    listed=0
+    for l in "${FLEET_RULESETS[@]}" "${META_REPO_RULESETS[@]}"; do
+      [ "$l" = "$base" ] && listed=1
+    done
+    [ "$listed" -eq 1 ] || unclassed+=("$base")
+  done
+  if [ "${#unclassed[@]}" -ne 0 ]; then
+    printf 'ruleset with required checks in neither list -> %s\n' "${unclassed[@]}"
+    return 1
+  fi
+  # A meta-repo ruleset must really be scoped to the meta-repos.
+  for base in "${META_REPO_RULESETS[@]}"; do
+    jq -e '.conditions.repository_name.include
+           | length > 0 and all(. == ".github" or . == ".github-private")' \
+      "${RULESETS_DIR}/${base}" >/dev/null \
+      || { echo "${base} is listed as meta-repo-only but targets other repos"; return 1; }
+  done
 }
 
 @test "every context the fleet rulesets require has a template or a recorded exception" {
-  local missing=() ctx entry found
+  local missing=() ctx entry found contexts
+  contexts="$(fleet_required_contexts)" || { echo "cannot read the fleet rulesets"; return 1; }
   while IFS= read -r ctx; do
     found=0
     for entry in "${TEMPLATE_PROVIDERS[@]}" "${NO_TEMPLATE[@]}"; do
       [ "${entry%%|*}" = "$ctx" ] && found=1
     done
     [ "$found" -eq 1 ] || missing+=("$ctx")
-  done < <(fleet_required_contexts)
+  done <<< "$contexts"
   if [ "${#missing[@]}" -ne 0 ]; then
     printf 'fleet required context with no template -> %s\n' "${missing[@]}"
     return 1
   fi
-  [ "$(fleet_required_contexts | wc -l)" -ge 5 ] || { echo "expected >=5 fleet contexts"; return 1; }
+  [ "$(wc -l <<< "$contexts")" -ge 5 ] || { echo "expected >=5 fleet contexts"; return 1; }
+}
+
+@test "fleet_required_contexts fails when a fleet ruleset is missing" {
+  FLEET_RULESETS=(code-quality.json no-such-ruleset.json) run fleet_required_contexts
+  [ "$status" -ne 0 ]
+}
+
+@test "the merge_group trigger in a required-check template carries no filter" {
+  # A filtered trigger can skip the workflow for some queue entries, which leaves
+  # the required check unreported for exactly those entries.
+  local violations=() entry wf f
+  for entry in "${REQUIRED_CHECK_STUBS[@]}"; do
+    wf="${entry%%:*}"; f="${WF_DIR}/${wf}"
+    [ -f "$f" ] || continue
+    if awk '
+      /^  merge_group:[[:space:]]*$/ { seen = 1; next }
+      seen && /^[[:space:]]*(#.*)?$/  { next }
+      seen { if ($0 ~ /^    [^[:space:]]/) bad = 1; seen = 0 }
+      END { exit bad ? 0 : 1 }
+    ' "$f"; then
+      violations+=("${wf}: merge_group has nested keys")
+    fi
+  done
+  if [ "${#violations[@]}" -ne 0 ]; then
+    printf 'filtered merge_group trigger -> %s\n' "${violations[@]}"
+    return 1
+  fi
 }
 
 @test "every template provider is a guarded required-check stub" {
