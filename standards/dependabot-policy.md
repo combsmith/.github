@@ -308,9 +308,12 @@ they do not test the change, unless the rulesets require them. A Dependabot PR h
 Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README.md).
 
 **Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
-§4.3, 2026-12-27).** This workflow is built on `strict: true`. From the strict flip (ADR
-§6.1, step 4) a merge queue tests each PR against the latest `main`, so a behind
-Dependabot PR no longer needs updating to merge:
+§4.3, 2026-12-27).** This workflow is built on `strict: true`. On a base branch that requires a merge
+queue (the `merge-queue` ruleset is live there, from ADR §6.1 step 2 on the ring-0 repo
+and later steps elsewhere, whether or not strict is still on) a merge queue tests each
+PR against the latest `main`, so a behind Dependabot PR no longer needs updating to merge.
+The `merge-queue` ruleset gives the App no bypass, so a direct `PUT .../merge` is refused
+there:
 
 - `dependabot-automerge.yml` (`--auto`) enqueues the PR unchanged.
 - `dependabot-rebase.yml` is routed through the queue: the `merge-queue` ruleset gives
@@ -320,7 +323,7 @@ Dependabot PR no longer needs updating to merge:
 - If ring-0 trial T3 (ADR §6.2) shows the App cannot use the queue, the App keeps its
   bypass and its own lane, and the ADR records why.
 
-Until the flip, this section stands as written.
+On a base branch with no queue, this section stands as written.
 
 ### Caller Stub Format
 

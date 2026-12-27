@@ -188,7 +188,11 @@ Changes:
   needed" block, lines 790–830) calls `update-branch` after approving a `BEHIND` PR.
   Skip that when the base branch requires a queue.
 - Reviews and threads are checked only at the enqueue (decision 0089, #2174), so a
-  withdrawn approval must dequeue the PR, as #2174 does.
+  withdrawn approval must dequeue the PR, as #2174 does. The same goes for a review
+  thread opened or reopened while the PR is queued: pr-review must dequeue it, so the
+  "all threads resolved before merge" requirement
+  ([`ci-quality-gates.md`](../agents/ci-quality-gates.md)) holds after admission too. The
+  PR is re-enqueued once the thread is resolved.
 - The header of `.github` `test/workflows/auto-rebase/approval-survival.bats` models
   `dismiss_stale_reviews_on_push: false`. The live value is `true`
   (`standards/rulesets/pr-quality.json`). Correct the header with the pr-review change.
@@ -201,7 +205,12 @@ Changes:
   Under a queue it is routed through the queue: no App bypass on `merge-queue`, no
   `update-branch`, enqueue instead. Its "strict false" direct-merge fallback changes in
   the same release.
-- **If T3 fails**, keep the App's bypass and its own lane, and record why here.
+- **If T3 fails**, keep the App's bypass and its own lane, and record why here. That
+  direct-merge lane must not pass through the strict flip (step 4 of §6.1) unless an
+  equivalent tested-merge gate protects it: today's gate checks the PR head, not its
+  combination with current `main`
+  (`.github/scripts/dependabot/lib/gh-io.sh`), so with strict off two individually
+  green changes could merge untested together.
 
 ### 4.4 auto-rebase
 
@@ -216,10 +225,14 @@ Changes:
   (`GET repos/{owner}/{repo}/rules/branches/{branch}`) carry a `merge_queue` rule, **or**
   the PR's GraphQL `isMergeQueueEnabled` is `true` (which also covers a
   classic-protection queue and an unreadable rules call). Either source alone is enough.
-  When neither can say, there is no evidence of a queue and the pre-queue fail-safe
-  stands. The gate consults this signal only on the two unreadable paths above; with
-  strict readable it changes nothing. The same rule decides "under a queue" for
-  `dependabot-rebase` (§4.3) and pr-review (§4.2).
+  The pre-queue fail-safe (update "as before") stands only when a read **confirms** that
+  no queue is required. When neither source can say, the queue state is **unknown**: the
+  gate skips the update and warns, because an update commit to a PR in a live queue
+  withdraws its approval. The gate consults this signal on the two unreadable paths above
+  **and** on the clean-behind path while strict is still `true`: the queue goes live at
+  step 2, before the flip, and a clean behind PR on a queued branch must not be updated
+  then either. A conflicting PR is still attempted, so the conflict notice fires. The same rule decides
+  "under a queue" for `dependabot-rebase` (§4.3) and pr-review (§4.2).
 
 ---
 
@@ -248,7 +261,11 @@ therefore unverified, and is T1.
 3. **`.github`, then the other rings,** by widening `include`. A repo joins only once
    every check it requires reports on `merge_group` (§3.3).
 4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
-   queue is live on every repo they target.
+   queue is live on every repo they target. The org apply does not touch the repo-level
+   `repo-required-checks` ruleset, which copies strict from `code-quality` when the
+   per-repository applier runs (`scripts/apply-rulesets.sh`). Run that applier on every
+   repo with declared checks after the org apply, and verify that each live
+   `repo-required-checks` ruleset has strict `false`.
 
 ### 6.2 Trials (ring 0)
 
