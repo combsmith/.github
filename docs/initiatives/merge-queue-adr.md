@@ -3,8 +3,9 @@
 - **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
-  trials T1–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
-  each trial passes and its result is appended here.
+  trials T2–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
+  each of them passes and its result is appended here. T1 failed; its question (can
+  the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5).
 - **Date:** 2026-12-27
 - **Update 2026-12-27 (T1 failed):** the org rulesets API rejects a `merge_queue` rule
   on Team (§6.2). The queue is delivered as a **per-repo** ruleset instead, created
@@ -97,7 +98,7 @@ does nothing for real pushes to a PR (§9).
 6. **Status "Recommended".** [ADR-0000](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0000-adr-process.md)
    in `.github-private` allows `proposed` / `accepted` / `superseded-by-NNNN`, and the
    other `.github` initiatives use "Proposed". The maintainer asked for
-   "Recommended": it is the pattern's standing, and the T1–T5 trials are the
+   "Recommended": it is the pattern's standing, and the T2–T5 trials (T1 failed, §5) are the
    preconditions for fleet rollout.
 
 No record is superseded. The records amended are listed in §10.
@@ -433,7 +434,7 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
 | [`docs/initiatives/pull-request-limits-adr.md`](pull-request-limits-adr.md) | Dated update to the strict premise of §1, §4 and §9 |
 | [`standards/pr-limits.md` §1](../../standards/pr-limits.md#1-what-is-limited) | Same |
 | [`standards/dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow) | Behaviour under a queue |
-| [org-rulesets ADR](org-rulesets-adr.md) §4, §5.2 | Dated update (2026-12-27): `merge_queue` is repo-level only on Team (T1) |
+| [org-rulesets ADR](org-rulesets-adr.md) §2, §4, §5.2 | Dated update (2026-12-27): `merge_queue` is repo-level only on Team (T1) |
 | [`standards/github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets) | Dated update (2026-12-27): `merge-queue` leaves the org-ruleset table and joins the repo-level rulesets the applier manages |
 | [`standards/rulesets/README.md`](../../standards/rulesets/README.md) | Same: `merge-queue` is applied with `--repo`, and `--org` refuses it |
 

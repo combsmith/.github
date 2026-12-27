@@ -1550,7 +1550,7 @@ _sibling_setup() {
   # while the audit (mq_repo_targeted) also honours patterns and exclude. A literal
   # list keeps the two in agreement (merge-queue ADR §3.1, §5).
   jq -e '.conditions.repository_name
-    | (.include | length > 0 and all(type == "string" and test("^[A-Za-z0-9._-]+$") and . != "~ALL"))
+    | (.include | length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$") and . != "~ALL"))
       and ((.exclude // []) == [])' "$RULESETS_DIR/merge-queue.json" >/dev/null
 }
 
@@ -1653,6 +1653,18 @@ _mq_copy() {
   export RULESETS_LIST='[]'
   _mq_copy
   RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --org MQ
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org: a merge_queue copy with a non-string name is still refused" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  _mq_copy
+  jq '.name = 7' "$MQ_DIR/MQ.json" > "$MQ_DIR/odd.json"
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --org odd
   rm -rf "$MQ_DIR"
   [ "$status" -eq 2 ]
   [[ "$output" == *"repo-level only"* ]]

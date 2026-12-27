@@ -480,7 +480,7 @@ ecosystems in each check.
 > the merge queue replaces "require branches to be up to date". `strict` stays `true`
 > until the queue is live on every repo `code-quality`, `code-quality-codeql-reusable`
 > and `duplicate-decl-gate` target. It then goes to `false` in all three in one org
-> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T1–T5 (ADR §6.2).
+> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T2–T5 (ADR §6.2); T1 failed, so the queue is applied per repo.
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 

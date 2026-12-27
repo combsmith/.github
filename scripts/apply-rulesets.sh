@@ -101,8 +101,9 @@ DRY_RUN="${DRY_RUN:-false}"
 readonly FLEET_RULESETS=(code-quality pr-quality)
 # REPO_LEVEL_ONLY — rulesets applied one repo at a time, never at the org. On Team
 # the org rulesets API rejects a merge_queue rule (422 "Invalid property /rules/0",
-# merge-queue ADR §6.2 T1, 2026-12-27), so `--org` refuses merge-queue (named or
-# not), and it is delivered as `--repo <owner/repo> merge-queue`. Its file's
+# merge-queue ADR §6.2 T1, 2026-12-27), so a bare `--org` skips merge-queue,
+# `--org merge-queue` refuses it, and it is delivered as
+# `--repo <owner/repo> merge-queue`. Its file's
 # repository_name.include is the ring list: the repo modes strip repository_name,
 # so --all refuses it and --repo writes it only to a repo the include names
 # (explicit_only_repo_allowed). Each apply, and each widening of the include, is a
@@ -950,9 +951,9 @@ is_repo_level_only() {
   for elem in "${REPO_LEVEL_ONLY[@]}"; do
     [[ "$n" = "$elem" ]] && return 0
   done
-  jq -e --arg l "${REPO_LEVEL_ONLY[*]}" '(.name // "" | ascii_downcase) as $n
-    | ($l | split(" ") | index($n)) != null
-      or any(.rules[]?; .type == "merge_queue")' "$f" >/dev/null 2>&1
+  jq -e --arg l "${REPO_LEVEL_ONLY[*]}" 'any(.rules[]?; .type == "merge_queue")
+      or ((.name // "" | tostring | ascii_downcase) as $n
+          | ($l | split(" ") | index($n)) != null)' "$f" >/dev/null 2>&1
 }
 
 # explicit_only_repo_allowed <owner/repo> <file>... — a repo mode strips
