@@ -35,6 +35,7 @@ setup() {
   chmod +x "$MOCK_BIN/sleep"
   printf 'NONE' > "$TEST_TMP/declared"
   printf 'OK' > "$TEST_TMP/wflist"
+  printf '%s' '{"total_count":0,"workflows":[]}' > "$TEST_TMP/wfstate"
 }
 
 teardown() { rm -rf "$TEST_TMP"; }
@@ -71,6 +72,9 @@ case "\$path" in
     [ "\$d" = "NONE" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     [ "\$d" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     printf '%s' "\$d" ;;
+  */actions/workflows*)
+    [ "\$(cat "$TEST_TMP/wfstate")" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    cat "$TEST_TMP/wfstate" | emit ;;
   */contents/.github/workflows)
     [ "\$(cat "$TEST_TMP/wflist")" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     ls "$TEST_TMP/wf" | jq -Rn '[inputs | {name: .}]' | emit ;;
@@ -422,4 +426,27 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks += [{"context":"ext","integration_id":4242}]' > "$TEST_TMP/r.json"
   run _run "$(cat "$TEST_TMP/r.json")"
   [ "$(checks "$output")" = "merge-queue-workflows-unreadable required-check-no-merge-group-ext" ]
+}
+
+@test "a provider workflow disabled in Actions does not count; its push trigger is not reported" {
+  workflow sonarcloud.yml $'on:\n  push:\n  pull_request:\n  merge_group:\njobs:\n  s:\n    name: SonarCloud\n    runs-on: x'
+  printf '%s' '{"total_count":1,"workflows":[{"path":".github/workflows/sonarcloud.yml","state":"disabled_manually"}]}' > "$TEST_TMP/wfstate"
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+  [[ "$(detail "$output" required-check-no-merge-group-sonarcloud)" == *'`sonarcloud.yml`'*"disabled"* ]]
+}
+
+@test "an active provider is unaffected by the workflow-state read" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' '{"total_count":1,"workflows":[{"path":".github/workflows/sonarcloud.yml","state":"active"}]}' > "$TEST_TMP/wfstate"
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "unreadable workflow states -> fail-closed error, provider check held open" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf 'FAIL' > "$TEST_TMP/wfstate"
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
 }

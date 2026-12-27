@@ -1586,6 +1586,20 @@ check_merge_queue_workflows() {
     return 0
   fi
 
+  # A workflow disabled in Actions never runs, so it provides nothing on a
+  # merge group (its callees are read by path and run whatever their own
+  # state). Unreadable states leave every provider verdict open: fail closed.
+  local disabled
+  if ! disabled=$(gh api --paginate "repos/$ORG/$repo/actions/workflows?per_page=100" \
+      --jq '.workflows[] | select(.state != "active") | .path' 2>/dev/null); then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not read the Actions workflow states, so whether each required check's provider workflow is enabled could not be decided. Fail closed: re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
   local wfs='[]' wf body json wfacts unread="" entry callee ujob via
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
@@ -1598,6 +1612,10 @@ check_merge_queue_workflows() {
       || ! entry=$(jq -c --arg f "$wf" --argjson x "$wfacts" '[{file: $f, facts: $x}]' 2>/dev/null <<< 'null'); then
       unread+="${unread:+, }\`$wf\`"
       continue
+    fi
+    if grep -qxF ".github/workflows/$wf" <<< "$disabled"; then
+      wfacts=$(jq -c '.merge_group = false | .push_on_queue = false | .disabled = true' <<< "$wfacts")
+      entry=$(jq -c --argjson x "$wfacts" '.[0].facts = $x' <<< "$entry")
     fi
     # An unresolved callee may define any inner job, so a required context
     # under its caller's prefix is undecided (like an unreadable workflow):
@@ -1652,7 +1670,13 @@ check_merge_queue_workflows() {
     context=${line%%$'\t'*}; rest=${line#*$'\t'}
     files=${rest%%$'\t'*}; exprs=${rest#*$'\t'}
     slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
-    if [[ -n "$files" ]]; then
+    local dis="" pf
+    for pf in ${files//,/ }; do
+      grep -qxF ".github/workflows/$pf" <<< "$disabled" && dis+="${dis:+, }\`$pf\`"
+    done
+    if [[ -n "$dis" ]]; then
+      why="it comes from \`${files//,/\`, \`}\`, where $dis is disabled in Actions (a disabled workflow never runs) and the rest do not trigger on \`merge_group\`. Enable the provider and make sure it triggers on \`merge_group\`"
+    elif [[ -n "$files" ]]; then
       why="it comes from \`${files//,/\`, \`}\`, which does not trigger on \`merge_group\`. Add a top-level \`merge_group:\` alongside \`pull_request\` (a caller stub's template carries it; reusables need nothing)"
     elif [[ -n "$exprs" ]]; then
       why="no workflow job in \`.github/workflows\` has it as a literal name, and \`${exprs//,/\`, \`}\` names a job only by a \`\${{ }}\` expression the audit cannot evaluate. Give that job a literal name (or a literal prefix) so the provider can be verified, and make sure its workflow triggers on \`merge_group\`"
