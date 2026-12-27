@@ -84,14 +84,18 @@ queue, the two unreadable paths skip and warn instead of updating:
 
 - strict rules that can't be read are decided as strict-off: a mergeable PR is skipped, a
   conflicting one is still attempted (so the conflict notice fires);
-- mergeability still unknown after polling is skipped.
+- mergeability still unknown after polling is skipped, whether strict is off or
+  unreadable.
 
 Each such skip logs `could not evaluate (...); the base requires a merge queue — skipping` and
 emits a `::warning title=auto-rebase gate::` annotation. The base requires a queue when its rules
 response carries a `merge_queue` rule, **or** the PR's GraphQL `isMergeQueueEnabled` is `true`
 (which also covers a classic-protection queue and an unreadable rules call). When neither source
 can say, there is no evidence of a queue and the fail safe above stands. The queue signal is only
-consulted on those two paths: with strict readable, it changes nothing.
+consulted on those two paths. With strict `true` it changes nothing: the PR is updated. With
+strict `false` it changes only the unknown-after-polling case, from updating to skipping with a
+warning. Whether a clean behind PR on a queued base should also be skipped while strict is still
+`true` depends on merge-queue trial T2 (ADR §4.4); until then ring-0 auto-rebase is disabled.
 
 Each behind PR gets exactly one gate-decision log line (followed by optional outcome messages):
 
