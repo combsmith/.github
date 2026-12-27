@@ -9,6 +9,8 @@
 # BOTH:
 #   1. the `combsmith-dependabot-automrg` GitHub App (Integration, actor_id 3167543)
 #   2. the `OrganizationAdmin` role
+# except `merge-queue` (NO_APP_BYPASS_RULESETS), which gets OrganizationAdmin
+# only: Dependabot PRs go through the queue, so the App is removed there.
 #
 # Unlike apply-rulesets.sh (which only manages `pr-quality` and `code-quality`
 # by full-replace), this script patches bypass actors on ANY ruleset targeting
@@ -51,6 +53,10 @@ OUT_DIR="${OUT_DIR:-}"
 
 # Required bypass actors (see standard).
 DEPENDABOT_APP_ACTOR_ID=3167543
+# Rulesets that get OrganizationAdmin only, never the Dependabot App: under a
+# merge queue the App goes through the queue (merge-queue ADR §3.1, §4.3, #1836).
+# Keep in lockstep with NO_APP_BYPASS_RULESETS in scripts/compliance-audit.sh.
+NO_APP_BYPASS_RULESETS=("merge-queue")
 
 info()  { echo "[INFO]  $*"; }
 ok()    { echo "[OK]    $*"; }
@@ -89,16 +95,25 @@ targets_default_branch() {
   ' >/dev/null 2>&1
 }
 
+# no_app_bypass <ruleset-json> — succeeds for a NO_APP_BYPASS_RULESETS ruleset.
+no_app_bypass() {
+  local name
+  name=$(echo "$1" | jq -r '.name // empty' 2>/dev/null) || name=""
+  [[ -n "$name" && " ${NO_APP_BYPASS_RULESETS[*]} " == *" $name "* ]]
+}
+
 # ---------------------------------------------------------------------------
 # Build the PUT payload from a ruleset's GET JSON.
 # Keeps name/target/enforcement/conditions/rules verbatim; normalizes
 # bypass_actors: drop any existing OrganizationAdmin / dependabot-app entries
 # (any mode), preserve all other actors, then append the two canonical actors
-# with bypass_mode: always.
+# with bypass_mode: always (OrganizationAdmin only on a NO_APP_BYPASS_RULESETS
+# ruleset).
 # ---------------------------------------------------------------------------
 build_put_payload() {
-  local rs="$1"
-  echo "$rs" | jq --argjson dep "$DEPENDABOT_APP_ACTOR_ID" '
+  local rs="$1" app=true
+  no_app_bypass "$rs" && app=false
+  echo "$rs" | jq --argjson dep "$DEPENDABOT_APP_ACTOR_ID" --argjson app "$app" '
     {
       name,
       target,
@@ -112,24 +127,27 @@ build_put_payload() {
                or (.actor_type == "Integration" and .actor_id == $dep)) | not
             )
         ]
-        + [
-            { actor_id: 0,    actor_type: "OrganizationAdmin", bypass_mode: "always" },
-            { actor_id: $dep, actor_type: "Integration",       bypass_mode: "always" }
-          ]
+        + [ { actor_id: 0,    actor_type: "OrganizationAdmin", bypass_mode: "always" } ]
+        + (if $app then [ { actor_id: $dep, actor_type: "Integration", bypass_mode: "always" } ] else [] end)
       )
     }
   '
 }
 
 # ---------------------------------------------------------------------------
-# Is a ruleset already compliant (both required actors present as `always`)?
+# Is a ruleset already compliant (both required actors present as `always`;
+# for a NO_APP_BYPASS_RULESETS ruleset, OrganizationAdmin `always` and no App)?
 # ---------------------------------------------------------------------------
 is_compliant() {
-  local rs="$1"
-  echo "$rs" | jq -e --argjson dep "$DEPENDABOT_APP_ACTOR_ID" '
+  local rs="$1" app=true
+  no_app_bypass "$rs" && app=false
+  echo "$rs" | jq -e --argjson dep "$DEPENDABOT_APP_ACTOR_ID" --argjson app "$app" '
     ([.bypass_actors[]? | select(.actor_type == "OrganizationAdmin" and .bypass_mode == "always")] | length > 0)
     and
-    ([.bypass_actors[]? | select(.actor_type == "Integration" and .actor_id == $dep and .bypass_mode == "always")] | length > 0)
+    (if $app
+     then ([.bypass_actors[]? | select(.actor_type == "Integration" and .actor_id == $dep and .bypass_mode == "always")] | length > 0)
+     else ([.bypass_actors[]? | select(.actor_type == "Integration" and .actor_id == $dep)] | length == 0)
+     end)
   ' >/dev/null 2>&1
 }
 
