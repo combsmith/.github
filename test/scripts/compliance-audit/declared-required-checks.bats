@@ -59,6 +59,8 @@ MOCK
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
+    # Decouple from the live list: only variant-repo carries the CodeQL-reusable variant.
+    CODEQL_REUSABLE_RULESET_REPOS=("variant-repo")
     check_declared_required_checks "$AUDIT_REPO" "$RULESETS_JSON"
     cat "$REPORT_DIR/findings.json"
   '
@@ -158,26 +160,26 @@ _with_mutation() { jq -cn --argjson c "$CQ_CHECKS" '$c + [{"context":"mutation (
   grep -qxF demo-repo "$TEST_TMP/inconclusive-repos.txt"
 }
 
-# --- CodeQL-reusable variant (#1706): ledgercomb is in CODEQL_REUSABLE_RULESET_REPOS
+# --- CodeQL-reusable variant (#1706): variant-repo is the only repo in CODEQL_REUSABLE_RULESET_REPOS (set in _run)
 CQV_CHECKS="$(jq -c '[.rules[]|select(.type=="required_status_checks")|.parameters.required_status_checks[]]' \
   "$REPO_ROOT/standards/rulesets/code-quality-codeql-reusable.json")"
 
 @test "variant repo, repo-level variant: a declared check absent from it → error (the variant ruleset is pooled)" {
-  run _run "$MUT" "$CQV_CHECKS" '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" ledgercomb
+  run _run "$MUT" "$CQV_CHECKS" '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" variant-repo
   [ "$status" -eq 0 ]
   [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-mutation-all" ]
 }
 
 @test "variant repo, repo-level variant: CodeQL is not codified there, so its declared pin is audited" {
   run _run '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":4242}]}' "$CQV_CHECKS" \
-    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" ledgercomb
+    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" variant-repo
   [ "$status" -eq 0 ]
   [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-codeql" ]
 }
 
 @test "variant repo, org-owned variant: a codified context with another app is kept (add-on) and audited" {
   run _run '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' "$CQV_CHECKS" \
-    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Organization"}]' "" ledgercomb
+    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Organization"}]' "" variant-repo
   [ "$status" -eq 0 ]
   [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-sonarcloud" ]
 }
