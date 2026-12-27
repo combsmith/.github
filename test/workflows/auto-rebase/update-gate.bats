@@ -569,6 +569,16 @@ _classic_unreadable() {
   [[ "$output" == "could not evaluate"*"merge queue"* ]]
 }
 
+@test "decide: strict unknown, queue unknown, mergeability UNKNOWN → pending (3) so polling continues" {
+  run auto_rebase_gate_decide unknown UNKNOWN unknown
+  [ "$status" -eq 3 ]
+}
+
+@test "decide: strict unknown, queue false, mergeability UNKNOWN → update" {
+  run auto_rebase_gate_decide unknown UNKNOWN false
+  [ "$status" -eq 0 ]
+}
+
 @test "decide: strict unknown, base requires a queue, conflicting → update attempt" {
   run auto_rebase_gate_decide unknown CONFLICTING true
   [ "$status" -eq 0 ]

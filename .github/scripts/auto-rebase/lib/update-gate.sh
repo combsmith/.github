@@ -32,7 +32,8 @@
 #   returns:
 #     0  update (strict is required, the PR conflicts, or the gate could not be
 #        evaluated and the base has no known queue — fail safe to the pre-gate
-#        behaviour)
+#        behaviour). While the queue is still unknown and mergeability is not
+#        computed, the verdict is 3 so later polls can read the queue.
 #     1  skip (strict up-to-date not required)
 #     2  skip and warn (strict unreadable, but the base requires a merge queue)
 #     3  undecided: mergeability is not yet computed
@@ -44,6 +45,12 @@ auto_rebase_gate_decide() {
     return 0
   fi
   if [[ "$strict" != "false" && "$queue" != "true" ]]; then
+    # Queue unknown: a later poll may still read it, so keep polling while
+    # mergeability is uncomputed; the exhausted verdict then updates as before.
+    if [[ "$queue" == "unknown" && "$mergeable" != "MERGEABLE" && "$mergeable" != "CONFLICTING" ]]; then
+      echo "mergeability not yet computed"
+      return 3
+    fi
     echo "could not evaluate (base branch rules unreadable) — updating as before"
     return 0
   fi
