@@ -85,7 +85,7 @@ because default setup cannot be given one. In this repo
 `merge_group`.
 
 **Fleet merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
-§3.3, 2026-12-27).** Once the `merge-queue` org ruleset covers the fleet, this rule
+§3.3, 2026-12-27).** Once the repo-level `merge-queue` ruleset covers the fleet, this rule
 covers two more providers. Until each is fixed, that repo cannot join the queue:
 
 - **The fleet `sonarcloud.yml` template** ([`standards/workflows/sonarcloud.yml`](workflows/sonarcloud.yml))

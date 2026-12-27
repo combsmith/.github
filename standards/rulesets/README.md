@@ -58,7 +58,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
 | `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
-| `merge-queue` | `include: [".github-private"]` (the ring-0 pilot); widened by editing `include` (merge-queue ADR §6, #1836). **Applied only when named** |
+| `merge-queue` | **Not an org ruleset** (`--org` refuses it; see [Merge-queue ruleset](#merge-queue-ruleset-1836)). Its `include: [".github-private"]` is the ring list the repo mode checks |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):
@@ -67,10 +67,12 @@ GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org [<name>...]
 ```
 
 With no name, `--org` applies every JSON here except `merge-queue`
-(`ORG_EXPLICIT_ONLY`), which is applied only as `--org merge-queue`: its ring-0 apply
-and each widening of its `include` are separate, approved steps. The repo modes strip
-`repository_name`, so `--all merge-queue` is refused, and `--repo <r> merge-queue` only
-writes to a repo its `include` names. It creates a missing org ruleset and
+(`REPO_LEVEL_ONLY`), and `--org merge-queue` is refused before any write: on Team the
+org API rejects a `merge_queue` rule (merge-queue ADR §6.2, T1). It is applied per repo
+as `--repo <owner/repo> merge-queue`; each apply and each widening of its `include` are
+separate, approved steps. The repo modes strip `repository_name`, so
+`--all merge-queue` is refused, and `--repo <r> merge-queue` only writes to a repo its
+`include` names. `--org` creates a missing org ruleset and
 PUTs an existing one by id, so re-running is idempotent. Like the repo mode, it never
 lowers a stricter live `code_scanning` threshold. It refuses a file with no repository
 targeting. It does **not** merge a repo's `.github/required-checks.json`, which stays
@@ -465,10 +467,32 @@ seeds `.gitleaks.toml` when needed. Add the two contexts here and run
 
 [`merge-queue.json`](merge-queue.json) holds one `merge_queue` rule for the default
 branch: `SQUASH`, `ALLGREEN`, min 1 entry, no wait, max 5 to merge, max 5 to build,
-a 60-minute check timeout (merge-queue ADR §3.1). It is codified here but **not yet
-applied**: the ring-0 apply to `.github-private` is a separate, approved step
-(trial T1 is whether the org API accepts the rule on our plan), and a bare `--org`
-skips it. Its only bypass actor is `OrganizationAdmin`. The Dependabot App has **no**
+a 60-minute check timeout (merge-queue ADR §3.1).
+
+**Repo-level only on Team (update 2026-12-27).** Trial T1 failed: `POST
+/orgs/combsmith/rulesets` with this file returned 422 (`Invalid property /rules/0`). So
+it is applied one repo at a time, as a repo-level ruleset named `merge-queue`
+(merge-queue ADR §5):
+
+```bash
+# Ring 0 (done 2026-12-27, repo ruleset id 30659310), then one call per widened repo:
+GH_TOKEN=<admin-token> bash scripts/apply-rulesets.sh --repo combsmith/.github-private merge-queue
+```
+
+- `conditions.repository_name.include` is the ring list: a literal list of repo names
+  (no patterns, no `~ALL`), because the repo mode compares each entry to the repo name
+  literally (ignoring case) and refuses a repo the list does not name. Widening is a PR to `include`,
+  then that repo's apply.
+- A parameter change is a PR here, then a `--repo` apply on every repo in `include`.
+  The weekly self-heal does not apply it, so the audit's `merge-queue-parameter-drift`
+  catches a repo that was missed, and `merge-queue-rule-missing` a listed repo with no
+  live rule.
+- A bare `--org` skips it; `--org merge-queue` and `--all merge-queue` refuse it.
+- Rollback deletes the repo ruleset (look the id up with `gh api repos/<r>/rulesets`,
+  then `gh api -X DELETE repos/<r>/rulesets/<id>`) and narrows `include` in the same
+  sitting (merge-queue ADR §8).
+
+Its only bypass actor is `OrganizationAdmin`. The Dependabot App has **no**
 bypass on it, so Dependabot PRs go through the queue; the compliance audit flags an
 App bypass here (`ruleset-bypass-dependabot-forbidden-merge-queue`), and
 `fix-ruleset-bypass.sh` never adds one. A repo joins the queue only once every check

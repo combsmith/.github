@@ -1523,8 +1523,9 @@ _sibling_setup() {
 }
 
 # ── merge-queue (merge-queue ADR §3.1, #1836) ────────────────────────────────
-# Codified but NOT applied: the ring-0 apply is a separate, approved step. So a
-# bare `--org` (every JSON) must not sweep it in; it is applied only when named.
+# Repo-level only (T1: the org API rejects a merge_queue rule on Team). A bare
+# `--org` skips it, `--org merge-queue` and `--all merge-queue` refuse it, and it is
+# applied per repo with `--repo <owner/repo> merge-queue` (merge-queue ADR §5).
 
 @test "merge-queue.json: the ADR §3.1 queue parameters, exactly" {
   local f="$RULESETS_DIR/merge-queue.json"
@@ -1544,28 +1545,57 @@ _sibling_setup() {
   [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private"],"exclude":[]}' ]
 }
 
+@test "merge-queue.json: include is a literal ring list (no patterns, no ~ALL, no exclude)" {
+  # The repo mode matches include entries literally (explicit_only_repo_allowed),
+  # while the audit (mq_repo_targeted) also honours patterns and exclude. A literal
+  # list keeps the two in agreement (merge-queue ADR §3.1, §5).
+  jq -e '.conditions.repository_name
+    | (.include | length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$") and . != "~ALL"))
+      and ((.exclude // []) == [])' "$RULESETS_DIR/merge-queue.json" >/dev/null
+}
+
 @test "merge-queue.json: OrganizationAdmin is the only bypass actor (no Dependabot App bypass)" {
   [ "$(jq -c '.bypass_actors' "$RULESETS_DIR/merge-queue.json")" = '[{"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ]
 }
 
-@test "apply --org with no name does not apply merge-queue (explicit only)" {
+@test "apply --org with no name does not apply merge-queue (repo-level only)" {
   _stub_gh
   export RULESETS_LIST='[]'
   run _apply_listed "" --org
   [ "$status" -eq 0 ]
   if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
-  [[ "$output" == *"skip org ruleset 'merge-queue'"* ]]
+  [[ "$output" == *"skip 'merge-queue': repo-level only"* ]]
   # The other org rulesets are still applied.
   _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
 }
 
-@test "apply --org merge-queue applies it when named, as the file" {
+@test "apply --org merge-queue is refused: merge_queue is repo-level only on Team (T1)" {
+  # The org API returned 422 for a merge_queue rule on Team (merge-queue ADR §6.2, T1).
   _stub_gh
   export RULESETS_LIST='[]'
   run bash "$APPLY" --org merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org ./merge-queue pr-quality is refused before any write" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --org pr-quality ./merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org with no name: the skip message points to the repo mode" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run _apply_listed "" --org
   [ "$status" -eq 0 ]
-  [ "$(grep -c 'method POST orgs/combsmith/rulesets' "$CALLS")" -eq 1 ]
-  [ "$(_put_body | jq -cS .)" = "$(jq -cS . "$RULESETS_DIR/merge-queue.json")" ]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
+  [[ "$output" != *"--org merge-queue"* ]]
 }
 
 @test "apply --all with no name never applies merge-queue" {
@@ -1585,6 +1615,7 @@ _sibling_setup() {
   run bash "$APPLY" --all merge-queue
   [ "$status" -eq 2 ]
   [[ "$output" == *"never applied with --all"* ]]
+  [[ "$output" == *"--repo <owner/repo> merge-queue"* ]]
   [ ! -s "$CALLS" ]
 }
 
@@ -1604,7 +1635,91 @@ _sibling_setup() {
   run bash "$APPLY" --repo combsmith/acme merge-queue
   [ "$status" -eq 2 ]
   [[ "$output" == *"does not target combsmith/acme"* ]]
+  [[ "$output" == *"apply with --repo combsmith/acme merge-queue"* ]]
+  [[ "$output" != *"--org"* ]]
   [ ! -s "$CALLS" ]
+}
+
+# A guard keyed on the token alone misses a case variant on a case-insensitive
+# filesystem (macOS) or a renamed copy: detection reads the file's content.
+_mq_copy() {
+  MQ_DIR="$(mktemp -d)"
+  cp "$RULESETS_DIR/merge-queue.json" "$MQ_DIR/MQ.json"
+  cp "$RULESETS_DIR/pr-quality.json" "$MQ_DIR/pr-quality.json"
+}
+
+@test "apply --org: a renamed copy of merge-queue is refused (content, not token)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  _mq_copy
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --org MQ
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org: a merge_queue copy with a non-string name is still refused" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  _mq_copy
+  jq '.name = 7' "$MQ_DIR/MQ.json" > "$MQ_DIR/odd.json"
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --org odd
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"repo-level only"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --org with no name skips a renamed copy of merge-queue" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  _mq_copy
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --org
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skip 'MQ': repo-level only"* ]]
+  if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
+}
+
+@test "apply --all: a renamed copy of merge-queue is refused" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  _mq_copy
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --all MQ
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"never applied with --all"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo: a renamed copy of merge-queue is refused for a repo its include does not name" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  _mq_copy
+  RULESETS_DIR="$MQ_DIR" run bash "$APPLY" --repo combsmith/acme MQ
+  rm -rf "$MQ_DIR"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"does not target combsmith/acme"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: refused for a repo outside \$ORG, whatever its name" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo otherorg/.github-private merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"does not target otherorg/.github-private"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: the include match ignores case, as GitHub and the audit do" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/.GitHub-Private merge-queue
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
 }
 
 @test "apply --repo merge-queue: allowed for the pilot repo its include names" {

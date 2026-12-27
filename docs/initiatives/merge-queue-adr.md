@@ -3,12 +3,21 @@
 - **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
-  trials T1–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
-  each trial passes and its result is appended here.
+  trials T2–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
+  each of them passes and its result is appended here. T1 failed; its question (can
+  the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5).
 - **Date:** 2026-12-27
+- **Update 2026-12-27 (T1 failed):** the org rulesets API rejects a `merge_queue` rule
+  on Team (§6.2). The queue is delivered as a **per-repo** ruleset instead, created
+  from the same `merge-queue.json` by `apply-rulesets.sh --repo <owner/repo> merge-queue`
+  (§5). Ring 0 runs that way on `.github-private`. The strict flip (§6.1, step 4) is
+  unchanged. Fleet rollout stays gated on T2–T5. Unlike the original record, this update
+  also changes code: `apply-rulesets.sh --org` refuses `merge-queue`, and the
+  compliance-audit remediation for it names the repo mode.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
-- **Scope of this record:** documentation only. **No** ruleset JSON, workflow or script
+- **Scope of this record:** documentation only (the original record; the 2026-12-27
+  update above also changes code). **No** ruleset JSON, workflow or script
   is changed here. The standards amended alongside it (§10) describe the target state
   and say that it takes effect at the strict flip (§6, step 4).
 
@@ -52,7 +61,7 @@ does nothing for real pushes to a PR (§9).
 | Fact | Where it is recorded |
 |---|---|
 | `strict_required_status_checks_policy: true` is set in **three** rulesets | [`standards/rulesets/code-quality.json`](../../standards/rulesets/code-quality.json), [`code-quality-codeql-reusable.json`](../../standards/rulesets/code-quality-codeql-reusable.json), [`duplicate-decl-gate.json`](../../standards/rulesets/duplicate-decl-gate.json). Rules add up and the most restrictive one wins ([org-rulesets ADR §3.3](org-rulesets-adr.md#33-how-org-and-repo-rulesets-combine)), so turning off one leaves strict on |
-| No `merge_queue` rule is live on either meta-repo | `GET repos/combsmith/{.github,.github-private}/rules/branches/main` on 2026-12-27: `required_status_checks` (twice, both strict), `code_scanning`, `workflows`, `deletion`, `non_fast_forward`, `pull_request`. Every ruleset is org-sourced: `code-quality`, `duplicate-decl-gate`, `instruction-hygiene`, `pr-quality`, `release-channel-tags` |
+| No `merge_queue` rule was live on either meta-repo when this ADR was written | `GET repos/combsmith/{.github,.github-private}/rules/branches/main` on 2026-12-27: `required_status_checks` (twice, both strict), `code_scanning`, `workflows`, `deletion`, `non_fast_forward`, `pull_request`. Every ruleset is org-sourced: `code-quality`, `duplicate-decl-gate`, `instruction-hygiene`, `pr-quality`, `release-channel-tags`. Since ring 0 (§6.1, step 2) `.github-private` has the repo-level `merge-queue` ruleset |
 | `.github-private` ran a queue from 2026-10-09 | [`scripts/lib/codeql-advanced.sh`](../../scripts/lib/codeql-advanced.sh) (the `CODEQL_ADVANCED_EXCEPTIONS` comment) and the "Cut-over repos" table of [`ci-standards.md` §2](../../standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow). Its `merge_group` runs span 2026-10-11 to 2026-11-06 and none since. **No record says why it stopped** (§9) |
 | The auto-rebase update gate already skips a behind PR when strict is off | [`ci-standards.md` §8, "Update gate (#1272)"](../../standards/ci-standards.md#8-auto-rebase-auto-rebaseyml) and `.github/scripts/auto-rebase/lib/update-gate.sh`. It still attempts a conflicting PR so the conflict notice fires, and fails safe to updating when the rules are unreadable |
 | The Factory runs a queue | `combsmith/software-factory` ruleset `main` (24886320), listed in [org-rulesets ADR §5.2](org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level) |
@@ -72,8 +81,9 @@ does nothing for real pushes to a PR (§9).
 
 ## 2. Decision (summary)
 
-1. **Adopt GitHub merge queue** on every repo the strict rulesets target, through a new
-   org ruleset `merge-queue` (§3).
+1. **Adopt GitHub merge queue** on every repo the strict rulesets target, through the
+   `merge-queue` ruleset (§3), applied to each repo as a repo-level ruleset (§5). The
+   org API rejects a `merge_queue` rule on Team (T1, §6.2).
 2. **Turn strict off** in all three rulesets, in **one** org apply, and only after the
    queue is live on every repo they target (§6, step 4). With strict off and no queue,
    two PRs that are each green against an older `main` can merge untested together.
@@ -88,7 +98,7 @@ does nothing for real pushes to a PR (§9).
 6. **Status "Recommended".** [ADR-0000](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0000-adr-process.md)
    in `.github-private` allows `proposed` / `accepted` / `superseded-by-NNNN`, and the
    other `.github` initiatives use "Proposed". The maintainer asked for
-   "Recommended": it is the pattern's standing, and the T1–T5 trials are the
+   "Recommended": it is the pattern's standing, and the T2–T5 trials (T1 failed, §5) are the
    preconditions for fleet rollout.
 
 No record is superseded. The records amended are listed in §10.
@@ -101,17 +111,17 @@ No record is superseded. The records amended are listed in §10.
 
 A new file, `standards/rulesets/merge-queue.json`, not a rule inside `pr-quality.json`,
 so the queue can be staged by its own targeting and rolled back without touching review
-rules. #1841 codified it (not applied) and added `merge-queue` to `SANCTIONED_RULESETS`
-in `scripts/compliance-audit.sh`, next to `pr-quality`, `code-quality`, the
-CodeQL-reusable variant, `duplicate-decl-gate` and the add-on, and listed it in the
-org-ruleset table in
+rules. #1841 codified it and added `merge-queue` to `SANCTIONED_RULESETS` in
+`scripts/compliance-audit.sh`, next to `pr-quality`, `code-quality`, the CodeQL-reusable
+variant, `duplicate-decl-gate` and the add-on. It is a repo-level ruleset on each repo
+it covers (§5), listed with the repo-level rulesets the applier manages in
 [`github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets).
 
 | Field | Value |
 |---|---|
 | `target` | `branch`; `ref_name.include: ["~DEFAULT_BRANCH"]` |
 | `enforcement` | `active`. On Team, `evaluate` gives no signal ([org-rulesets ADR §4](org-rulesets-adr.md#4-plan-facts-relevant-to-the-migration); [`standards/rulesets/README.md` § Instruction-hygiene ruleset](../../standards/rulesets/README.md#instruction-hygiene-ruleset-1736), #1765) |
-| `conditions.repository_name` | Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The end state matches `code-quality`'s targeting |
+| `conditions.repository_name` | The ring list. Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
 | `bypass_actors` | `OrganizationAdmin` only. **No** Dependabot App bypass (§4.3), unless T3 fails |
 
 | `merge_queue` parameter | Value | Basis |
@@ -270,10 +280,37 @@ Changes:
 Each change ships through its channel and rings
 ([ADR-0001](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0001-thin-caller-reusable-two-tier.md),
 [ADR-0002](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0002-channel-tag-release-and-rings.md);
-[canary-rollout ADR](canary-rollout-adr.md)). The org ruleset is governed by the
-[org-rulesets ADR](org-rulesets-adr.md), which lists `merge_queue` only on hand-managed
-repo rulesets (§5.2). Whether the org API accepts a `merge_queue` rule on Team is
-therefore unverified, and is T1.
+[canary-rollout ADR](canary-rollout-adr.md)). Rulesets are governed by the
+[org-rulesets ADR](org-rulesets-adr.md), which listed `merge_queue` only on hand-managed
+repo rulesets (§5.2). Whether the org API accepts a `merge_queue` rule on Team was
+unverified, and was T1.
+
+**Update 2026-12-27: `merge-queue` is a per-repo ruleset.** T1 failed (§6.2): on Team
+the org API rejects a `merge_queue` rule. Repo-level `merge_queue` rules already run on
+`software-factory` and `software-factory-canary` ([org-rulesets ADR §5.2](org-rulesets-adr.md#52-hand-managed-rulesets-out-of-scope-keep-as-repo-level)).
+So the queue is delivered one repo at a time:
+
+- **One source.** `standards/rulesets/merge-queue.json` stays the only definition. Its
+  `conditions.repository_name.include` is the ring list (§3.1).
+- **Apply per repo.** `GH_TOKEN=<admin> scripts/apply-rulesets.sh --repo <owner/repo> merge-queue`
+  creates the repo ruleset, or PUTs the existing one of that name, so a re-run is
+  idempotent. The repo mode strips `repository_name` and refuses a repo that `include`
+  does not name (`explicit_only_repo_allowed`; names match case-insensitively, and the
+  owner must be the org). `--all` refuses `merge-queue`, and `--org` refuses it too,
+  before any write, pointing at `--repo` (`REPO_LEVEL_ONLY`). The applier recognises
+  the ruleset by its content (its `name`, or any `merge_queue` rule), not by the name
+  typed, so a case variant or a renamed copy is refused as well.
+  A local refusal is clearer than the API's 422, and it keeps delivery from splitting
+  between org and repo copies if the org API ever starts accepting the rule.
+- **Widening** (§6.1, step 3) is a PR that adds the repo to `include`, then one `--repo`
+  apply for that repo. Each is a separate, approved step.
+- **A parameter change** is a PR to the JSON, then a `--repo` apply on every repo in
+  `include`. The weekly `apply-repo-settings` self-heal does not apply `merge-queue`
+  (it applies only `FLEET_RULESETS`), so `merge-queue-parameter-drift` (§7, error) is
+  the backstop for a repo that was missed.
+- **What would change this:** a plan on which the org API accepts `merge_queue`. Then
+  re-run T1 and revisit; re-enabling the org path needs a code change in
+  `apply-rulesets.sh`.
 
 ---
 
@@ -285,11 +322,15 @@ therefore unverified, and is T1.
    gate fail-safe (§4.4), `dependabot-rebase` (§4.3), the dev-lead and pr-review
    changes (§4.1, §4.2), and the doc amendments in §10.
 2. **Ring 0, `.github-private`:** apply `merge-queue` active, with `include` narrowed to
-   `.github-private`. Run T1–T5. Disable ring-0 auto-rebase at least until T2 has run:
+   `.github-private`. Run T1–T5. T1 failed (§6.2), so ring 0 was applied repo-level on
+   2026-12-27 with `apply-rulesets.sh --repo combsmith/.github-private merge-queue`:
+   repo ruleset `merge-queue`, id 30659310, active; `rules/branches/main` shows
+   `merge_queue` with the §3.1 parameters. Disable ring-0 auto-rebase at least until T2 has run:
    otherwise it updates the behind trial PR and spoils T2 (§4.4). Beyond T2, keep it
    disabled for the interim if the other trials need it (§9).
-3. **`.github`, then the other rings,** by widening `include`. A repo joins only once
-   every check it requires reports on `merge_group` (§3.3).
+3. **`.github`, then the other rings,** by widening `include` and then applying the repo
+   ruleset to each added repo (`apply-rulesets.sh --repo <owner/repo> merge-queue`, §5).
+   A repo joins only once every check it requires reports on `merge_group` (§3.3).
 4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
    queue is live on every repo they target. The org apply does not touch the repo-level
    `repo-required-checks` ruleset, which copies strict from `code-quality` when the
@@ -307,6 +348,15 @@ therefore unverified, and is T1.
 | T4 | dev-lead's squash subject and body survive the queue | The commit on `main` carries them |
 | T5 | A failed group ejects and dev-lead responds | The PR is ejected with its approval standing and dev-lead's fix flow picks it up within its retry bound |
 
+**Results.**
+
+- **T1: FAIL (2026-12-27).** `POST /orgs/combsmith/rulesets` with `merge-queue.json`
+  returned **422** `Invalid property /rules/0: data matches no possible input`. The org
+  is on the **Team** plan. `.github-private` is public, so the private-repo plan limit
+  (§9) does not apply: the org rulesets API on Team does not accept a `merge_queue`
+  rule. Nothing was created. The Maintainer chose
+  the repo-level fallback (§5), and ring 0 went live repo-level (§6.1, step 2).
+
 ---
 
 ## 7. Compliance checks
@@ -315,7 +365,7 @@ therefore unverified, and is T1.
 
 | Finding | Severity | When |
 |---|---|---|
-| `merge-queue-rule-missing` | warning | A repo `merge-queue` targets has no live `merge_queue` rule. Raise to error once T1 passes and `include` widens (step 3) |
+| `merge-queue-rule-missing` | warning | A repo `merge-queue` targets has no live `merge_queue` rule. Raise to error once `include` widens past ring 0 (step 3): with per-repo delivery (§5) a missed apply is the likeliest fault. The error then also shows between a widening PR merging and that repo's apply |
 | `merge-queue-parameter-drift` | error | A live parameter differs from `merge-queue.json` (one finding per parameter) |
 | `strict-off-without-merge-queue` | **error** | strict is off on a default branch with no queue |
 | `strict-enabled-with-merge-queue` | warning | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1; consider error in the flip PR) |
@@ -334,9 +384,16 @@ audit did not compare strict.
 
 ## 8. Rollback
 
-1. Drain the queue. What disabling the rule does to queued entries is unverified.
-2. Restore strict `true` in the three JSONs and apply.
-3. Disable `merge-queue`.
+1. Drain the queue. What deleting the rule does to queued entries is unverified.
+2. If the strict flip has run, restore strict `true` in the three JSONs and apply
+   (`apply-rulesets.sh --org`), then re-run the applier on the repos with
+   `repo-required-checks` (§6.1, step 4).
+3. Delete the repo-level `merge-queue` ruleset on each repo. Look its id up by name
+   (`gh api repos/<owner/repo>/rulesets`), then
+   `gh api -X DELETE repos/<owner/repo>/rulesets/<id>`. Re-applying with
+   `apply-rulesets.sh --repo <owner/repo> merge-queue` recreates it by name.
+4. In the same sitting, merge a PR that removes those repos from `include`, so
+   `merge-queue-rule-missing` (§7) does not fire on them.
 
 The update gate then resumes updating behind PRs, because auto-rebase was kept.
 
@@ -348,8 +405,11 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
 - **Plan limits.** A queue on a private repo needed Enterprise. Every fleet repo is
   public today.
 - **The Dependabot bypass** (§4.3, T3).
-- **The org-owner apply and the T1 probe** need an `admin:org` token, as in
+- **Tokens.** Each per-repo `merge-queue` apply needs a token with
+  `administration:write` on the repo. The strict flip (§6.1, step 4) is an org apply and
+  needs an `admin:org` token, as in
   [org-rulesets ADR §8](org-rulesets-adr.md#8-open-items-that-need-an-org-owner-token).
+  T1 used one too, and failed (§6.2).
 - **Actions capacity:** up to five speculative groups per repo.
 - **Disabling ring-0 auto-rebase in the interim** while the trials run.
 - **Only required checks gate a group.** Non-required `.github-private` workflows such
@@ -374,6 +434,10 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
 | [`docs/initiatives/pull-request-limits-adr.md`](pull-request-limits-adr.md) | Dated update to the strict premise of §1, §4 and §9 |
 | [`standards/pr-limits.md` §1](../../standards/pr-limits.md#1-what-is-limited) | Same |
 | [`standards/dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow) | Behaviour under a queue |
+| [org-rulesets ADR](org-rulesets-adr.md) §2, §4, §5.2 | Dated update (2026-12-27): `merge_queue` is repo-level only on Team (T1) |
+| [`standards/github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets) | Dated update (2026-12-27): `merge-queue` leaves the org-ruleset table and joins the repo-level rulesets the applier manages |
+| [`standards/rulesets/README.md`](../../standards/rulesets/README.md) | Same: `merge-queue` is applied with `--repo`, and `--org` refuses it |
 
-Records that stay as they are: [org-rulesets ADR](org-rulesets-adr.md) (governs
-delivery, §5), ADR-0012, ADR-0015 (the standard is amended instead) and ADR-0001/0002.
+Records that stay as they are: ADR-0012, ADR-0015 (the standard is amended instead)
+and ADR-0001/0002. The org-rulesets ADR still governs delivery (§5); it is amended by
+a dated update rather than superseded, because it is "Proposed".
