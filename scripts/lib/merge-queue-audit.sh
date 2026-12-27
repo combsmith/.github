@@ -120,6 +120,7 @@ mq_workflow_facts() {
           else true end),
         jobs: [ (.jobs // {}) | to_entries[]
                 | {name: ((.value.name // .key) | tostring), reusable: (.value.uses != null),
+                    uses: (.value.uses // null),
                     matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null)} ]
       }' <<< "$wf" 2>/dev/null
 }
@@ -142,7 +143,13 @@ mq_contexts_no_merge_group() {
               | (if $m then "( \\(.*\\))?" else "" end) as $sfx
               # A reusable caller reports only nested "<caller> / <inner job>"
               # contexts, never a bare caller check, so it needs the suffix.
-              | (if $r then ($c | test("^" + $n + $sfx + " / .+$"))
+              # When the job names of the called workflow are resolved (`inner`), the
+              # suffix must be one of them; otherwise any suffix is accepted.
+              | (if $r then
+                   (if (.inner | type) == "array"
+                    then ([ .inner[] | tostring | name_re ] | map(select(. != null))
+                          | any(. as $i | $c | test("^" + $n + $sfx + " / " + $i + "$")))
+                    else ($c | test("^" + $n + $sfx + " / .+$")) end)
                  else ($c | test("^" + $n + $sfx + "$")) end))
         end;
     $ctx[] as $c

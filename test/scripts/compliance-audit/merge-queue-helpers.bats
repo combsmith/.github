@@ -96,7 +96,7 @@ MQ_RULE='{"type":"merge_queue","ruleset_id":9,"parameters":{"merge_method":"SQUA
   run mq_workflow_facts "$(yaml $'on:\n  pull_request:\n  merge_group:\njobs:\n  scan:\n    name: SonarCloud\n    runs-on: x')" main
   [ "$status" -eq 0 ]
   [ "$(jq -r .merge_group <<< "$output")" = "true" ]
-  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"SonarCloud","reusable":false,"matrix":false}]' ]
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"SonarCloud","reusable":false,"uses":null,"matrix":false}]' ]
 }
 
 @test "workflow facts: on as a string or a list" {
@@ -109,7 +109,7 @@ MQ_RULE='{"type":"merge_queue","ruleset_id":9,"parameters":{"merge_method":"SQUA
 
 @test "workflow facts: job name falls back to the id; a uses: job is a reusable caller" {
   run mq_workflow_facts "$(yaml $'on: pull_request\njobs:\n  agent-shield:\n    uses: combsmith/.github/.github/workflows/agent-shield-reusable.yml@stable')" main
-  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"agent-shield","reusable":true,"matrix":false}]' ]
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"agent-shield","reusable":true,"uses":"combsmith/.github/.github/workflows/agent-shield-reusable.yml@stable","matrix":false}]' ]
 }
 
 @test "push on queue: bare push and push with only paths fire on gh-readonly-queue" {
@@ -260,4 +260,12 @@ _wfs() {
 @test "targeted: repository names match case-insensitively" {
   run mq_repo_targeted '{"conditions":{"repository_name":{"include":[".GitHub-Private"]}}}' .github-private
   [ "$status" -eq 0 ]
+}
+
+@test "contexts: reusable caller with resolved inner jobs only provides those" {
+  local wf='[{"file":"a.yml","facts":{"merge_group":true,"push_on_queue":false,"jobs":[{"name":"agent-shield","reusable":true,"matrix":false,"inner":["AgentShield"]}]}}]'
+  run mq_contexts_no_merge_group '["agent-shield / AgentShield"]' "$wf"
+  [ -z "$output" ]
+  run mq_contexts_no_merge_group '["agent-shield / nonexistent"]' "$wf"
+  [ "$output" = $'agent-shield / nonexistent\t\t' ]
 }

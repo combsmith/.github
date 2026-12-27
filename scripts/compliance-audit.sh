@@ -1583,6 +1583,9 @@ check_merge_queue_workflows() {
       unread+="${unread:+, }\`$wf\`"
       continue
     fi
+    if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
+      mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    fi
     wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
     if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "unfiltered-push-trigger-$wf" "warning" \
@@ -1629,6 +1632,35 @@ check_merge_queue_workflows() {
       "Required check \`$context\` cannot report on a merge group: $why. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
       "$MERGE_QUEUE_PROVIDER_REF"
   done <<< "$missing"
+}
+
+# Add `inner` (the called workflow's job names) to each reusable-caller job of a
+# one-element [{file, facts}] entry, so a required "<caller> / <inner>" context
+# is only matched by a job the called workflow really defines. Prints the entry
+# (unchanged where unresolved) and returns 1 when any callee could not be read,
+# so the caller holds the provider verdict open instead of accepting any suffix.
+mq_resolve_inner_jobs() {
+  local repo="$1" entry="$2" rc=0 u path ref owner_repo raw names
+  while IFS= read -r u; do
+    [[ -z "$u" ]] && continue
+    if [[ "$u" == ./* ]]; then
+      owner_repo="$ORG/$repo"; path=${u#./}; ref=""
+    else
+      ref=${u##*@}; path=${u%@*}
+      owner_repo=$(cut -d/ -f1-2 <<< "$path"); path=${path#*/*/}
+    fi
+    if raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
+          "repos/$owner_repo/contents/$path${ref:+?ref=$ref}" 2>/dev/null) \
+      && names=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$raw" 2>/dev/null \
+        | jq -c 'if (.jobs // {}) | any(.[]; .uses != null) then error("nested") else [(.jobs // {}) | to_entries[] | (.value.name // .key) | tostring] end' 2>/dev/null); then
+      entry=$(jq -c --arg u "$u" --argjson n "$names" \
+        '.[0].facts.jobs |= map(if .uses == $u then . + {inner: $n} else . end)' <<< "$entry")
+    else
+      rc=1
+    fi
+  done < <(jq -r '.[0].facts.jobs[] | select(.reusable) | .uses // empty' <<< "$entry" | sort -u)
+  printf '%s\n' "$entry"
+  return "$rc"
 }
 
 # ---------------------------------------------------------------------------
