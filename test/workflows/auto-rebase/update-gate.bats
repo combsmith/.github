@@ -6,10 +6,11 @@
 # no-op merge commit restarted every review/CI cycle on every open PR. It now
 # updates a behind PR only when the base branch's effective rules (rulesets +
 # classic protection, read through the API) require branches to be up to date
-# (strict checks). Merge-queue / auto-merge state is NOT a condition.
+# (strict checks). A PR's own merge-queue / auto-merge state is NOT a condition.
 #
 # A conflicting PR is still attempted so the existing conflict notice fires,
-# and an unreadable gate fails safe to the old behaviour (update).
+# and an unreadable gate fails safe to the old behaviour (update) — except where
+# the base requires a merge queue, where it skips and warns (merge-queue ADR §4.4).
 #
 # Two layers are tested:
 #   - the pure decision function in lib/update-gate.sh (unit tests);
@@ -193,11 +194,14 @@ _seed_behind_pr() {
   _pr_state false false MERGEABLE
 }
 
-# _rules STRICT — a ruleset with a required_status_checks rule.
+# _rules STRICT [queue] — a ruleset with a required_status_checks rule, plus a
+# merge_queue rule when the second argument is `queue`.
 _rules() {
+  local mq=""
+  [ "${2:-}" = queue ] && mq=',{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}'
   _fixture "repos/owner/repo/rules/branches/main?per_page=100" "[
     {\"type\":\"required_status_checks\",\"parameters\":{\"strict_required_status_checks_policy\":$1,\"required_status_checks\":[{\"context\":\"ci\"}]}},
-    {\"type\":\"pull_request\",\"parameters\":{\"required_approving_review_count\":1}}
+    {\"type\":\"pull_request\",\"parameters\":{\"required_approving_review_count\":1}}${mq}
   ]"
 }
 
@@ -423,6 +427,90 @@ _run_workflow() {
   [ "$(grep -c '^api graphql' "${FIX_DIR}/gh-calls.log")" -gt 1 ]
 }
 
+# ── merge queue: an unreadable gate skips and warns instead of updating ──────
+#
+# Under a merge queue the queue tests each PR against the latest base, so an
+# update is churn (combsmith/.github-private#2998). The base requires a queue
+# when its rules carry a merge_queue rule OR GraphQL isMergeQueueEnabled is true.
+# A conflicting PR is still attempted so the conflict notice fires.
+
+# _classic_unreadable — classic protection answers 403, so strict is unknown.
+_classic_unreadable() {
+  _fixture "repos/owner/repo/branches/main/protection/required_status_checks" \
+    '{"message":"Resource not accessible by integration","status":"403"}' 1
+}
+
+@test "queue: classic protection unreadable, queue rule in the rules → skips and warns" {
+  _seed_behind_pr
+  _rules false queue
+  _classic_unreadable
+  _run_workflow
+  [ "$status" -eq 0 ]
+  if _updated; then false; fi
+  [[ "$output" == *"PR #7 (feature) is 3 commit(s) behind main — skipping update [gate: could not evaluate"*"merge queue"* ]]
+  [[ "$output" == *"::warning title=auto-rebase gate::PR #7"* ]]
+}
+
+@test "queue: rules unreadable, GraphQL says the base has a queue → skips and warns" {
+  _seed_behind_pr
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" \
+    '{"message":"Resource not accessible by integration","status":"403"}' 1
+  _pr_state false true MERGEABLE
+  _run_workflow
+  [ "$status" -eq 0 ]
+  if _updated; then false; fi
+  [[ "$output" == *"skipping update [gate: could not evaluate"*"merge queue"* ]]
+  [[ "$output" == *"::warning title=auto-rebase gate::"* ]]
+}
+
+@test "queue: rules unreadable, queue, conflicting PR → still attempted, conflict notice posted" {
+  _seed_behind_pr
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" \
+    '{"message":"Server Error","status":"500"}' 1
+  _pr_state false true CONFLICTING
+  _fixture "repos/owner/repo/pulls/7/update-branch" \
+    '{"message":"merge conflict between base and head","status":"422"}' 1
+  _run_workflow
+  [ "$status" -eq 0 ]
+  _updated
+  [[ "$output" == *"updating branch [gate: merge conflict"* ]]
+  grep -qF '<!-- auto-rebase-conflict:basesha123 -->' "${FIX_DIR}/comments-posted.log"
+}
+
+@test "queue: strict off, mergeability still UNKNOWN after polling → skips and warns" {
+  _seed_behind_pr
+  _rules false queue
+  _pr_state false false UNKNOWN
+  _run_workflow
+  [ "$status" -eq 0 ]
+  if _updated; then false; fi
+  [[ "$output" == *"skipping update [gate: could not evaluate (mergeability still unknown"*"merge queue"* ]]
+  [[ "$output" == *"::warning title=auto-rebase gate::PR #7"* ]]
+  [ "$(grep -c '^api graphql' "${FIX_DIR}/gh-calls.log")" -gt 1 ]
+}
+
+@test "queue: strict still required with a queue → updates (interim before the strict flip)" {
+  _seed_behind_pr
+  _rules true queue
+  _pr_state false true MERGEABLE
+  _run_workflow
+  [ "$status" -eq 0 ]
+  _updated
+  [[ "$output" == *"updating branch [gate: base branch rules require branches to be up to date]"* ]]
+}
+
+@test "queue: no queue signal and strict unreadable → updates as before (no warning)" {
+  _seed_behind_pr
+  _rules false
+  _classic_unreadable
+  _pr_state false false MERGEABLE
+  _run_workflow
+  [ "$status" -eq 0 ]
+  _updated
+  [[ "$output" == *"updating branch [gate: could not evaluate"*"updating as before"* ]]
+  [[ "$output" != *"::warning"* ]]
+}
+
 # ── AC4: exactly one gate log line per behind PR ─────────────────────────────
 
 @test "gate: exactly one per-PR gate line is logged for each behind PR" {
@@ -473,6 +561,165 @@ _run_workflow() {
 @test "decide: mergeability UNKNOWN with nothing else applying → pending (3)" {
   run auto_rebase_gate_decide false UNKNOWN
   [ "$status" -eq 3 ]
+}
+
+@test "decide: strict unknown, base requires a queue, mergeable → skip and warn (2)" {
+  run auto_rebase_gate_decide unknown MERGEABLE true
+  [ "$status" -eq 2 ]
+  [[ "$output" == "could not evaluate"*"merge queue"* ]]
+}
+
+@test "decide: strict unknown, queue unknown, mergeability UNKNOWN → pending (3) so polling continues" {
+  run auto_rebase_gate_decide unknown UNKNOWN unknown
+  [ "$status" -eq 3 ]
+}
+
+@test "decide: strict unknown, queue false, mergeability UNKNOWN → update" {
+  run auto_rebase_gate_decide unknown UNKNOWN false
+  [ "$status" -eq 0 ]
+}
+
+@test "decide: strict unknown, base requires a queue, conflicting → update attempt" {
+  run auto_rebase_gate_decide unknown CONFLICTING true
+  [ "$status" -eq 0 ]
+  [[ "$output" == "merge conflict"* ]]
+}
+
+@test "decide: strict unknown, base requires a queue, mergeability unknown → pending (3)" {
+  run auto_rebase_gate_decide unknown UNKNOWN true
+  [ "$status" -eq 3 ]
+}
+
+@test "decide: strict unknown, queue false or unknown → update as before" {
+  run auto_rebase_gate_decide unknown MERGEABLE false
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updating as before"* ]]
+  run auto_rebase_gate_decide unknown MERGEABLE unknown
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updating as before"* ]]
+}
+
+@test "decide: strict true with a queue → update" {
+  run auto_rebase_gate_decide true MERGEABLE true
+  [ "$status" -eq 0 ]
+}
+
+@test "decide: strict false with a queue and mergeable → plain skip (1)" {
+  run auto_rebase_gate_decide false MERGEABLE true
+  [ "$status" -eq 1 ]
+  [[ "$output" == "none applied"* ]]
+}
+
+@test "base_policy: prints strict and the merge_queue rule from one rules read" {
+  _fixture "repos/owner/repo/branches/main/protection/required_status_checks" \
+    '{"message":"Branch not protected","status":"404"}' 1
+  _rules false queue
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "false true" ]
+  _rules true queue
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "true true" ]
+  _rules false
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "false false" ]
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" \
+    '{"message":"Server Error","status":"500"}' 1
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown unknown" ]
+  # Classic protection unreadable leaves strict unknown, but the queue rule read
+  # from the rules response still stands.
+  _rules false queue
+  _classic_unreadable
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown true" ]
+  [ "$(grep -c 'rules/branches/main' "${FIX_DIR}/gh-calls.log")" -eq 5 ]
+}
+
+@test "pr_gate_state: prints mergeability and the base's queue bit" {
+  _pr_state false true CONFLICTING
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "CONFLICTING true" ]
+  _pr_state false false MERGEABLE
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "MERGEABLE false" ]
+  rm -f "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "UNKNOWN unknown" ]
+}
+
+@test "queue_combine: true wins, false needs both, anything else is unknown" {
+  local a b want
+  for a in true false unknown; do
+    for b in true false unknown; do
+      if [ "$a" = true ] || [ "$b" = true ]; then want=true
+      elif [ "$a" = false ] && [ "$b" = false ]; then want=false
+      else want=unknown; fi
+      run auto_rebase_queue_combine "$a" "$b"
+      [ "$output" = "$want" ] || { echo "combine $a $b → $output, want $want"; return 1; }
+    done
+  done
+}
+
+@test "polls_exhausted: skip and warn under a queue, update as before otherwise" {
+  run auto_rebase_gate_polls_exhausted true 5
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"after 5 checks"*"merge queue — skipping"* ]]
+  run auto_rebase_gate_polls_exhausted unknown 5
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updating as before"* ]]
+  run auto_rebase_gate_polls_exhausted false 5
+  [ "$status" -eq 0 ]
+}
+
+@test "update_decision: queue evidence from an earlier poll survives a failed later read" {
+  # Polls 1-2 see the queue; poll 3 cannot read GraphQL at all. The base
+  # still requires a queue, so the PR must not be updated.
+  local count="${TT_TMP}/polls"
+  echo 0 > "$count"
+  auto_rebase_pr_gate_state() {
+    local n; n=$(( $(cat "$count") + 1 )); echo "$n" > "$count"
+    if [ "$n" -le 2 ]; then echo "UNKNOWN true"; else echo "UNKNOWN unknown"; fi
+  }
+  AUTO_REBASE_MERGEABLE_POLLS=3 AUTO_REBASE_MERGEABLE_POLL_SECONDS=0 \
+    run auto_rebase_update_decision unknown owner/repo 7 unknown
+  [ "$status" -eq 2 ]
+  [ "$(cat "$count")" -eq 3 ]
+  # Strict off: same, the queue seen on poll 1 holds when poll 2 fails.
+  echo 1 > "$count"
+  AUTO_REBASE_MERGEABLE_POLLS=3 AUTO_REBASE_MERGEABLE_POLL_SECONDS=0 \
+    run auto_rebase_update_decision false owner/repo 7 unknown
+  [ "$status" -eq 2 ]
+}
+
+@test "queue: queue known only from GraphQL, mergeability UNKNOWN after polling → skips and warns" {
+  _seed_behind_pr
+  _rules false
+  _pr_state false true UNKNOWN
+  _run_workflow
+  [ "$status" -eq 0 ]
+  if _updated; then false; fi
+  [[ "$output" == *"skipping update [gate: could not evaluate (mergeability still unknown"*"merge queue"* ]]
+  [[ "$output" == *"::warning title=auto-rebase gate::PR #7"* ]]
+}
+
+@test "base_policy and pr_gate_state: malformed responses read as unknown" {
+  _fixture "repos/owner/repo/branches/main/protection/required_status_checks" \
+    '{"message":"Branch not protected","status":"404"}' 1
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" '[1, "x"]'
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown unknown" ]
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" 'not json'
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown unknown" ]
+  printf '%s\n' '{"data":null}' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "UNKNOWN unknown" ]
+  printf '%s\n' '{"data":{"repository":{"pullRequest":{"mergeable":"MERGEABLE","isMergeQueueEnabled":"true"}}}}' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "MERGEABLE unknown" ]
+  printf '%s\n' 'not json' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "UNKNOWN unknown" ]
 }
 
 @test "strict_policy: an unreadable ruleset response is 'unknown', never 'false'" {

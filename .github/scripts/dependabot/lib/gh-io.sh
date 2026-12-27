@@ -25,6 +25,28 @@ dependabot_fetch_pr_state() {
   echo "$out"
 }
 
+# dependabot_fetch_queue_state REPO PR_NUMBER
+#   Prints `QUEUE QUEUED NODE_ID`: whether the PR's base requires a merge queue
+#   (isMergeQueueEnabled; ruleset or classic protection), whether the PR is
+#   already in it (mergeQueueEntry), each `true` / `false`, and the PR's node
+#   id (for enqueuePullRequest). Returns 1, printing nothing, when the state
+#   cannot be read or is malformed.
+dependabot_fetch_queue_state() {
+  local repo="$1" pr="$2" out
+  # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+  local query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id isMergeQueueEnabled mergeQueueEntry{state}}}}'
+
+  out=$(gh api graphql -f query="$query" -f owner="${repo%%/*}" \
+      -f name="${repo#*/}" -F number="$pr" 2>/dev/null) || return 1
+  out=$(jq -r '.data.repository.pullRequest
+    | if type == "object" and (.isMergeQueueEnabled | type) == "boolean"
+         and (.id | type) == "string" and .id != ""
+      then "\(.isMergeQueueEnabled) \(.mergeQueueEntry != null) \(.id)"
+      else empty end' <<<"$out" 2>/dev/null) || return 1
+  [[ -n "$out" ]] || return 1
+  echo "$out"
+}
+
 # dependabot_fetch_required_contexts REPO BRANCH
 #   Prints a JSON array of the status-check names the branch's active rules
 #   require. Returns 1 when the rules cannot be read.
@@ -160,6 +182,20 @@ dependabot_merge_pr() {
   body=$(dependabot_squash_body_for "$repo" "$pr")
   gh api "repos/${repo}/pulls/${pr}/merge" -X PUT \
     -f merge_method=squash -f sha="$sha" -f commit_message="$body" --silent
+}
+
+# dependabot_enqueue_pr NODE_ID SHA
+#   Adds the PR to its base branch's merge queue, bound to SHA
+#   (expectedHeadOid): GitHub refuses the enqueue if the head moved after it was
+#   verified. Returns 1 unless the answer carries a queue entry. The squash
+#   commit is then built by the queue, from the repository's squash settings.
+dependabot_enqueue_pr() {
+  local node_id="$1" sha="$2" out
+  [[ -n "$node_id" && -n "$sha" ]] || return 1
+  # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+  local mutation='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{state}}}'
+  out=$(gh api graphql -f query="$mutation" -f id="$node_id" -f sha="$sha" 2>/dev/null) || return 1
+  [[ "$(jq -r '.data.enqueuePullRequest.mergeQueueEntry != null' <<<"$out" 2>/dev/null)" == "true" ]]
 }
 
 # dependabot_approve_and_automerge REPO PR_NUMBER SHA APP_LOGIN

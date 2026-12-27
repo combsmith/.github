@@ -5,6 +5,7 @@
 #   - standards/**/*.yml, *.yaml        (workflow YAML added anywhere under standards/)
 #   - .github/dependabot.yml            (Dependabot coverage of the templates changed)
 #   - test/scripts/standards-templates/** (the guard itself changed)
+#   - standards/rulesets/**             (a fleet required context changed)
 #
 # Gate: bats — every deployable template pins its major-scoped
 #       `<agent>/v<M>-stable` channel and never the bare `<agent>/stable` form,
@@ -23,6 +24,8 @@ on:
       - 'standards/**/*.yaml'
       - '.github/dependabot.yml'
       - 'test/scripts/standards-templates/**'
+      # merge-group-required-checks.bats maps every fleet-required context to a template.
+      - 'standards/rulesets/**'
       - '.github/workflows/standards-templates-tests.yml'
   push:
     branches:
@@ -35,6 +38,8 @@ on:
       - 'standards/**/*.yaml'
       - '.github/dependabot.yml'
       - 'test/scripts/standards-templates/**'
+      # merge-group-required-checks.bats maps every fleet-required context to a template.
+      - 'standards/rulesets/**'
       - '.github/workflows/standards-templates-tests.yml'
 
 permissions:
