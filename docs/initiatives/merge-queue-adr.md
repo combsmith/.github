@@ -266,17 +266,21 @@ therefore unverified, and is T1.
 
 `scripts/compliance-audit.sh` gains:
 
-| Finding | When |
-|---|---|
-| `merge-queue-rule-missing` | A repo `merge-queue` targets has no live `merge_queue` rule |
-| `merge-queue-parameter-drift` | A live parameter differs from `merge-queue.json` |
-| `strict-off-without-merge-queue` (**error**) | strict is off on a default branch with no queue |
-| `strict-enabled-with-merge-queue` | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1) |
-| `required-check-no-merge-group` | A live or declared required context has no provider that triggers on `merge_group` |
-| `unfiltered-push-trigger` (**warning**) | A workflow's `push` trigger has no branch filter, so it also fires on `gh-readonly-queue/*` |
+| Finding | Severity | When |
+|---|---|---|
+| `merge-queue-rule-missing` | warning | A repo `merge-queue` targets has no live `merge_queue` rule. Raise to error once T1 passes and `include` widens (step 3) |
+| `merge-queue-parameter-drift` | error | A live parameter differs from `merge-queue.json` (one finding per parameter) |
+| `strict-off-without-merge-queue` | **error** | strict is off on a default branch with no queue |
+| `strict-enabled-with-merge-queue` | warning | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1; consider error in the flip PR) |
+| `required-check-no-merge-group` | error where the queue is live, warning where the repo is only targeted | A live or declared required context has no provider that triggers on `merge_group`, or no workflow provider at all |
+| `unfiltered-push-trigger` | **warning** | A workflow's `push` trigger has no branch filter, so it also fires on `gh-readonly-queue/*` |
 
-The other severities are set in the audit story. Also add `merge-queue` to
-`SANCTIONED_RULESETS`. The audit does not compare strict today.
+The severities not fixed above were set in the audit story (sf-architect, 2026-12-27).
+A queue is "live" when the default branch's rules (`rules/branches/{branch}`) carry a
+`merge_queue` rule; an unreadable read fails closed. The strict checks run on every
+audited repo; the last two run only where a queue is live or `merge-queue.json`
+targets the repo. Until `merge-queue.json` is codified, the first two skip. Also add
+`merge-queue` to `SANCTIONED_RULESETS`. Before this, the audit did not compare strict.
 
 ---
 
