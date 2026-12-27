@@ -25,7 +25,10 @@
 # the PR needing a fresh one. The stub does not model either setting; that
 # would need a live integration check against the real ruleset. Once strict is
 # off under the merge queue, the update gate skips a PR that is only behind
-# (update-gate.sh, ci-standards.md §8, .github-private#2998).
+# (update-gate.sh, ci-standards.md §8, .github-private#2998), but only when it
+# can read the strict setting and the PR's mergeability: when either is
+# unreadable it falls back as gate-facts.sh decides, which can still update the
+# PR and so affect its approval.
 
 load 'helpers/setup'
 

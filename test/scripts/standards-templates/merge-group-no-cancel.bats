@@ -6,7 +6,8 @@
 # `cancel-in-progress: true` that can apply to a `merge_group` run turns a
 # superseded or re-queued group into a failed one. Every workflow that provides
 # a required check must have no concurrency cancel, `false`, or an expression
-# that is false on `merge_group`. A per-ref group is fine.
+# that is false on `merge_group`, and every concurrency group it sets must be
+# per-ref (read github.ref or github.ref_name).
 #
 # The set is derived, not hand-listed:
 #   - every `required_status_checks` context in standards/rulesets/*.json (all
@@ -19,6 +20,11 @@
 # `<caller> / <inner job>`. A reusable a provider calls in this repo is checked
 # too, since its jobs can set their own concurrency. Every context must find at
 # least one provider, so the guard cannot pass vacuously.
+#
+# It checks the files in this checkout only. GitHub runs the revision a ruleset
+# or a `uses: ...@<ref>` names (a published channel tag, or a template copy a
+# consumer repo has not re-synced), so a pass here says nothing about a
+# revision already deployed: verify those on a pilot merge group.
 
 REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"
 RULESETS_DIR="${RULESETS_DIR:-${REPO_ROOT}/standards/rulesets}"
@@ -70,14 +76,25 @@ job_table() {
 # Files whose jobs provide <context>, one per line. Matching is on the raw
 # `name:` text (or job id) on purpose: a matrix or expression name never
 # matches, so such a context fails test 1 (closed) instead of passing. A caller
-# (a job with `uses:`) never matches a plain context by its own name: it matches
-# on its `<caller> / ` half only, which can over-include a file (and so
-# only makes the guard stricter).
+# (a job with `uses:`) never matches a plain context by its own name: it
+# provides `<caller> / <inner>` only when the reusable it calls in this repo
+# has a job named <inner>. A caller of an external reusable (unreadable here)
+# matches on its `<caller> / ` half alone.
 providers_of() {
-  local ctx="$1"
-  awk -F '\t' -v c="$ctx" '
-    ($3 == "" && $2 == c) || ($3 != "" && index(c, $2 " / ") == 1) { print $1 }
-  ' <<< "$JOBS"
+  local ctx="$1" f n u r
+  while IFS=$'\t' read -r f n u; do
+    [ -n "$f" ] || continue
+    if [ -z "$u" ]; then
+      [ "$n" != "$ctx" ] || printf '%s\n' "$f"
+      continue
+    fi
+    case "$ctx" in "$n / "*) ;; *) continue ;; esac
+    r="$(local_reusable "$u")"
+    if [ -z "$r" ] || awk -F '\t' -v r="$r" -v i="${ctx#"$n / "}" \
+        '$1 == r && $2 == i { found = 1 } END { exit !found }' <<< "$JOBS"; then
+      printf '%s\n' "$f"
+    fi
+  done <<< "$JOBS"
 }
 
 # The in-repo file a `uses:` value names, or nothing for an external one.
@@ -122,12 +139,12 @@ cancel_values() {
          | .["cancel-in-progress"] | select(. != null)' "$1"
 }
 
-# Every concurrency group value in the file (top level and per job), one per line.
-# Prints the group value as-is (may be a literal string or an expression).
+# Every concurrency group value in the file (top level and per job), one per
+# line, as written: `concurrency: <group>` (the string form) or its `group:`.
 group_values() {
   yq -r '[.concurrency, .jobs[].concurrency]
-         | .[] | select(. != null and tag == "!!map")
-         | .["group"] | select(. != null)' "$1"
+         | .[] | select(. != null)
+         | (select(tag == "!!map") | .group // "") // .' "$1"
 }
 
 # 0 when a cancel-in-progress value can never cancel a merge_group run.
@@ -143,18 +160,14 @@ cancel_is_safe() {
   esac
 }
 
-# 0 when a concurrency group is per-ref or per-event (safe from collisions across
-# the queue ref, PR, and push events). Accepts groups containing github.ref or
-# github.event_name.
+# 0 when a concurrency group is per-ref: an expression in it reads github.ref
+# or github.ref_name, so each queue ref (gh-readonly-queue/<base>/pr-<n>-<sha>)
+# gets its own group. An event-only or literal group is one group for every
+# merge_group run, where a new run replaces a pending one.
 group_is_safe() {
   local g
-  # Strip whitespace and normalize quotes for consistent matching.
-  g="$(tr -d '[:space:]' <<< "$1" | tr '"' "'")"
-  case "$g" in
-    *\${{github.ref}}*) return 0 ;;
-    *\${{github.event_name}}*) return 0 ;;
-    *) return 1 ;;
-  esac
+  g="$(tr -d '[:space:]' <<< "$1")"
+  [[ "$g" =~ \$\{\{[^}]*github\.ref(_name)?([^A-Za-z0-9_.]|\}) ]]
 }
 
 setup() {
@@ -228,6 +241,8 @@ setup() {
   printf 'jobs:\n  declared:\n    uses: combsmith/.github/.github/workflows/pinned-reusable.yml@x/v1-stable\n' > "$d/tpl/declared-stub.yml"
   printf 'jobs:\n  declared:\n    runs-on: x\n' > "$d/repo/declared.yml"
   printf 'jobs:\n  other:\n    name: plain-not\n    runs-on: x\n' > "$d/repo/other.yml"
+  printf 'on:\n  workflow_call:\njobs:\n  inner:\n    runs-on: x\n' > "$d/repo/inner-reusable.yml"
+  printf 'on:\n  workflow_call:\njobs:\n  i:\n    name: inner\n    runs-on: x\n' > "$d/repo/pinned-reusable.yml"
   RULESETS_DIR="$d/rulesets" DECLARED_CHECKS="$d/declared.json" \
     REPO_WF_DIR="$d/repo" TEMPLATE_WF_DIR="$d/tpl" THIS_REPO_ID=1
   JOBS="$(job_table)"
@@ -241,6 +256,14 @@ setup() {
   grep -qxF "$d/repo/pinned-reusable.yml" <<< "$output"
   grep -qxF "${REPO_ROOT}/OTHER-REPO(2):far.yml" <<< "$output"
   if grep -qxF "$d/repo/other.yml" <<< "$output"; then echo "unrelated job matched"; return 1; fi
+  # A caller provides "<caller> / <inner>" only when its in-repo reusable has
+  # that job (a mistyped inner name finds no provider); an external reusable
+  # cannot be read here, so its caller is accepted on the prefix.
+  [ -n "$(providers_of "caller / inner")" ]
+  [ -z "$(providers_of "caller / typo")" ]
+  printf 'jobs:\n  ext:\n    uses: other-org/x/.github/workflows/r.yml@v1\n' > "$d/tpl/ext.yml"
+  JOBS="$(job_table)"
+  [ "$(providers_of "ext / anything")" = "$d/tpl/ext.yml" ]
   # A malformed ruleset fails the context read instead of dropping contexts.
   printf '{"rules": [' > "$d/rulesets/b.json"
   run required_contexts
@@ -272,7 +295,28 @@ setup() {
   [ "${#lines[@]}" -eq 3 ]
   group_is_safe "${lines[0]}"  # top-level group with github.ref
   if group_is_safe "${lines[1]}"; then echo "shared group without ref/event accepted"; return 1; fi
-  group_is_safe "${lines[2]}"  # job group with github.event_name
+  # An event-only group is one group for every merge_group run, so distinct
+  # queue refs share it and a new run replaces a pending one.
+  if group_is_safe "${lines[2]}"; then echo "event-only group accepted"; return 1; fi
+  group_is_safe "\${{ github.event.pull_request.number || github.ref }}"
+  group_is_safe "x-\${{github.ref_name}}"
+  if group_is_safe "x-\${{ github.ref_type }}"; then echo "ref_type accepted"; return 1; fi
+  if group_is_safe "github.ref"; then echo "literal text accepted"; return 1; fi
+}
+
+@test "group_values reads the string form of concurrency too" {
+  local wf="${BATS_TEST_TMPDIR}/wf.yml"
+  printf 'on:\n  merge_group:\nconcurrency: shared-group\njobs:\n  x:\n    concurrency: job-shared\n    runs-on: ubuntu-latest\n' > "$wf"
+  run group_values "$wf"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "shared-group" ]
+  [ "${lines[1]}" = "job-shared" ]
+  if group_is_safe "${lines[0]}"; then echo "shared string group accepted"; return 1; fi
+  # The string form sets no cancel-in-progress (false).
+  run cancel_values "$wf"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "a malformed workflow fails the guard instead of reading as safe" {
