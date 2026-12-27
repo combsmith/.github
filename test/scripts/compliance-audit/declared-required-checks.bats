@@ -27,12 +27,12 @@ setup() {
 
 teardown() { rm -rf "$TEST_TMP"; }
 
-# _run <declaration|NONE|FAIL> <live_checks_json> [rulesets_json]
+# _run <declaration|NONE|FAIL> <live_checks_json> [rulesets_json] [src_dir] [repo]
 # Mock gh serves the declaration (NONE → HTTP 404, FAIL → HTTP 500) and a live
 # code-quality ruleset (id 102) whose required_status_checks are <live_checks_json>,
 # then runs check_declared_required_checks and prints findings.json.
 _run() {
-  local declared="$1" live="$2" rulesets="${3:-$CQ_RULESETS}" src_dir="${4:-$REPO_ROOT/standards/rulesets}"
+  local declared="$1" live="$2" rulesets="${3:-$CQ_RULESETS}" src_dir="${4:-$REPO_ROOT/standards/rulesets}" repo="${5:-demo-repo}"
   printf '%s' "$declared" > "$TEST_TMP/declared"
   printf '%s' "$live" > "$TEST_TMP/live"
   cat > "$MOCK_BIN/gh" <<MOCK
@@ -54,12 +54,14 @@ case "\$path" in
 esac
 MOCK
   chmod +x "$MOCK_BIN/gh"
-  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" RULESETS_JSON="$rulesets" RULESETS_SRC_DIR="$src_dir" bash -c '
+  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" RULESETS_JSON="$rulesets" RULESETS_SRC_DIR="$src_dir" AUDIT_REPO="$repo" bash -c '
     set -uo pipefail
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
-    check_declared_required_checks "demo-repo" "$RULESETS_JSON"
+    # Decouple from the live list: only variant-repo carries the CodeQL-reusable variant.
+    CODEQL_REUSABLE_RULESET_REPOS=("variant-repo")
+    check_declared_required_checks "$AUDIT_REPO" "$RULESETS_JSON"
     cat "$REPORT_DIR/findings.json"
   '
 }
@@ -156,4 +158,28 @@ _with_mutation() { jq -cn --argjson c "$CQ_CHECKS" '$c + [{"context":"mutation (
   [ "$(jq -r '.[0].check' <<< "$output")" = "declared-required-checks-invalid" ]
   [ -s "$TEST_TMP/inconclusive-repos.txt" ]
   grep -qxF demo-repo "$TEST_TMP/inconclusive-repos.txt"
+}
+
+# --- CodeQL-reusable variant (#1706): variant-repo is the only repo in CODEQL_REUSABLE_RULESET_REPOS (set in _run)
+CQV_CHECKS="$(jq -c '[.rules[]|select(.type=="required_status_checks")|.parameters.required_status_checks[]]' \
+  "$REPO_ROOT/standards/rulesets/code-quality-codeql-reusable.json")"
+
+@test "variant repo, repo-level variant: a declared check absent from it → error (the variant ruleset is pooled)" {
+  run _run "$MUT" "$CQV_CHECKS" '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" variant-repo
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-mutation-all" ]
+}
+
+@test "variant repo, repo-level variant: CodeQL is not codified there, so its declared pin is audited" {
+  run _run '{"version":1,"required_status_checks":[{"context":"CodeQL","integration_id":4242}]}' "$CQV_CHECKS" \
+    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Repository"}]' "" variant-repo
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-codeql" ]
+}
+
+@test "variant repo, org-owned variant: a codified context with another app is kept (add-on) and audited" {
+  run _run '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' "$CQV_CHECKS" \
+    '[{"id":102,"name":"code-quality-codeql-reusable","source_type":"Organization"}]' "" variant-repo
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[].check] | join(" ")' <<< "$output")" = "declared-required-check-missing-sonarcloud" ]
 }
