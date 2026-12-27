@@ -312,10 +312,12 @@ _wfs() {
   [ -z "$output" ]
 }
 
-@test "contexts: an inner job named by an expression matches any inner name" {
-  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"CI","reusable":true,"matrix":false,"inner":[{"name":"${{ inputs.label }}","matrix":false,"reusable":false}]}]}}]'
+@test "contexts: an inner job named only by an expression provides nothing, and its file is named" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"CI","reusable":true,"matrix":false,"inner":[{"name":"${{ inputs.label }}","matrix":false}]}]}}]'
   run mq_contexts_no_merge_group '["CI / Lint"]' "$wf"
-  [ -z "$output" ]
+  [ "$output" = $'CI / Lint\t\tci.yml' ]
+  run mq_contexts_no_merge_group '["CI / typo","CI / a / b"]' "$wf"
+  [ "$output" = $'CI / typo\t\tci.yml\nCI / a / b\t\tci.yml' ]
 }
 
 @test "contexts: a resolved inner job provides only its own name, never a deeper level" {

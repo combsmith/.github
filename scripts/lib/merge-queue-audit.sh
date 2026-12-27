@@ -158,14 +158,16 @@ mq_contexts_no_merge_group() {
       if test("^\\s*\\$\\{\\{") then null
       else [ splits("\\$\\{\\{.*?\\}\\}") | esc ] | join(".*") end;
     # One resolved inner job of a called workflow as a regex: {name, matrix},
-    # or a bare name (no metadata: possibly a matrix job). A name led by an
-    # expression matches any text (the caller part already anchors the
-    # context); a matrix job may add " (<values>)". Never a deeper level:
-    # mq_resolve_inner_jobs leaves a caller of a nested reusable unresolved.
+    # or a bare name (no metadata: possibly a matrix job). A matrix job may
+    # add " (<values>)". A name led by an expression is null: it provides
+    # nothing (as at the top level, never a silent pass) and its file is named
+    # in the third column. Never a deeper level: mq_resolve_inner_jobs leaves
+    # a caller of a nested reusable unresolved.
     def inner_re:
       (if type == "object" then . else {name: tostring, matrix: true} end) as $j
-      | (($j.name | tostring | name_re) // ".+")
-        + (if ($j.matrix // false) then "( \\(.*\\))?" else "" end);
+      | ($j.name | tostring | name_re) as $i
+      | if $i == null then null
+        else $i + (if ($j.matrix // false) then "( \\(.*\\))?" else "" end) end;
     def provides($c):
       (.reusable // false) as $r
       | (.name | name_re) as $n
@@ -180,7 +182,7 @@ mq_contexts_no_merge_group() {
               # suffix must be one of them; otherwise any suffix is accepted.
               | (if $r then
                    (if (.inner | type) == "array"
-                    then ([ .inner[] | inner_re ]
+                    then ([ .inner[] | inner_re | select(. != null) ]
                           | any(. as $i | $c | test("^" + $n + $sfx + " / " + $i + "$")))
                     else ($c | test("^" + $n + $sfx + " / .+$")) end)
                  else ($c | test("^" + $n + $sfx + "$")) end))
@@ -188,7 +190,8 @@ mq_contexts_no_merge_group() {
     $ctx[] as $c
     | [ $wfs[] | select(any(.facts.jobs[]?; provides($c))) ] as $prov
     | select(any($prov[]; .facts.merge_group) | not)
-    | [ $wfs[] | select(any(.facts.jobs[]?; (.name | name_re) == null)) | .file ] as $expr
+    | [ $wfs[] | select(any(.facts.jobs[]?; ((.name | name_re) == null)
+                                 or any(.inner[]?; inner_re == null))) | .file ] as $expr
     | [ $c, ([ $prov[].file ] | join(",")), (if ($prov | length) == 0 then $expr | join(",") else "" end) ]
     | @tsv'
 }

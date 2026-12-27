@@ -1586,7 +1586,7 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local wfs='[]' wf body json wfacts unread="" entry callee ujob
+  local wfs='[]' wf body json wfacts unread="" entry callee ujob via
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
     # Only the first YAML document counts (GitHub reads one), so a stray
@@ -1605,7 +1605,10 @@ check_merge_queue_workflows() {
     if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
       while IFS= read -r ujob; do
         [[ -z "$ujob" ]] && continue
-        [[ -n "$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]")" ]] || continue
+        # A helper failure counts as "may provide one": fail closed.
+        if via=$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]" 2>/dev/null); then
+          [[ -n "$via" ]] || continue
+        fi
         callee=$(jq -r '.uses' <<< "$ujob")
         unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
       done < <(jq -c '.[0].facts.jobs[] | select(.reusable and (has("inner") | not))' <<< "$entry")
