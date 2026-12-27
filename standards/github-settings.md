@@ -157,11 +157,12 @@ ruleset as legacy, because a repo admin cannot delete one. The checks an org rul
 requires count as covered.
 
 **Source of truth.** All ruleset JSONs (`pr-quality`, `code-quality`,
-`code-quality-codeql-reusable`, `release-channel-tags`, `duplicate-decl-gate`) live in this repo
+`code-quality-codeql-reusable`, `release-channel-tags`, `duplicate-decl-gate`, `merge-queue`) live in this repo
 at [`standards/rulesets/`](rulesets/). `.github` owns org-wide compliance policy (see
 [`docs/agents/repo-boundaries.md`](../docs/agents/repo-boundaries.md) for the repo-boundary rule, codified
 in #576). Run `apply-rulesets.sh --org` (org owner token) to converge the org rulesets
-to the desired state documented here.
+to the desired state documented here. `merge-queue` is the exception: it is applied per
+repo (see [Org rulesets](#org-rulesets)).
 
 ### Org rulesets
 
@@ -175,20 +176,29 @@ can therefore add to an org ruleset but never loosen it.
 | `pr-quality`, `code-quality` | Every repo except `software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks (`*-ghsa-????-????-????`) |
 | `code-quality-codeql-reusable` | Only the repos in `CODEQL_REUSABLE_RULESET_REPOS` ([`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh)), which the applier also excludes from `code-quality`. It is `code-quality` with the required check `CodeQL / CodeQL` in place of `CodeQL`, for repos on the org CodeQL reusable workflow ([CI standards §2](ci-standards.md#2-codeql-analysis-org-reusable-workflow), #1706) |
 | `release-channel-tags`, `duplicate-decl-gate` | `.github`, `.github-private` |
-| `merge-queue` | `.github-private` only, the ring-0 pilot; widened repo by repo (merge-queue ADR §6, #1836). Codified, **not yet applied**: `apply-rulesets.sh --org` applies it only when named |
 
 - **No per-repo copies.** Once an org ruleset is active and verified on a repo, that
   repo's copy of the same name is deleted. `apply-rulesets.sh <repo>` (the weekly
   `apply-repo-settings` self-heal) checks `GET repos/<repo>/rulesets?includes_parents=true`.
   When an org ruleset of the same name applies, it does **not** recreate the repo copy.
-- **The one repo-level ruleset the applier still manages** is `repo-required-checks`,
-  which holds a repo's [declared checks](#repo-declared-required-checks).
+- **The repo-level rulesets the applier still manages** are `repo-required-checks`,
+  which holds a repo's [declared checks](#repo-declared-required-checks), and
+  `merge-queue`.
+- **`merge_queue` is repo-level only on Team** (update 2026-12-27). The org rulesets
+  API rejects a `merge_queue` rule on Team (422, merge-queue ADR §6.2, T1), so the
+  `merge-queue` ruleset ([`rulesets/merge-queue.json`](rulesets/merge-queue.json)) is
+  applied to one repo at a time with `apply-rulesets.sh --repo <owner/repo> merge-queue`,
+  and `--org` refuses it. Its `repository_name.include` is the ring list: today
+  `.github-private` only (ring 0, live since 2026-12-27), widened repo by repo
+  (merge-queue ADR §5, §6). The repo mode writes it only to a repo the list names, and
+  `--all` refuses it.
 - **Cutover, verification and rollback** (apply → verify `rules/branches/<default>` →
   delete copies) are in [`rulesets/README.md` § Cutover](rulesets/README.md#cutover-to-org-rulesets-1668).
 - **The audit reads org rulesets.** `check_rulesets` lists rulesets with
   `includes_parents=true`, so an org `pr-quality` / `code-quality` counts as present.
   When a repo copy and the org ruleset share a name, the audit checks the org one, and
-  its remediation is `apply-rulesets.sh --org <name>`.
+  its remediation is `apply-rulesets.sh --org <name>`. For `merge-queue`, which has no
+  org ruleset, the remediation is `apply-rulesets.sh --repo <owner/repo> merge-queue`.
 
 **Compliance check — contents, not just presence (#766).** The weekly audit does
 not merely verify that a ruleset with the right *name* exists.
@@ -463,14 +473,14 @@ ecosystems in each check.
 | Setting | Value |
 |---------|-------|
 | **Require branches to be up to date** | Yes (`strict: true`) until the strict flip, then **No** (`strict: false`) |
-| **Merge queue** | The `merge-queue` org ruleset (`SQUASH`, `ALLGREEN`). Live ring by ring from ADR §6.1 step 2 (ring 0 first), while strict is still on; it must be live on every repo the three strict rulesets target before the strict flip (step 4) |
+| **Merge queue** | The `merge-queue` ruleset (`SQUASH`, `ALLGREEN`), a repo-level ruleset on each repo it covers ([Org rulesets](#org-rulesets)). Live ring by ring from ADR §6.1 step 2 (ring 0 first), while strict is still on; it must be live on every repo the three strict rulesets target before the strict flip (step 4) |
 | **Enforce for admins** | Yes |
 
 > **Target state (2026-12-27, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)):**
 > the merge queue replaces "require branches to be up to date". `strict` stays `true`
 > until the queue is live on every repo `code-quality`, `code-quality-codeql-reusable`
 > and `duplicate-decl-gate` target. It then goes to `false` in all three in one org
-> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T1–T5 (ADR §6.2).
+> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T2–T5 (ADR §6.2); T1 failed, so the queue is applied per repo.
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 
