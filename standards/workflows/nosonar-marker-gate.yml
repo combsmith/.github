@@ -33,9 +33,12 @@ on:
 
 permissions: {}
 
+# A merge queue ejects a group whose required check is cancelled, so a
+# merge_group run is never cancelled (Factory decision 0206); superseded
+# pull_request and push runs still are.
 concurrency:
   group: nosonar-marker-gate-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
   nosonar-marker-gate:

@@ -47,11 +47,14 @@
 name: "Copilot Setup Steps"
 
 # Run automatically when this file changes (validates the setup steps work),
-# and allow manual runs from the Actions tab at any time.
-# NOT a standard CI trigger — this file should NOT be added to push: branches: [main].
+# and allow manual runs from the Actions tab at any time. NOT a CI gate: the
+# paths filter keeps it off unrelated pushes. The push branches filter keeps it
+# to the default branch (pull_request covers feature branches) and off a merge
+# queue's gh-readonly-queue/* branches.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - .github/workflows/copilot-setup-steps.yml
   pull_request:
