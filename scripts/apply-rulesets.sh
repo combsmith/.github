@@ -77,7 +77,8 @@ set -euo pipefail
 #                                                                                 # minus GHSA forks and FLEET_EXCLUDE
 #   GH_TOKEN=<owner> ./scripts/apply-rulesets.sh --org             [--dry-run] [<name>...]
 #                                                                  # once at /orgs/$ORG/rulesets; no name →
-#                                                                  # every JSON in RULESETS_DIR
+#                                                                  # every JSON in RULESETS_DIR except
+#                                                                  # ORG_EXPLICIT_ONLY (merge-queue)
 #
 # Env:
 #   GH_TOKEN       token with administration:write on the target repo(s) (required for writes);
@@ -932,6 +933,22 @@ classify_fleet_repos() {
        else "apply" end) + "\t" + .name' "${FLEET_EXCLUDE[@]}"
 }
 
+# explicit_only_repo_allowed <owner/repo> <file>... — a repo mode strips
+# repository_name, so an ORG_EXPLICIT_ONLY ruleset may be written to a repo only
+# when its file's repository_name.include names that repo. Fails (with an error)
+# otherwise; other rulesets always pass.
+explicit_only_repo_allowed() {
+  local repo="$1" f n; shift
+  for f in "$@"; do
+    n="$(basename "$f" .json)"
+    [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]] || continue
+    if ! jq -e --arg r "${repo#*/}" '(.conditions.repository_name.include // []) | index($r) != null' "$f" >/dev/null 2>&1; then
+      echo "::error::'${n}' does not target ${repo} (repository_name.include in ${n}.json); widen the include and apply with --org ${n}" >&2
+      return 1
+    fi
+  done
+}
+
 # resolve_repo <arg> — echo owner/repo: pass through an owner/repo, else prefix $ORG.
 resolve_repo() {
   case "$1" in */*) printf '%s' "$1" ;; *) printf '%s/%s' "$ORG" "$1" ;; esac
@@ -1053,6 +1070,14 @@ main() {
 
   if [[ "$all" = true ]]; then
     [[ -z "$target" ]] || { echo "::error::--all and a repo argument are mutually exclusive" >&2; return 2; }
+    # Repo modes strip repository_name, so --all would copy an ORG_EXPLICIT_ONLY
+    # ruleset onto every repo; it is never fleet-wide by accident.
+    for n in "${names[@]}"; do
+      if [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]]; then
+        echo "::error::'${n}' is never applied with --all; apply it with --org ${n} (its repository_name targeting decides the repos)" >&2
+        return 2
+      fi
+    done
     echo "[apply-rulesets] fetching non-archived repos in ${ORG} ..."
     local repos_json classified action repo failed=0 repos_rc=0
     local repos=()
@@ -1081,6 +1106,7 @@ main() {
   fi
 
   [[ -n "$target" ]] || { echo "::error::usage: $0 --repo owner/repo | <repo-name> | --all | --org  [--dry-run] [<name>...]" >&2; return 2; }
+  explicit_only_repo_allowed "$(resolve_repo "$target")" "${files[@]}" || return 2
   apply_repo "$(resolve_repo "$target")" "${files[@]}"
   echo "[apply-rulesets] done (${#files[@]} ruleset(s))"
 }

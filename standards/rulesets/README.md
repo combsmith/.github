@@ -68,7 +68,9 @@ GH_TOKEN=<org-owner> bash scripts/apply-rulesets.sh --org [<name>...]
 
 With no name, `--org` applies every JSON here except `merge-queue`
 (`ORG_EXPLICIT_ONLY`), which is applied only as `--org merge-queue`: its ring-0 apply
-and each widening of its `include` are separate, approved steps. It creates a missing org ruleset and
+and each widening of its `include` are separate, approved steps. The repo modes strip
+`repository_name`, so `--all merge-queue` is refused, and `--repo <r> merge-queue` only
+writes to a repo its `include` names. It creates a missing org ruleset and
 PUTs an existing one by id, so re-running is idempotent. Like the repo mode, it never
 lowers a stricter live `code_scanning` threshold. It refuses a file with no repository
 targeting. It does **not** merge a repo's `.github/required-checks.json`, which stays

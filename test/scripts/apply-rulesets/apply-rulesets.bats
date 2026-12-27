@@ -1553,8 +1553,10 @@ _sibling_setup() {
   export RULESETS_LIST='[]'
   run _apply_listed "" --org
   [ "$status" -eq 0 ]
-  ! _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
+  if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
   [[ "$output" == *"skip org ruleset 'merge-queue'"* ]]
+  # The other org rulesets are still applied.
+  _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
 }
 
 @test "apply --org merge-queue applies it when named, as the file" {
@@ -1567,7 +1569,38 @@ _sibling_setup() {
 }
 
 @test "apply --all with no name never applies merge-queue" {
-  run bash -c "source '$APPLY' && printf '%s\n' \"\${FLEET_RULESETS[@]}\""
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":".github-private","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true},{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all
   [ "$status" -eq 0 ]
-  ! grep -qx 'merge-queue' <<< "$output"
+  _bodies | jq -e 'select(.name == "pr-quality")' >/dev/null
+  if _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null; then false; fi
+}
+
+@test "apply --all merge-queue is refused: it would copy the queue onto every repo" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  export REPO_LIST='[{"name":"acme","isArchived":false,"isPrivate":false,"hasIssuesEnabled":true}]'
+  run bash "$APPLY" --all merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"never applied with --all"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: refused for a repo its include does not name" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/acme merge-queue
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"does not target combsmith/acme"* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "apply --repo merge-queue: allowed for the pilot repo its include names" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/.github-private merge-queue
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
 }

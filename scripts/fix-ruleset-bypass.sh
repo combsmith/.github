@@ -9,6 +9,8 @@
 # BOTH:
 #   1. the `combsmith-dependabot-automrg` GitHub App (Integration, actor_id 3167543)
 #   2. the `OrganizationAdmin` role
+# except `merge-queue` (NO_APP_BYPASS_RULESETS), which gets OrganizationAdmin
+# only: Dependabot PRs go through the queue, so the App is removed there.
 #
 # Unlike apply-rulesets.sh (which only manages `pr-quality` and `code-quality`
 # by full-replace), this script patches bypass actors on ANY ruleset targeting
@@ -93,13 +95,6 @@ targets_default_branch() {
   ' >/dev/null 2>&1
 }
 
-# ---------------------------------------------------------------------------
-# Build the PUT payload from a ruleset's GET JSON.
-# Keeps name/target/enforcement/conditions/rules verbatim; normalizes
-# bypass_actors: drop any existing OrganizationAdmin / dependabot-app entries
-# (any mode), preserve all other actors, then append the two canonical actors
-# with bypass_mode: always.
-# ---------------------------------------------------------------------------
 # no_app_bypass <ruleset-json> — succeeds for a NO_APP_BYPASS_RULESETS ruleset.
 no_app_bypass() {
   local name
@@ -107,6 +102,14 @@ no_app_bypass() {
   [[ -n "$name" && " ${NO_APP_BYPASS_RULESETS[*]} " == *" $name "* ]]
 }
 
+# ---------------------------------------------------------------------------
+# Build the PUT payload from a ruleset's GET JSON.
+# Keeps name/target/enforcement/conditions/rules verbatim; normalizes
+# bypass_actors: drop any existing OrganizationAdmin / dependabot-app entries
+# (any mode), preserve all other actors, then append the two canonical actors
+# with bypass_mode: always (OrganizationAdmin only on a NO_APP_BYPASS_RULESETS
+# ruleset).
+# ---------------------------------------------------------------------------
 build_put_payload() {
   local rs="$1" app=true
   no_app_bypass "$rs" && app=false
