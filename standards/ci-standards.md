@@ -1577,7 +1577,11 @@ On each run the workflow:
    then for each eligible PR that is behind the base branch **and** whose update
    gate passes (see below), calls `PUT /pulls/{n}/update-branch` with `merge`
    method to fast-forward it.
-   The `merge` method is used (never `rebase`) so existing approvals are not invalidated.
+   The `merge` method is used (never `rebase`) so the PR's own commits keep their SHAs.
+   It does not keep approvals: `pr-quality.json` sets `dismiss_stale_reviews_on_push`
+   and `require_last_push_approval` to `true`, so any update push can dismiss an
+   approval. Under the merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md))
+   behind PRs are not updated at all, so this no longer churns approvals.
 3. On `workflows` permission error: posts an idempotent comment (sentinel `<!-- auto-rebase-blocked -->`) asking the author to rebase manually.
 4. On merge conflict (422): deletes any prior sentinel and posts a fresh comment
    (sentinel `<!-- auto-rebase-conflict -->`), which triggers the `claude-rebase`
