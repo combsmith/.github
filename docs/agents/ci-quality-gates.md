@@ -53,13 +53,17 @@ This org enforces branch protection via **classic branch protection rules** and 
 | Setting | Value |
 |---------|-------|
 | **Required status checks** | Repo-specific (see table below) |
-| **Require branches to be up to date** | `strict: true` |
+| **Require branches to be up to date** | `strict: true` until the strict flip, then `strict: false` |
+| **Merge queue** | Live per repo before the strict flip (ADR §6 steps 2–3), then required with strict off (`merge-queue` org ruleset) |
 | **Require approving reviews** | 1 |
 | **Dismiss stale reviews** | No |
 | **Require code owner reviews** | No |
 | **Enforce for admins** | Yes |
 | **Allow force pushes** | No |
 | **Allow deletions** | No |
+
+The strict flip and the merge queue are the target state of the [merge-queue ADR](../initiatives/merge-queue-adr.md) (2026-12-27).
+Until the flip, branches must be up to date. Under a queue, every required check must report on `merge_group`.
 
 ### Required Status Checks by Repo
 

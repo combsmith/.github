@@ -35,6 +35,12 @@ up to date), every merge to `main` re-stales the other open PRs and the
 auto-rebase fan-out re-runs CI on the behind PRs. Bounding the standing queue
 bounds that fan-out cost. See ADR §1 for the measured baseline.
 
+> **Target state (2026-12-27, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)):**
+> from the strict flip (ADR §6.1, step 4) `strict` is `false` and a merge queue tests
+> each PR against the latest `main`, so a merge no longer re-stales the other open PRs
+> and auto-rebase updates only conflicting ones. The ceiling stays: it bounds how many
+> automation PRs are open, which the queue does not.
+
 **Only non-Dependabot automation counts toward the ceiling.** Dependabot is
 already bounded per-ecosystem by its own `open-pull-requests-limit` (see
 [`standards/dependabot-policy.md`](dependabot-policy.md)); counting it here would
