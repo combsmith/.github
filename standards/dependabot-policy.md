@@ -309,9 +309,8 @@ Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README
 
 **Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow is built on `strict: true`. On a base branch that requires a merge
-queue (ADR §4.4 detection: the rules carry a `merge_queue` rule, **or** GraphQL
-`isMergeQueueEnabled` is `true`, which also covers a classic-protection or hand-managed
-queue; the org `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
+queue (GraphQL `isMergeQueueEnabled` is `true`, which covers a ruleset,
+classic-protection or hand-managed queue; ADR §4.4; the org `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
 and later steps elsewhere, whether or not strict is still on) a merge queue tests each
 PR against the latest `main`, so a behind Dependabot PR no longer needs updating to merge.
 The `merge-queue` ruleset gives the App no bypass, so a direct `PUT .../merge` is refused
@@ -325,7 +324,7 @@ there:
 - If ring-0 trial T3 (ADR §6.2) shows the App cannot use the queue, the App keeps its
   bypass and its own lane, and the ADR records why.
 
-On a base branch where both reads say no queue is required (the rules call has no `merge_queue` rule and `isMergeQueueEnabled` is `false`; ADR §4.4), this section stands as written.
+Where `isMergeQueueEnabled` is `false`, this section stands as written. Where it cannot be read, the PR is skipped for that run with a warning (fail closed; ADR §4.4).
 
 ### Caller Stub Format
 

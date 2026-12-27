@@ -1605,9 +1605,11 @@ longer this workflow's purpose. It stays as the **conflict notifier**: with stri
 the gate skips a behind PR that merges cleanly and still attempts a conflicting one, so
 the `<!-- auto-rebase-conflict -->` notice and the `claude-rebase` path keep firing. It
 is also the rollback path (ADR §8), so it is not retired. The fail-safe changes before
-the flip: where the base requires a queue, rules that cannot be read, or mergeability
-still unknown after the polls in `lib/gate-facts.sh`, **skip and warn** instead of
-updating. Until the flip, branches must be up to date and the behaviour above stands
+the flip, only where the base requires a queue: strict rules that cannot be read are
+decided as strict-off (a clean PR is skipped with a warning, a conflicting one is still
+attempted), and mergeability still unknown after the polls in `lib/gate-facts.sh`
+**skips and warns** instead of updating. With no evidence of a queue the gate still
+fails safe to updating. Until the flip, branches must be up to date and the behaviour above stands
 (ADR §4.4: a skip for clean behind PRs on queued bases before the flip is conditional
 on ring-0 trial T2).
 

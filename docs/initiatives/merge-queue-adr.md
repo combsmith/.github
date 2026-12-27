@@ -103,7 +103,7 @@ A new file, `standards/rulesets/merge-queue.json`, not a rule inside `pr-quality
 so the queue can be staged by its own targeting and rolled back without touching review
 rules. #1841 codified it (not applied) and added `merge-queue` to `SANCTIONED_RULESETS`
 in `scripts/compliance-audit.sh`, next to `pr-quality`, `code-quality`, the
-CodeQL-reusable variant, `duplicate-decl-gate` and the add-on. It also belongs in the
+CodeQL-reusable variant, `duplicate-decl-gate` and the add-on, and listed it in the
 org-ruleset table in
 [`github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets).
 
@@ -250,11 +250,11 @@ Changes:
   unknown would strand behind PRs on strict repos with no queue. The gate consults this
   signal only on the two unreadable paths above; with strict `true` it changes nothing,
   and the gate updates. A conflicting PR is still attempted, so the conflict notice fires.
-  The same detection rule decides "under a queue" for `dependabot-rebase` (§4.3) and
-  pr-review (§4.2). `dependabot-rebase` fails closed instead: it merges directly under
-  the App's bypass, so when the queue state cannot be read it skips the PR for that run
-  and warns (#1840), and its pre-queue path stands only when both reads say no queue is
-  required.
+  The same detection rule decides "under a queue" for pr-review (§4.2).
+  `dependabot-rebase` (§4.3, #1840) reads GraphQL `isMergeQueueEnabled` alone (it covers
+  ruleset and classic-protection queues) and fails closed instead: it merges directly
+  under the App's bypass, so when that read fails it skips the PR for that run and
+  warns. Its pre-queue path stands only when `isMergeQueueEnabled` is `false`.
 - **Between step 2 and the flip** the queue is live while strict is still `true`, and an
   update commit to a queued PR withdraws its approval or is refused (409, decision
   0085). Whether the gate must also skip a clean behind PR on a queued base in that
