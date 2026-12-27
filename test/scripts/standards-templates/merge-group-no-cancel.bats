@@ -17,7 +17,8 @@
 # A context is provided by a job in .github/workflows/ (this repo) or
 # standards/workflows/ (the templates other repos adopt) whose name equals it,
 # or, for a reusable-workflow caller, whose name is the left half of
-# `<caller> / <inner job>`. A reusable a provider calls in this repo is checked
+# `<caller> / <inner job>` when the reusable it calls in this repo has that
+# inner job (an external reusable fails closed). A reusable a provider calls in this repo is checked
 # too, since its jobs can set their own concurrency. Every context must find at
 # least one provider, so the guard cannot pass vacuously.
 #
@@ -78,8 +79,9 @@ job_table() {
 # matches, so such a context fails test 1 (closed) instead of passing. A caller
 # (a job with `uses:`) never matches a plain context by its own name: it
 # provides `<caller> / <inner>` only when the reusable it calls in this repo
-# has a job named <inner>. A caller of an external reusable (unreadable here)
-# matches on its `<caller> / ` half alone.
+# has a job named <inner>. A caller of an external reusable cannot be checked
+# here: it prints `<repo>/EXTERNAL:<uses>`, which test 2 reports missing (fail
+# closed, as for a required workflow in another repository).
 providers_of() {
   local ctx="$1" f n u r
   while IFS=$'\t' read -r f n u; do
@@ -90,7 +92,9 @@ providers_of() {
     fi
     case "$ctx" in "$n / "*) ;; *) continue ;; esac
     r="$(local_reusable "$u")"
-    if [ -z "$r" ] || awk -F '\t' -v r="$r" -v i="${ctx#"$n / "}" \
+    if [ -z "$r" ]; then
+      printf '%s/EXTERNAL:%s\n' "$REPO_ROOT" "$u"
+    elif awk -F '\t' -v r="$r" -v i="${ctx#"$n / "}" \
         '$1 == r && $2 == i { found = 1 } END { exit !found }' <<< "$JOBS"; then
       printf '%s\n' "$f"
     fi
@@ -160,14 +164,30 @@ cancel_is_safe() {
   esac
 }
 
-# 0 when a concurrency group is per-ref: an expression in it reads github.ref
-# or github.ref_name, so each queue ref (gh-readonly-queue/<base>/pr-<n>-<sha>)
-# gets its own group. An event-only or literal group is one group for every
-# merge_group run, where a new run replaces a pending one.
+# 0 when a concurrency group is per-ref, so each queue ref
+# (gh-readonly-queue/<base>/pr-<n>-<sha>) gets its own group. An allowlist, not
+# a text search: every ${{ }} in the group must be exactly github.ref,
+# github.ref_name, or a plain context value that only splits groups further
+# (github.workflow, github.repository, github.event_name, github.sha), and at
+# least one must be github.ref or github.ref_name. Anything else (an
+# event-only or literal group, a conditional that can collapse to a constant)
+# fails: one group for every merge_group run lets a new run replace a pending one.
 group_is_safe() {
-  local g
+  local g rest e per_ref=1
   g="$(tr -d '[:space:]' <<< "$1")"
-  [[ "$g" =~ \$\{\{[^}]*github\.ref(_name)?([^A-Za-z0-9_.]|\}) ]]
+  rest="$g"
+  while [[ "$rest" == *'${{'* ]]; do
+    rest="${rest#*'${{'}"
+    [[ "$rest" == *'}}'* ]] || return 1
+    e="${rest%%'}}'*}"
+    rest="${rest#*'}}'}"
+    case "$e" in
+      github.ref|github.ref_name) per_ref=0 ;;
+      github.workflow|github.repository|github.event_name|github.sha) ;;
+      *) return 1 ;;
+    esac
+  done
+  return "$per_ref"
 }
 
 setup() {
@@ -202,7 +222,7 @@ setup() {
     groups="$(group_values "$f")" || { echo "could not parse ${f#"$REPO_ROOT"/}"; return 1; }
     while IFS= read -r g; do
       [ -n "$g" ] || continue
-      group_is_safe "$g" || violations+=("${f#"$REPO_ROOT"/}: group not per-ref/event: ${g}")
+      group_is_safe "$g" || violations+=("${f#"$REPO_ROOT"/}: group not per-ref: ${g}")
     done <<< "$groups"
   done <<< "$files"
   if [ "${#violations[@]}" -ne 0 ]; then
@@ -263,7 +283,7 @@ setup() {
   [ -z "$(providers_of "caller / typo")" ]
   printf 'jobs:\n  ext:\n    uses: other-org/x/.github/workflows/r.yml@v1\n' > "$d/tpl/ext.yml"
   JOBS="$(job_table)"
-  [ "$(providers_of "ext / anything")" = "$d/tpl/ext.yml" ]
+  [ "$(providers_of "ext / anything")" = "${REPO_ROOT}/EXTERNAL:other-org/x/.github/workflows/r.yml@v1" ]
   # A malformed ruleset fails the context read instead of dropping contexts.
   printf '{"rules": [' > "$d/rulesets/b.json"
   run required_contexts
@@ -286,7 +306,7 @@ setup() {
   cancel_is_safe "\${{ github.event_name != 'merge_group' }}"
 }
 
-@test "group_values and group_is_safe verify per-ref or per-event groups" {
+@test "group_values and group_is_safe verify per-ref groups" {
   local wf="${BATS_TEST_TMPDIR}/wf.yml"
   # shellcheck disable=SC2016  # the ${{ }} text is literal workflow YAML
   printf 'on:\n  merge_group:\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: false\njobs:\n  x:\n    concurrency:\n      group: shared-group\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n  y:\n    concurrency:\n      group: event-${{ github.event_name }}\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n' > "$wf"
@@ -298,10 +318,23 @@ setup() {
   # An event-only group is one group for every merge_group run, so distinct
   # queue refs share it and a new run replaces a pending one.
   if group_is_safe "${lines[2]}"; then echo "event-only group accepted"; return 1; fi
-  group_is_safe "\${{ github.event.pull_request.number || github.ref }}"
   group_is_safe "x-\${{github.ref_name}}"
-  if group_is_safe "x-\${{ github.ref_type }}"; then echo "ref_type accepted"; return 1; fi
-  if group_is_safe "github.ref"; then echo "literal text accepted"; return 1; fi
+  group_is_safe "x-\${{ github.repository }}-\${{ github.ref }}"
+  group_is_safe "codeql-\${{ github.event_name }}-\${{ github.ref }}"
+  local bad
+  for bad in \
+    "x-\${{ github.ref_type }}" \
+    "github.ref" \
+    "\${{ github.event.pull_request.number || github.ref }}" \
+    "g-\${{ github.event_name == 'merge_group' && 'mq' || github.ref }}" \
+    "g-\${{ startsWith(github.ref, 'refs/heads/gh-readonly-queue') && 'mq' || github.ref }}" \
+    "g-\${{ github.event_name }}-\${{ 'github.ref' }}" \
+    "g-\${{ github.ref_name && 'const' }}" \
+    "g-\${{ github.workflow }}#github.ref}" \
+    "g-\${{ github.workflow }}" \
+    "g-\${{ github.ref"; do
+    if group_is_safe "$bad"; then echo "accepted: $bad"; return 1; fi
+  done
 }
 
 @test "group_values reads the string form of concurrency too" {
