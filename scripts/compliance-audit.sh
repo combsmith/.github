@@ -431,6 +431,12 @@ RULESETS_SRC_DIR="${RULESETS_SRC_DIR:-$SCRIPT_DIR/../standards/rulesets}"
 # shellcheck source=lib/required-checks.sh
 . "$SCRIPT_DIR/lib/required-checks.sh"
 
+# Merge-queue audit decisions (merge-queue ADR §7, #1836) — mq_branch_facts,
+# mq_repo_targeted, mq_workflow_facts, mq_contexts_no_merge_group. Pure; the
+# reads are done by check_merge_queue below.
+# shellcheck source=lib/merge-queue-audit.sh
+. "$SCRIPT_DIR/lib/merge-queue-audit.sh"
+
 # AGENTS.md structural linter — the pure, data-driven driver (amdl_lint) and its
 # default rule-set path (AMDL_DEFAULT_RULES). Sourced, not exec'd: agents-md-lint.sh
 # guards its CLI behind a BASH_SOURCE check, so sourcing only defines functions.
@@ -989,6 +995,7 @@ check_rulesets() {
       "Could not list or parse the rulesets that apply to this repo (\`repos/$ORG/$repo/rulesets?includes_parents=true\`), so no ruleset check ran. Treating as unknown, not a pass (fail closed)." \
       "standards/github-settings.md#repository-rulesets"
     check_code_scanning_rule "$repo" "$default_branch"
+    check_merge_queue "$repo" "$default_branch"
     return 0
   fi
 
@@ -1016,6 +1023,7 @@ check_rulesets() {
   check_ruleset_contents "$repo" "$rulesets_json"
   check_declared_required_checks "$repo" "$rulesets_json" "$default_branch"
   check_code_scanning_rule "$repo" "$default_branch"
+  check_merge_queue "$repo" "$default_branch" "$rulesets_json"
 }
 
 # ---------------------------------------------------------------------------
@@ -1273,6 +1281,29 @@ RULESET_REF_JQ='
     and ((((.conditions.ref_name.exclude) // []) | any(_ref_matches($db))) | not);
 '
 
+# effective_declared_checks <repo> <rulesets_json> <declared_checks_json>
+#   Echo the declared checks apply-rulesets.sh actually puts live with their own
+#   app pin. The repo's code-quality is the variant CODEQL_REUSABLE_RULESET_NAME
+#   for a repo in CODEQL_REUSABLE_RULESET_REPOS (#1706), else code-quality.
+#   - Org-owned (an Organization ruleset of that same name in <rulesets_json>,
+#     #1668; apply_one checks the name it applies, not its sibling): apply_addon drops a declaration only when the live org rules carry
+#     the same context AND app (rc_drop_codified strict), so keep every one.
+#   - Repo-level: rc_merge_payload keeps the codified entry of that ruleset's
+#     file over a same-context declaration, so drop those (rc_drop_codified).
+#   Fail (status 1) when the codified source is missing or unparseable.
+effective_declared_checks() {
+  local repo="$1" rulesets_json="$2" declared="$3" cq_name="code-quality" src out
+  codeql_reusable_ruleset "$repo" && cq_name="$CODEQL_REUSABLE_RULESET_NAME"
+  if jq -e --arg n "$cq_name" 'any(.[]?; .name == $n and .source_type == "Organization")' \
+    >/dev/null 2>&1 <<< "$rulesets_json"; then
+    printf '%s\n' "$declared"
+    return 0
+  fi
+  src=$(jq -c . "$RULESETS_SRC_DIR/$cq_name.json" 2>/dev/null) && [[ -n "$src" ]] || return 1
+  out=$(rc_drop_codified "$src" "$declared" 2>/dev/null) && [[ -n "$out" ]] || return 1
+  printf '%s\n' "$out"
+}
+
 # check_declared_required_checks <repo> <rulesets_json> <default_branch>
 # A repo may declare extra required status checks in .github/required-checks.json
 # (standards/github-settings.md#repo-declared-required-checks, #1410), which
@@ -1318,22 +1349,19 @@ check_declared_required_checks() {
     return 0
   fi
   rm -f "$err"
-  # A repo-level code-quality: the applier keeps a codified entry over a
-  # same-context declaration, so only audit the declarations it actually merges.
-  # An org code-quality (#1668): apply_addon drops a declaration only when the
-  # live org rules carry the same context AND app (rc_drop_codified strict), so
-  # keep every declaration and verify its app pin against the live rules below.
-  local codified
-  if jq -e 'any(.[]?; .name == "code-quality" and .source_type == "Organization")' >/dev/null 2>&1 <<< "$rulesets_json"; then
-    :
-  elif ! codified=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$codified" ]] \
-    || ! declared=$(rc_drop_codified "$codified" "$declared" 2>/dev/null) || [[ -z "$declared" ]]; then
+  # Only audit the declarations the applier actually puts live with their own
+  # pin (effective_declared_checks); under an org code-quality that is every
+  # one, verified against the live rules below.
+  local effective cq_file="code-quality"
+  codeql_reusable_ruleset "$repo" && cq_file="$CODEQL_REUSABLE_RULESET_NAME"
+  if ! effective=$(effective_declared_checks "$repo" "$rulesets_json" "$declared"); then
     mark_repo_inconclusive "$repo"
     add_finding "$repo" "rulesets" "declared-required-checks-source-invalid" "error" \
-      "Cannot compare declared required checks: the codified source \`standards/rulesets/code-quality.json\` is missing or unparseable. Fail closed." \
+      "Cannot compare declared required checks: the codified source \`standards/rulesets/$cq_file.json\` is missing or unparseable. Fail closed." \
       "$std_ref"
     return 0
   fi
+  declared="$effective"
   [[ "$declared" = "[]" ]] && return 0
 
   # Absence of code-quality is reported by check_rulesets (missing-code-quality).
@@ -1341,10 +1369,11 @@ check_declared_required_checks() {
   # declared-required-check-missing-* issue open. Only a repo that declares
   # checks is marked: marking every repo without code-quality would hold back
   # issue auto-closure fleet-wide.
-  # Every code-quality (org and repo copy, during the cutover overlap) and the
-  # add-on: their rules are pooled, so a declared check enforced by any passes.
+  # Every code-quality (org and repo copy, during the cutover overlap), its
+  # CodeQL-reusable variant (which carries the declared checks on a listed repo)
+  # and the add-on: their rules are pooled, so a declared check enforced by any passes.
   local ids rs_id rs live='{"rules":[]}'
-  ids=$(jq -r --arg a "$ADDON_RULESET" '.[]? | select(.name == "code-quality" or .name == $a or .source_type == "Organization") | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
+  ids=$(jq -r --arg a "$ADDON_RULESET" --arg v "$CODEQL_REUSABLE_RULESET_NAME" '.[]? | select(.name == "code-quality" or .name == $v or .name == $a or .source_type == "Organization") | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
   if [[ -z "$ids" ]]; then
     mark_repo_inconclusive "$repo"
     return 0
@@ -1437,6 +1466,374 @@ check_code_scanning_rule() {
         "$CODE_SCANNING_STANDARD_REF"
     fi
   done <<< "$shortfall"
+}
+
+# ---------------------------------------------------------------------------
+# Check: merge queue and strict (merge-queue ADR §7, docs/initiatives/merge-queue-adr.md)
+# ---------------------------------------------------------------------------
+# One read of the rules that apply to the default branch decides whether a queue
+# is live (a merge_queue rule; classic-protection queues are not sanctioned) and
+# whether strict ("require branches to be up to date") is on (any
+# required_status_checks rule strict: the most restrictive wins). Severities the
+# ADR left to the audit were ruled by sf-architect (2026-12-27):
+#
+#   strict-off-without-merge-queue   error    every repo: strict off, no queue
+#   strict-enabled-with-merge-queue  warning  every repo: strict still on where
+#                                             the queue is live (expected between
+#                                             §6.1 steps 2 and 4 only)
+#   merge-queue-rule-missing         warning  merge-queue.json targets the repo,
+#                                             no live rule (the apply is a gated,
+#                                             Maintainer-approved step; raise to
+#                                             error once T1 passes and include widens)
+#   merge-queue-parameter-drift-<p>  error    a live merge_queue parameter differs
+#                                             from merge-queue.json (exact compare)
+#   required-check-no-merge-group-<c>         a live or declared required context no
+#                                    error where the queue is live,
+#                                    warning where only targeted:
+#                                             workflow triggering on merge_group
+#                                             provides (or none provides at all)
+#   unfiltered-push-trigger-<wf>     warning  a push trigger that also fires on the
+#                                             queue's gh-readonly-queue/* branches
+#
+# The last two run only on a repo with a live queue or one merge-queue.json
+# targets. merge-queue.json is absent until it is codified (#1841): then the
+# targeted set is empty and rule-missing / drift skip, while the strict checks
+# still run. A file that is present but unusable fails closed.
+MERGE_QUEUE_STANDARD_REF="docs/initiatives/merge-queue-adr.md#7-compliance-checks"
+MERGE_QUEUE_PROVIDER_REF="standards/ci-standards.md#centralization-tiers"
+
+check_merge_queue() {
+  local repo="$1" default_branch="${2:-main}" rulesets_json="${3:-}"
+
+  local rules="" api_ok=0 facts
+  rules=$(gh api --paginate "repos/$ORG/$repo/rules/branches/$default_branch" 2>/dev/null | jq -cs 'add // []' 2>/dev/null) || api_ok=$?
+  if [[ "$api_ok" -ne 0 ]] || ! facts=$(mq_branch_facts "$rules"); then
+    mark_repo_inconclusive "$repo"
+    add_finding "$repo" "rulesets" "merge-queue-rules-unreadable" "error" \
+      "Could not read the rules that apply to \`$default_branch\` (\`GET repos/$ORG/$repo/rules/branches/$default_branch\`), so the merge-queue and strict checks did not run. Treating as unknown, not as \"no queue\" or \"strict off\" (fail closed)." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  local queue strict
+  queue=$(jq -r '.queue' <<< "$facts")
+  strict=$(jq -r '.strict' <<< "$facts")
+
+  if [[ "$strict" = "false" && "$queue" != "true" ]]; then
+    add_finding "$repo" "rulesets" "strict-off-without-merge-queue" "error" \
+      "No required-status-checks ruleset on \`$default_branch\` requires branches to be up to date (\`strict_required_status_checks_policy\` is false on every one) and no merge queue is live, so two pull requests that each passed alone can merge untested together. Restore strict (\`scripts/apply-rulesets.sh --org code-quality\`) or put the repo under the \`merge-queue\` ruleset first (merge-queue ADR §3.2, §6.1)." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  elif [[ "$strict" = "true" && "$queue" = "true" ]]; then
+    add_finding "$repo" "rulesets" "strict-enabled-with-merge-queue" "warning" \
+      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). That is expected only between rollout steps 2 and 4 (merge-queue ADR §6.1); strict comes off fleet-wide in one org apply of \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` once the queue is live on every repo they target. That org apply leaves repo-level rulesets untouched: the \`$ADDON_RULESET\` add-on (strict copied from \`code-quality\`) and any repo-level \`code-quality\` or \`code-quality-codeql-reusable\` copy on a repo no org ruleset covers. Then run \`scripts/apply-rulesets.sh\` on each such repo and verify strict is off on every one." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  fi
+
+  # --- The codified merge-queue ruleset ------------------------------------
+  local codified_file="$RULESETS_SRC_DIR/merge-queue.json" codified="" exp_params="" targeted=false trc=0
+  if [[ ! -f "$codified_file" ]]; then
+    : # Not codified yet: nothing targets the repo (logged once, in main).
+  elif ! codified=$(jq -c . "$codified_file" 2>/dev/null) \
+    || ! exp_params=$(jq -c '[.rules[]? | select(.type == "merge_queue") | .parameters][0]
+        # Every parameter GitHub requires on a merge_queue rule, or the drift
+        # compare would pass over a list or a partial object (fail closed).
+        | select(type == "object" and (["merge_method", "grouping_strategy",
+            "min_entries_to_merge", "min_entries_to_merge_wait_minutes",
+            "max_entries_to_merge", "max_entries_to_build",
+            "check_response_timeout_minutes"] - keys | length) == 0)' <<< "$codified" 2>/dev/null) \
+    || [[ -z "$exp_params" ]]; then
+    mark_repo_inconclusive "$repo"
+    add_finding "$repo" "rulesets" "merge-queue-source-invalid" "error" \
+      "Cannot audit the merge queue: the codified source \`standards/rulesets/merge-queue.json\` is unparseable or has no \`merge_queue\` rule parameters. Fail closed." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    codified=""
+  else
+    mq_repo_targeted "$codified" "$repo" || trc=$?
+    case "$trc" in
+      0) targeted=true ;;
+      1) ;;
+      *)
+        mark_repo_inconclusive "$repo"
+        add_finding "$repo" "rulesets" "merge-queue-source-invalid" "error" \
+          "Cannot tell whether \`standards/rulesets/merge-queue.json\` targets this repo: it has no \`conditions.repository_name\`. Fail closed." \
+          "$MERGE_QUEUE_STANDARD_REF"
+        codified="" ;;
+    esac
+  fi
+
+  if [[ "$targeted" = true && "$queue" != "true" ]]; then
+    add_finding "$repo" "rulesets" "merge-queue-rule-missing" "warning" \
+      "\`standards/rulesets/merge-queue.json\` targets this repo, but no \`merge_queue\` rule applies to \`$default_branch\`. Applying it (\`scripts/apply-rulesets.sh --org merge-queue\`) is a separate, Maintainer-approved rollout step (merge-queue ADR §6.1); do not run it without that approval." \
+      "$MERGE_QUEUE_STANDARD_REF"
+  fi
+
+  if [[ -n "$codified" && "$queue" = "true" ]]; then
+    local live drift param expected actual slug seen=" "
+    while IFS= read -r live; do
+      [[ -z "$live" ]] && continue
+      if ! drift=$(jq -rn --argjson exp "$exp_params" --argjson act "$live" "$RULESET_DRIFT_JQ" 2>/dev/null); then
+        mark_repo_inconclusive "$repo"
+        add_finding "$repo" "rulesets" "merge-queue-parameter-uncomparable" "error" \
+          "Could not compare the live \`merge_queue\` rule on \`$default_branch\` against \`standards/rulesets/merge-queue.json\`. Fail closed." \
+          "$MERGE_QUEUE_STANDARD_REF"
+        continue
+      fi
+      while IFS=$'\t' read -r param expected actual || [[ -n "$param" ]]; do
+        [[ -z "$param" ]] && continue
+        slug=$(printf '%s' "$param" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+        # Two live merge_queue rules drifting alike: report the parameter once.
+        [[ "$seen" == *" $slug "* ]] && continue
+        seen+="$slug "
+        add_finding "$repo" "rulesets" "merge-queue-parameter-drift-$slug" "error" \
+          "The live \`merge_queue\` rule on \`$default_branch\` has drifted on \`$param\` from \`standards/rulesets/merge-queue.json\`: expected \`$expected\`, actual \`$actual\`. Change the JSON first if the value should move (merge-queue ADR §3.1); otherwise converge with \`scripts/apply-rulesets.sh --org merge-queue\`." \
+          "$MERGE_QUEUE_STANDARD_REF"
+      done <<< "$drift"
+    done < <(jq -c '.queue_rules[].parameters' <<< "$facts")
+  fi
+
+  # --- Workflows: merge_group providers and push triggers -------------------
+  [[ "$queue" = "true" || "$targeted" = true ]] || return 0
+  check_merge_queue_workflows "$repo" "$default_branch" "$queue" "$(jq -c '.contexts' <<< "$facts")" \
+    "$(jq -c '.app_pinned' <<< "$facts")" "$rulesets_json"
+}
+
+# check_merge_queue_workflows <repo> <default_branch> <queue_live> <live_contexts_json> [<app_pinned_json>] [<rulesets_json>]
+# The required-check-no-merge-group and unfiltered-push-trigger halves of
+# check_merge_queue: read every workflow once, then decide with the pure helpers.
+# <app_pinned_json> is mq_branch_facts' app_pinned: requirements pinned to an
+# app other than GitHub Actions, which no workflow job can satisfy.
+# <rulesets_json> is the repo's ruleset list (check_rulesets); empty when it
+# could not be read, and then every declaration is kept (the repo is already
+# inconclusive for rulesets-unfetchable).
+check_merge_queue_workflows() {
+  local repo="$1" default_branch="$2" queue="$3" contexts="$4" pinned="${5:-[]}" rulesets_json="${6:-}"
+  local no_mg_sev="warning"
+  [[ "$queue" = "true" ]] && no_mg_sev="error"
+
+  # Declared contexts (.github/required-checks.json). A 404 declares nothing;
+  # an unreadable or invalid file is reported by check_declared_required_checks,
+  # so here it only holds this check's open issues open.
+  local raw err rc=0 declared
+  err=$(mktemp)
+  raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
+    "repos/$ORG/$repo/contents/$RC_DECLARED_PATH" 2>"$err") || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    response_is_http_404 "$(cat "$err")" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+  elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
+    # Audit only the effective declarations (effective_declared_checks), as
+    # check_declared_required_checks does: under a repo-level code-quality the
+    # applier keeps a codified entry over a same-context declaration, so that
+    # declaration's app pin is never live. With the ruleset list unknown
+    # (rulesets-unfetchable, repo already inconclusive) keep every declaration.
+    local effective
+    if [[ -n "$rulesets_json" ]]; then
+      if effective=$(effective_declared_checks "$repo" "$rulesets_json" "$declared"); then
+        declared="$effective"
+      else
+        # check_declared_required_checks reports the unusable source; keep every
+        # declaration (never drop one unverified) and hold this check open.
+        mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+      fi
+    fi
+    contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")
+    pinned=$(jq -c --argjson d "$declared" --argjson a "$MQ_ACTIONS_APP_ID" \
+      '(. + [$d[] | select(.integration_id != $a) | {context, integration_id}]) | unique' <<< "$pinned")
+  else
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+  fi
+  rm -f "$err"
+
+  # A context pinned to another app cannot come from a workflow job (Actions
+  # posts those): report it now, whatever the workflow reads below decide.
+  local context apps slug
+  while IFS=$'\t' read -r context apps; do
+    [[ -z "$context" ]] && continue
+    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
+      "Required check \`$context\` is pinned to app \`integration_id\` $apps, not GitHub Actions ($MQ_ACTIONS_APP_ID), so no workflow job can satisfy it and the audit cannot tell whether that app reports on merge groups. An app-posted context cannot be relied on to report on a merge queue ref (ci-standards.md, Required-check stubs must support \`merge_group\`): bind it to GitHub Actions and provide it from a workflow that triggers on \`merge_group\`, or stop requiring it. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
+      "$MERGE_QUEUE_PROVIDER_REF"
+  done < <(jq -r 'group_by(.context)[] | [.[0].context, ([.[].integration_id | tostring] | unique | join(", "))] | @tsv' <<< "$pinned")
+
+  local names list_rc=0
+  names=$(list_workflow_files "$repo") || list_rc=$?
+  if [[ "$list_rc" -eq 1 ]]; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not list \`.github/workflows\`, so the merge-queue workflow checks (required checks reporting on \`merge_group\`, push triggers on queue branches) did not run. Fail closed." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  # Workflows are parsed with mikefarah yq v4 (preinstalled on GitHub's
+  # ubuntu runners). Without it nothing can be decided: fail closed.
+  if ! yq --version 2>/dev/null | grep -q 'mikefarah'; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "The audit could not parse workflows (mikefarah \`yq\` v4 is not available where it ran), so the merge-queue workflow checks did not run for this repo. Fail closed: this is an audit-environment fault, not a repo change." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  # A workflow disabled in Actions never runs, so it provides nothing on a
+  # merge group (its callees are read by path and run whatever their own
+  # state). Unreadable states leave every provider verdict open: fail closed.
+  local disabled
+  # gh_api: the bounded retry the other audit reads use.
+  if ! disabled=$(gh_api --paginate "repos/$ORG/$repo/actions/workflows?per_page=100" \
+      --jq '.workflows[] | select(.state != "active") | .path' 2>/dev/null); then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not read the Actions workflow states, so whether each required check's provider workflow is enabled could not be decided. Fail closed: re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  local wfs='[]' wf body json wfacts unread="" entry callee ujob via held='[]' unresolved=""
+  while IFS= read -r wf; do
+    [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
+    # Only the first YAML document counts (GitHub reads one), so a stray
+    # trailing `---` cannot turn the facts into two JSON values.
+    if ! body=$(gh api -H "Accept: application/vnd.github.raw+json" \
+        "repos/$ORG/$repo/contents/.github/workflows/$wf" 2>/dev/null) \
+      || ! json=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$body" 2>/dev/null) \
+      || ! wfacts=$(mq_workflow_facts "$json" "$default_branch") || [[ -z "$wfacts" ]] \
+      || ! entry=$(jq -c --arg f "$wf" --argjson x "$wfacts" '[{file: $f, facts: $x}]' 2>/dev/null <<< 'null'); then
+      unread+="${unread:+, }\`$wf\`"
+      continue
+    fi
+    if grep -qxF ".github/workflows/$wf" <<< "$disabled"; then
+      wfacts=$(jq -c '.merge_group = false | .push_on_queue = false | .disabled = true' <<< "$wfacts")
+      entry=$(jq -c --argjson x "$wfacts" '.[0].facts = $x' <<< "$entry")
+    fi
+    # An unresolved callee may define any inner job, so a required context
+    # under its caller's prefix is undecided: hold those contexts open and
+    # report the callee, but keep deciding the others. A caller no required
+    # context runs through is moot.
+    if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
+      while IFS= read -r ujob; do
+        [[ -z "$ujob" ]] && continue
+        callee=$(jq -r '.uses' <<< "$ujob")
+        if via=$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]" 2>/dev/null) \
+          && via=$(jq -Rsc 'split("\n") | map(select(length > 0))' <<< "$via" 2>/dev/null); then
+          [[ "$via" != "[]" ]] || continue
+          held=$(jq -c --argjson v "$via" '(. + $v) | unique' <<< "$held")
+          unresolved+="${unresolved:+, }\`$callee\` (called by \`$wf\`)"
+        else
+          # A helper failure counts as "may provide any": fail closed for all.
+          unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
+        fi
+      done < <(jq -c '.[0].facts.jobs[] | select(.reusable and (has("inner") | not))' <<< "$entry")
+    fi
+    wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
+    if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
+      add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "unfiltered-push-trigger-$wf" "warning" \
+        "Workflow \`$wf\` has a \`push\` trigger that also fires on the merge queue's \`gh-readonly-queue/$default_branch/*\` branches (no branch filter, or one that matches them), so every queued group runs it twice. Filter it, e.g. \`branches: [$default_branch]\`." \
+        "$MERGE_QUEUE_STANDARD_REF"
+    fi
+  done <<< "$names"
+
+  # A workflow that could not be read or parsed may be the provider (with
+  # merge_group) of any context, so no provider verdict is definite: report the
+  # unreadable files instead, and hold the provider check open.
+  if [[ -n "$unread" ]]; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not read or parse $unread (in \`.github/workflows\` unless named otherwise), so whether each required check reports on \`merge_group\` could not be decided (that file may be the provider). Fail closed: fix the file (one YAML document GitHub can parse) or re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  # Contexts behind an unresolved callee: report the callee, hold each of
+  # those contexts open, and decide the rest below.
+  if [[ "$held" != "[]" ]]; then
+    local hctx
+    while IFS= read -r hctx; do
+      [[ -z "$hctx" ]] && continue
+      mark_checks_inconclusive "$repo" "required-check-no-merge-group-$(printf '%s' "$hctx" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+    done < <(jq -r '.[]' <<< "$held")
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not resolve $unresolved, so whether \`$(jq -r 'join("`, `")' <<< "$held")\` reports on \`merge_group\` could not be decided (the callee defines those jobs). Fail closed for those checks: make the callee readable (and not itself a caller of another reusable) or re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    contexts=$(jq -c --argjson h "$held" '. - $h' <<< "$contexts")
+  fi
+
+  # A context pinned to another app cannot come from a workflow job (Actions
+  # posts those), so it is reported below and never matched to a job.
+  local missing
+  contexts=$(jq -c --argjson p "$pinned" '. - [$p[].context]' <<< "$contexts")
+  if ! missing=$(mq_contexts_no_merge_group "$contexts" "$wfs" 2>/dev/null); then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    warn "Merge queue: could not compare the required contexts of $repo against its workflows"
+    return 0
+  fi
+
+  local line rest context files exprs slug why
+
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    # Split by hand: with IFS=$'\t' read, an empty middle field collapses
+    # (tab is IFS whitespace) and the third column would land in the second.
+    context=${line%%$'\t'*}; rest=${line#*$'\t'}
+    files=${rest%%$'\t'*}; exprs=${rest#*$'\t'}
+    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+    local dis="" pf ndis=0 nprov=0 verb="is" rest_note=""
+    for pf in ${files//,/ }; do
+      nprov=$((nprov + 1))
+      grep -qxF ".github/workflows/$pf" <<< "$disabled" && { dis+="${dis:+, }\`$pf\`"; ndis=$((ndis + 1)); }
+    done
+    [[ "$ndis" -gt 1 ]] && verb="are"
+    [[ "$ndis" -lt "$nprov" ]] && rest_note=" and the rest do not trigger on \`merge_group\`"
+    if [[ -n "$dis" ]]; then
+      why="it comes from \`${files//,/\`, \`}\`, where $dis $verb disabled in Actions (a disabled workflow never runs)$rest_note. Enable the provider and make sure it triggers on \`merge_group\`"
+    elif [[ -n "$files" ]]; then
+      why="it comes from \`${files//,/\`, \`}\`, which does not trigger on \`merge_group\`. Add a top-level \`merge_group:\` alongside \`pull_request\` (a caller stub's template carries it; reusables need nothing)"
+    elif [[ -n "$exprs" ]]; then
+      why="no workflow job in \`.github/workflows\` has it as a literal name, and \`${exprs//,/\`, \`}\` names a job only by a \`\${{ }}\` expression the audit cannot evaluate. Give that job a literal name (or a literal prefix) so the provider can be verified, and make sure its workflow triggers on \`merge_group\`"
+    else
+      why="no workflow in \`.github/workflows\` provides it (an app-posted context, CodeQL default setup, or a renamed job), so it can never report on a merge group. Provide it from a workflow that triggers on \`merge_group\`, or stop requiring it"
+    fi
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
+      "Required check \`$context\` cannot report on a merge group: $why. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
+      "$MERGE_QUEUE_PROVIDER_REF"
+  done <<< "$missing"
+}
+
+# Add `inner` (the called workflow's jobs as [{name, matrix}]) to each
+# reusable-caller job of a one-element [{file, facts}] entry, so a required
+# "<caller> / <inner>" context is only matched by a job the called workflow
+# really defines. A callee that could not be read or parsed, or that itself
+# calls a reusable (nested, not resolved here), leaves its caller job without
+# `inner`. Prints the entry; returns 1 when any callee was unresolved, so the
+# caller fails closed for the contexts such a job could provide.
+mq_resolve_inner_jobs() {
+  local repo="$1" entry="$2" rc=0 u path ref owner_repo raw names
+  while IFS= read -r u; do
+    [[ -z "$u" ]] && continue
+    if [[ "$u" == ./* ]]; then
+      owner_repo="$ORG/$repo"; path=${u#./}; ref=""
+    else
+      ref=${u##*@}; path=${u%@*}
+      owner_repo=$(cut -d/ -f1-2 <<< "$path"); path=${path#*/*/}
+    fi
+    if raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
+          "repos/$owner_repo/contents/$path${ref:+?ref=$(jq -rn --arg r "$ref" '$r | @uri')}" 2>/dev/null) \
+      && names=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$raw" 2>/dev/null \
+        | jq -ce 'if (.jobs // {}) | any(.[]; .uses != null) then error("nested")
+                  else [(.jobs // {}) | to_entries[]
+                        | {name: ((.value.name // .key) | tostring),
+                           matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null)}] end' 2>/dev/null); then
+      entry=$(jq -c --arg u "$u" --argjson n "$names" \
+        '.[0].facts.jobs |= map(if .uses == $u then . + {inner: $n} else . end)' <<< "$entry")
+    else
+      rc=1
+    fi
+  done < <(jq -r '.[0].facts.jobs[] | select(.reusable) | .uses // empty' <<< "$entry" | sort -u)
+  printf '%s\n' "$entry"
+  return "$rc"
 }
 
 # ---------------------------------------------------------------------------
@@ -4391,6 +4788,10 @@ main() {
       # Fall through: the zero-repo tail still writes summary.md and issue-counts.json.
       info "All repositories in $ORG are excluded (not-served); audit completes with no findings"
     fi
+  fi
+
+  if [[ ! -f "$RULESETS_SRC_DIR/merge-queue.json" ]]; then
+    info "Merge queue: standards/rulesets/merge-queue.json is not codified yet; merge-queue-rule-missing and parameter-drift are skipped (the strict checks still run)"
   fi
 
   local repo_count=0
