@@ -84,6 +84,28 @@ because default setup cannot be given one. In this repo
 `standards/rulesets/code-quality.json` has no providing workflow that triggers on
 `merge_group`.
 
+**Fleet merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+§3.3, 2026-12-27).** Once the `merge-queue` org ruleset covers the fleet, this rule
+covers two more providers. Until each is fixed, that repo cannot join the queue:
+
+- **The fleet `sonarcloud.yml` template** ([`standards/workflows/sonarcloud.yml`](workflows/sonarcloud.yml))
+  provides the required `SonarCloud` context. On `main` it has no `merge_group` trigger;
+  #1837 adds the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no
+  quality-gate wait on `merge_group`, as this repo's own `.github/workflows/sonarcloud.yml`
+  does ([§3](#3-sonarcloud-analysis-sonarcloudyml)), and brings the template under
+  `test/scripts/standards-templates/merge-group-required-checks.bats`.
+- **Repo-declared checks** (`.github/required-checks.json`, e.g. `mutation (all)` in
+  `empower-personal-dashboard`) must each report on `merge_group` before the repo
+  joins the queue. A declared check without the trigger stalls the queue for the full
+  `check_response_timeout_minutes` and ejects the entry.
+
+In both cases `merge_group` is added alongside `pull_request`, never in its place: a
+PR enters the queue only once its required checks have passed on the PR itself.
+
+A caller stub template gets a top-level `merge_group:` with no keys; reusables need
+nothing. No required workflow may cancel a merge-group run through a shared
+concurrency group, because a cancelled run ejects its entries.
+
 ### Reusable workflow versioning — the `stable` channel
 
 **Standard.** Every reusable workflow is versioned by a **moving `stable`
@@ -963,6 +985,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:  # the required check must report on the merge queue's ref
 
 jobs:
   sonarcloud:
@@ -977,6 +1000,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # On merge_group, name the base branch so a queued PR is not recorded as
+      # a new SonarCloud branch. Empty on push and pull_request.
+      - name: Resolve Sonar branch name
+        id: branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: ...  # see standards/workflows/sonarcloud.yml
       # Token gate: outputs present=true|false; fails a fork PR that has no
       # token, whatever vars.SONAR_BOOTSTRAP says. Full script:
       # standards/workflows/sonarcloud.yml (the canonical copy).
@@ -995,20 +1026,30 @@ jobs:
       - name: SonarCloud Scan
         id: sonar
         if: steps.token.outputs.present == 'true'
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
-          args: ${{ github.event_name == 'pull_request' && '-Dsonar.qualitygate.wait=true' || '' }}
+          args: >-
+            ${{ steps.branch.outputs.name != '' &&
+            format('-Dsonar.branch.name={0}', steps.branch.outputs.name)
+            || '' }}
+            ${{ github.event_name == 'pull_request' &&
+            '-Dsonar.qualitygate.wait=true' || '' }}
         continue-on-error: true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: SonarCloud Scan (retry)
         id: sonar_retry
         if: steps.token.outputs.present == 'true' && steps.sonar.outcome == 'failure' && hashFiles('.scannerwork/report-task.txt') == ''
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8.3.0
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
-          args: ${{ github.event_name == 'pull_request' && '-Dsonar.qualitygate.wait=true' || '' }}
+          args: >-
+            ${{ steps.branch.outputs.name != '' &&
+            format('-Dsonar.branch.name={0}', steps.branch.outputs.name)
+            || '' }}
+            ${{ github.event_name == 'pull_request' &&
+            '-Dsonar.qualitygate.wait=true' || '' }}
       - name: Fail on SonarCloud quality gate
         if: steps.token.outputs.present == 'true' && steps.sonar.outcome == 'failure' && steps.sonar_retry.outcome == 'skipped'
         run: exit 1
@@ -1558,7 +1599,12 @@ On each run the workflow:
    then for each eligible PR that is behind the base branch **and** whose update
    gate passes (see below), calls `PUT /pulls/{n}/update-branch` with `merge`
    method to fast-forward it.
-   The `merge` method is used (never `rebase`) so existing approvals are not invalidated.
+   The `merge` method is used (never `rebase`) so the PR's own commits keep their SHAs.
+   It does not keep approvals: `pr-quality.json` sets `dismiss_stale_reviews_on_push`
+   and `require_last_push_approval` to `true`, so any update push can dismiss an
+   approval. Under the merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+   §4.4, after the strict flip), clean behind PRs are not updated, so they no longer
+   churn approvals. Conflicting PRs are still attempted.
 3. On `workflows` permission error: posts an idempotent comment (sentinel `<!-- auto-rebase-blocked -->`) asking the author to rebase manually.
 4. On merge conflict (422): deletes any prior sentinel and posts a fresh comment
    (sentinel `<!-- auto-rebase-conflict -->`), which triggers the `claude-rebase`
@@ -1568,11 +1614,32 @@ On each run the workflow:
 **Update gate (#1272):** being behind only matters if it blocks something, and
 each update restarts every review/CI cycle on the PR. A behind PR is updated only
 when the base branch's *effective* rules (rulesets and classic protection, read
-via the API) require branches to be up to date; merge-queue membership and
-auto-merge are not conditions. Conflicting PRs are still
+via the API) require branches to be up to date; a PR's own merge-queue
+membership and auto-merge are not conditions. Conflicting PRs are still
 attempted so the conflict notice fires, and an unreadable gate fails safe to
-updating. The pure decision lives in `.github/scripts/auto-rebase/lib/update-gate.sh`;
+updating, except where the base branch requires a merge queue
+(merge-queue ADR §4.4, `docs/initiatives/merge-queue-adr.md` (#1836)): there,
+unreadable strict rules are decided as strict-off, and mergeability still
+unknown after polling skips with a warning. The base requires a queue when its
+rules carry a `merge_queue` rule or the PR's GraphQL `isMergeQueueEnabled` is
+true; that signal is consulted only on those two paths.
+The pure decision lives in `.github/scripts/auto-rebase/lib/update-gate.sh`;
 facts are gathered by `lib/gate-facts.sh`.
+
+**Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+§4.4, 2026-12-27).** From the strict flip (ADR §6.1, step 4) the queue, not this
+workflow, tests each PR against the latest `main`, so keeping PRs up to date is no
+longer this workflow's purpose. It stays as the **conflict notifier**: with strict off
+the gate skips a behind PR that merges cleanly and still attempts a conflicting one, so
+the `<!-- auto-rebase-conflict -->` notice and the `claude-rebase` path keep firing. It
+is also the rollback path (ADR §8), so it is not retired. The fail-safe changes before
+the flip, only where the base requires a queue: strict rules that cannot be read are
+decided as strict-off (a clean PR is skipped with a warning, a conflicting one is still
+attempted), and mergeability still unknown after the polls in `lib/gate-facts.sh`
+**skips and warns** instead of updating. With no evidence of a queue the gate still
+fails safe to updating. Until the flip, branches must be up to date and the behaviour above stands
+(ADR §4.4: a skip for clean behind PRs on queued bases before the flip is conditional
+on ring-0 trial T2).
 
 **Eligibility:** Which behind PRs to update is selectable via a tunable
 `eligibility` input:

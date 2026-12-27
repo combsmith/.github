@@ -63,8 +63,9 @@ active rulesets (`GET /repos/{repo}/rules/branches/{branch}`,
 (`GET /repos/{repo}/branches/{branch}/protection/required_status_checks`, `.strict`). Nothing is
 hard-coded, so re-enabling the strict policy brings back update-every-behind-PR with no code change.
 
-Merge-queue membership and auto-merge are deliberately not conditions: with the strict policy off,
-being behind does not stop a PR entering the queue, and the queue builds its own merge commit.
+A PR's own merge-queue membership and auto-merge are deliberately not conditions: with the strict
+policy off, being behind does not stop a PR entering the queue, and the queue builds its own merge
+commit.
 
 A PR in **merge conflict** (`mergeable: CONFLICTING`) is still attempted, so the
 existing conflict notice and dev-lead recovery still fire. While GitHub is
@@ -75,7 +76,28 @@ gate re-polls a few times.
 before the gate existed, and the log line says `could not evaluate`. That covers
 unreadable rules or protection (API error, 403 for a token without admin
 access), unreadable PR mergeability, and mergeability that is still unknown after
-polling. An unreadable configuration never causes a skip.
+polling.
+
+**Under a merge queue** (merge-queue ADR §4.4, `docs/initiatives/merge-queue-adr.md` (#1836)) the
+queue tests each PR against the latest base, so an update is only churn. When the base requires a
+queue, the two unreadable paths skip and warn instead of updating:
+
+- strict rules that can't be read are decided as strict-off: a mergeable PR is skipped, a
+  conflicting one is still attempted (so the conflict notice fires);
+- mergeability still unknown after polling is skipped, whether strict is off or
+  unreadable.
+
+Each such skip logs `could not evaluate (...); the base requires a merge queue — skipping` and
+emits a `::warning title=auto-rebase gate::` annotation. The base requires a queue when its rules
+response carries a `merge_queue` rule, **or** the PR's GraphQL `isMergeQueueEnabled` is `true`
+(which also covers a classic-protection queue and an unreadable rules call). When neither source
+says a queue is required (each says no or cannot be read), there is no evidence of a queue
+and the fail safe above stands. The queue signal is only
+consulted on those two paths. With strict `true` it changes nothing: the PR is updated. With
+strict `false` it changes only the unknown-after-polling case, from updating to skipping with a
+warning. Whether a clean behind PR on a queued base should also be skipped while strict is still
+`true` depends on merge-queue trial T2 (ADR §4.4); ring-0 auto-rebase is to be disabled from
+ADR §6.1 step 2 at least until T2 has run.
 
 Each behind PR gets exactly one gate-decision log line (followed by optional outcome messages):
 
@@ -87,10 +109,14 @@ PR #N (ref) is K commit(s) behind BASE — skipping update [gate: none applied (
 
 | Function | Input | Returns |
 |----------|-------|---------|
-| `auto_rebase_strict_policy REPO BRANCH` | `owner/repo`, base branch | prints `true` / `false` / `unknown`; always `0` |
+| `auto_rebase_base_policy REPO BRANCH` | `owner/repo`, base branch | prints `STRICT QUEUE` from one rules read (`true` / `false` / `unknown` each); always `0` |
+| `auto_rebase_strict_policy REPO BRANCH` | `owner/repo`, base branch | prints `true` / `false` / `unknown` (the first word of the above); always `0` |
+| `auto_rebase_pr_gate_state REPO PR` | `owner/repo`, PR number | prints `MERGEABLE QUEUE`: `MERGEABLE` / `CONFLICTING` / `UNKNOWN`, and `isMergeQueueEnabled` as `true` / `false` / `unknown`; always `0` |
 | `auto_rebase_pr_mergeable REPO PR` | `owner/repo`, PR number | prints `MERGEABLE` / `CONFLICTING` / `UNKNOWN`; always `0` |
-| `auto_rebase_gate_decide STRICT MERGEABLE` | gathered state (pure) | prints the reason; `0` update, `1` skip, `3` mergeability pending |
-| `auto_rebase_update_decision STRICT REPO PR` | strict policy + PR | prints the reason; `0` update, `1` skip (polls while pending) |
+| `auto_rebase_gate_decide STRICT MERGEABLE [QUEUE]` | gathered state (pure) | prints the reason; `0` update, `1` skip, `2` skip and warn (merge queue), `3` mergeability pending |
+| `auto_rebase_gate_polls_exhausted QUEUE POLLS` | queue reading + poll count (pure) | prints the reason; `2` skip and warn under a queue, else `0` update as before |
+| `auto_rebase_queue_combine A B` | two queue readings (pure) | prints `true` if either is `true`, `false` if both are `false`, else `unknown` |
+| `auto_rebase_update_decision STRICT REPO PR [QUEUE]` | strict policy + PR (+ the rules' queue reading) | prints the reason; `0` update, `1` skip, `2` skip and warn (polls while pending) |
 
 The polling tunables are `AUTO_REBASE_MERGEABLE_POLLS` (default `5`) and
 `AUTO_REBASE_MERGEABLE_POLL_SECONDS` (default `3`).

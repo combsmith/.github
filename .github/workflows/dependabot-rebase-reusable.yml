@@ -26,6 +26,13 @@
 #      merge is bound to the verified head SHA. Decision logic lives in
 #      .github/scripts/dependabot/lib/ (bats-tested); this file is glue.
 #
+# Under a merge queue (merge-queue ADR §4.3): where main requires a queue
+# (GraphQL isMergeQueueEnabled), step 1 is skipped and step 2 enqueues
+# (enqueuePullRequest, bound to the verified head SHA) instead of merging; the
+# App has no bypass on the queue, so there is no direct merge and no
+# one-per-run limit. A PR already queued is left alone, and an unreadable
+# queue state skips the PR for this run.
+#
 # Why update-branch with APP_TOKEN (not GITHUB_TOKEN or @dependabot rebase):
 #   - GITHUB_TOKEN: GitHub's recursive-trigger guard prevents events from
 #     GITHUB_TOKEN from creating new workflow runs, so CI never runs.
@@ -167,6 +174,46 @@ jobs:
               continue
             fi
 
+            # Merge queue (merge-queue ADR §4.3): where main requires a queue
+            # the App has no bypass on it, so this run never updates the branch
+            # (the queue tests against the latest main) and never merges
+            # directly; it enqueues a PR that passes the merge gate. An
+            # unreadable queue state skips the PR this run (fail closed).
+            QUEUE_STATE=""
+            if ! QUEUE_STATE=$(GH_TOKEN="$APP_TOKEN" dependabot_fetch_queue_state "$REPO" "$PR_NUMBER"); then
+              QUEUE_STATE="unknown unknown"
+            fi
+            read -r QUEUE QUEUED PR_NODE_ID <<< "$QUEUE_STATE"
+            PLAN=$(dependabot_rebase_plan "$QUEUE" "$QUEUED" "$BEHIND")
+
+            if [[ "$PLAN" == "unknown" ]]; then
+              echo "::warning::Skipping PR #$PR_NUMBER — could not read whether main requires a merge queue (or how far the PR is behind); no update or merge this run"
+              continue
+            fi
+            if [[ "$PLAN" == "queued" ]]; then
+              echo "PR #$PR_NUMBER ($HEAD_REF) is already in the merge queue — skipping"
+              continue
+            fi
+            if [[ "$PLAN" == "enqueue" ]]; then
+              echo "PR #$PR_NUMBER ($HEAD_REF) targets a merge queue — checking if ready to enqueue (no branch update)"
+              # Same merge gate as a direct merge: reviews and threads are only
+              # checked at the enqueue, and the App still bypasses the other
+              # rulesets.
+              if ! GH_TOKEN="$APP_TOKEN" dependabot_merge_gate "$REPO" "$PR_NUMBER" "$APP_LOGIN"; then
+                echo "  Skipping — $DEPENDABOT_GATE_REASON"
+                continue
+              fi
+              echo "  Merge gate passed ($DEPENDABOT_GATE_REASON) — enqueuing PR #$PR_NUMBER at $DEPENDABOT_GATE_SHA"
+              # Bound to the verified head (expectedHeadOid). No direct-merge
+              # fallback, and no one-per-run limit: the queue serializes.
+              if GH_TOKEN="$APP_TOKEN" dependabot_enqueue_pr "$PR_NODE_ID" "$DEPENDABOT_GATE_SHA"; then
+                echo "  Enqueued PR #$PR_NUMBER"
+              else
+                echo "::warning::Failed to enqueue PR #$PR_NUMBER at $DEPENDABOT_GATE_SHA (the queue refused it, or the App may lack the permission to enqueue)"
+              fi
+              continue
+            fi
+
             if [[ "$BEHIND" -gt 0 ]]; then
               echo "PR #$PR_NUMBER ($HEAD_REF) is $BEHIND commit(s) behind — updating branch"
 
@@ -183,9 +230,10 @@ jobs:
 
               # update-branch failed (e.g. App lacks 'workflows' permission when
               # main contains workflow file changes, or there is a merge conflict).
-              # Fall through to the direct merge attempt. The bypass actor
-              # (bypass_mode: always) can call the merge API directly when the
-              # branch is behind, provided:
+              # Fall through to the direct merge attempt. Only reached without
+              # a merge queue: under a queue there is no update and no direct
+              # merge (above). The bypass actor (bypass_mode: always) can call
+              # the merge API directly when the branch is behind, provided:
               #   - The PR's own CI has already passed, AND
               #   - strict_required_status_checks_policy is false for this repo.
               # If strict up-to-date checking IS enforced (strict: true), this

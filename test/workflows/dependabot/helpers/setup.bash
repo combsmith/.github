@@ -171,14 +171,23 @@ tt_status() {
 }
 
 # tt_pr_state NODES_JSON [MERGEABLE] [AUTO_MERGE true|false] [HEAD] [ROLLUP_SHA] [HAS_NEXT]
-#   A GraphQL pullRequest object for the check gate.
+#   A GraphQL pullRequest object for the check gate. Its base has no merge
+#   queue (isMergeQueueEnabled false, no mergeQueueEntry); tt_with_queue adds one.
 tt_pr_state() {
   jq -cn --argjson nodes "$1" --arg m "${2:-MERGEABLE}" --arg am "${3:-true}" \
     --arg head "${4:-$HEAD_SHA}" --arg oid "${5:-${4:-$HEAD_SHA}}" --arg next "${6:-false}" '
-    {headRefOid:$head, baseRefName:"main", mergeable:$m,
+    {id:"PR_node5", isMergeQueueEnabled:false, mergeQueueEntry:null,
+     headRefOid:$head, baseRefName:"main", mergeable:$m,
      autoMergeRequest:(if $am == "true" then {enabledAt:"2026-01-01T00:00:00Z"} else null end),
      commits:{nodes:[{commit:{oid:$oid,statusCheckRollup:{contexts:{
        pageInfo:{hasNextPage:($next == "true")}, nodes:$nodes}}}}]}}'
+}
+
+# tt_with_queue STATE_JSON [QUEUED true|false] — STATE_JSON on a base that
+#   requires a merge queue, optionally with the PR already in it.
+tt_with_queue() {
+  jq -c --arg q "${2:-false}" '. + {isMergeQueueEnabled:true,
+    mergeQueueEntry:(if $q == "true" then {state:"QUEUED"} else null end)}' <<<"$1"
 }
 
 # tt_commit SHA AUTHOR COMMITTER [VERIFIED true|false] [PARENTS]
