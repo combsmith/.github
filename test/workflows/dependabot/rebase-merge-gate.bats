@@ -328,14 +328,66 @@ _enqueue_ok() {
   [ -z "$(_merge_calls)" ]
 }
 
-@test "queue: several green PRs are all enqueued (the queue serializes, not this run)" {
+@test "queue: several green PRs are all enqueued, each with its own node id" {
   tt_seed_pr "$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")" "$(_dependabot_only)" "$(_rules_requiring CodeQL)"
-  printf '%s\n' '[{"number":5,"headRefName":"dependabot/npm/foo"},{"number":5,"headRefName":"dependabot/npm/foo"}]' > "${FIX_DIR}/pr_list.json"
+  # A second PR #6 on branch dependabot/npm/bar, same green state, own node id.
+  printf '%s\n' '[{"number":5,"headRefName":"dependabot/npm/foo"},{"number":6,"headRefName":"dependabot/npm/bar"}]' > "${FIX_DIR}/pr_list.json"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/bar" '{"behind_by":1}'
+  jq -c '.data.repository.pullRequest.id = "PR_node6"' "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/graphql_6.json"
+  tt_fixture "repos/owner/repo/pulls/6" "$(tt_pr_rest "$HEAD_SHA" 1)"
+  tt_fixture "repos/owner/repo/pulls/6/commits?per_page=100" "$(_dependabot_only)"
   _enqueue_ok
   _run_merge_step
   [ "$status" -eq 0 ]
   [ "$(_enqueue_calls | grep -c .)" -eq 2 ]
+  _enqueue_calls | grep -q 'id=PR_node5'
+  _enqueue_calls | grep -q 'id=PR_node6'
   [[ "$output" != *"already merged a PR this run"* ]]
+}
+
+@test "queue: malformed queue state fields skip the PR (fail closed): no write of any kind" {
+  local bad state
+  for bad in \
+    '.isMergeQueueEnabled = null' \
+    '.isMergeQueueEnabled = "true"' \
+    'del(.isMergeQueueEnabled)' \
+    '.id = ""' \
+    'del(.id)'; do
+    rm -f "${FIX_DIR}/writes.log" "${FIX_DIR}/calls.log"
+    state=$(jq -c "$bad" <<<"$(tt_with_queue "$(tt_pr_state "$(_green_nodes)")")")
+    tt_seed_pr "$state" "$(_dependabot_only)"
+    tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":3}'
+    _enqueue_ok
+    _run_merge_step
+    [ "$status" -eq 0 ] || { echo "$bad: status $status"; return 1; }
+    [[ "$output" == *"::warning::Skipping PR #5"* ]] || { echo "$bad: no skip warning"; return 1; }
+    [ -z "$(_update_calls)" ] && [ -z "$(_merge_calls)" ] && [ -z "$(_enqueue_calls)" ] \
+      || { echo "$bad: wrote anyway"; return 1; }
+  done
+}
+
+@test "queue: a null pullRequest, or errors beside data, skip the PR" {
+  local body
+  for body in '{"data":{"repository":{"pullRequest":null}}}' \
+              '{"data":null,"errors":[{"message":"rate limited"}]}'; do
+    rm -f "${FIX_DIR}/writes.log" "${FIX_DIR}/calls.log"
+    tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" "$(_dependabot_only)"
+    tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":3}'
+    printf '%s\n' "$body" > "${FIX_DIR}/graphql_5.json"
+    _run_merge_step
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"::warning::Skipping PR #5"* ]] || { echo "$body: no skip warning"; return 1; }
+    [ -z "$(_update_calls)" ] || { echo "$body: updated anyway"; return 1; }
+  done
+}
+
+@test "queue: a non-numeric behind count skips the PR" {
+  tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" "$(_dependabot_only)"
+  tt_fixture "repos/owner/repo/compare/main...dependabot/npm/foo" '{"behind_by":null}'
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Skipping PR #5"* ]]
+  [ -z "$(_merge_calls)" ]
 }
 
 @test "queue: a refused enqueue is logged, never followed by a direct merge" {
@@ -344,7 +396,7 @@ _enqueue_ok() {
   printf '1\n' > "${FIX_DIR}/graphql_.rc"
   _run_merge_step
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Warning: failed to enqueue PR #5"* ]]
+  [[ "$output" == *"::warning::Failed to enqueue PR #5"* ]]
   [ -z "$(_merge_calls)" ]
 }
 
@@ -353,7 +405,7 @@ _enqueue_ok() {
   printf '%s\n' '{"data":{"enqueuePullRequest":null}}' > "${FIX_DIR}/graphql_.json"
   _run_merge_step
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Warning: failed to enqueue PR #5"* ]]
+  [[ "$output" == *"::warning::Failed to enqueue PR #5"* ]]
   [ -z "$(_merge_calls)" ]
 }
 

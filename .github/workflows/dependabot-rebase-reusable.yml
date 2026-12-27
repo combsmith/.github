@@ -187,7 +187,7 @@ jobs:
             PLAN=$(dependabot_rebase_plan "$QUEUE" "$QUEUED" "$BEHIND")
 
             if [[ "$PLAN" == "unknown" ]]; then
-              echo "::warning::Skipping PR #$PR_NUMBER — could not read whether main requires a merge queue; no update or merge this run"
+              echo "::warning::Skipping PR #$PR_NUMBER — could not read whether main requires a merge queue (or how far the PR is behind); no update or merge this run"
               continue
             fi
             if [[ "$PLAN" == "queued" ]]; then
@@ -209,7 +209,7 @@ jobs:
               if GH_TOKEN="$APP_TOKEN" dependabot_enqueue_pr "$PR_NODE_ID" "$DEPENDABOT_GATE_SHA"; then
                 echo "  Enqueued PR #$PR_NUMBER"
               else
-                echo "  Warning: failed to enqueue PR #$PR_NUMBER"
+                echo "::warning::Failed to enqueue PR #$PR_NUMBER at $DEPENDABOT_GATE_SHA (the queue refused it, or the App may lack the permission to enqueue)"
               fi
               continue
             fi

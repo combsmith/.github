@@ -256,6 +256,13 @@ no bypass on the queue and the workflow changes for that PR:
 - if the queue state cannot be read, the PR is skipped for this run with a
   warning (fail closed); the next push to `main` or the 4-hour schedule retries.
 
+A required check must also run on the PR (`pull_request`), not only on
+`merge_group`: the merge gate requires every required check on the PR head, so a
+check that runs only on the queue keeps every Dependabot PR out of it.
+
+**Open for trial T3:** an entry the queue ejects (a red merge group) keeps green
+PR checks, so the next run enqueues it again; nothing bounds the retries yet.
+
 The queue builds the squash commit from the repository's squash settings, so the
 fixed squash body (#1572) applies only to the direct merge. A repo whose squash
 message is the PR body ([`squash-pr-body-repos.json`](squash-pr-body-repos.json))
