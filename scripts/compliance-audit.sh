@@ -1236,6 +1236,30 @@ RULESET_REF_JQ='
     and ((((.conditions.ref_name.exclude) // []) | any(_ref_matches($db))) | not);
 '
 
+# effective_declared_checks <repo> <rulesets_json> <declared_checks_json>
+#   Echo the declared checks apply-rulesets.sh actually puts live with their own
+#   app pin. The repo's code-quality is the variant CODEQL_REUSABLE_RULESET_NAME
+#   for a repo in CODEQL_REUSABLE_RULESET_REPOS (#1706), else code-quality.
+#   - Org-owned (an Organization ruleset of either name in <rulesets_json>,
+#     #1668): apply_addon drops a declaration only when the live org rules carry
+#     the same context AND app (rc_drop_codified strict), so keep every one.
+#   - Repo-level: rc_merge_payload keeps the codified entry of that ruleset's
+#     file over a same-context declaration, so drop those (rc_drop_codified).
+#   Fail (status 1) when the codified source is missing or unparseable.
+effective_declared_checks() {
+  local repo="$1" rulesets_json="$2" declared="$3" cq_name="code-quality" src out
+  codeql_reusable_ruleset "$repo" && cq_name="$CODEQL_REUSABLE_RULESET_NAME"
+  if jq -e --arg v "$CODEQL_REUSABLE_RULESET_NAME" \
+    'any(.[]?; (.name == "code-quality" or .name == $v) and .source_type == "Organization")' \
+    >/dev/null 2>&1 <<< "$rulesets_json"; then
+    printf '%s\n' "$declared"
+    return 0
+  fi
+  src=$(jq -c . "$RULESETS_SRC_DIR/$cq_name.json" 2>/dev/null) && [[ -n "$src" ]] || return 1
+  out=$(rc_drop_codified "$src" "$declared" 2>/dev/null) && [[ -n "$out" ]] || return 1
+  printf '%s\n' "$out"
+}
+
 # check_declared_required_checks <repo> <rulesets_json> <default_branch>
 # A repo may declare extra required status checks in .github/required-checks.json
 # (standards/github-settings.md#repo-declared-required-checks, #1410), which
@@ -1281,22 +1305,19 @@ check_declared_required_checks() {
     return 0
   fi
   rm -f "$err"
-  # A repo-level code-quality: the applier keeps a codified entry over a
-  # same-context declaration, so only audit the declarations it actually merges.
-  # An org code-quality (#1668): apply_addon drops a declaration only when the
-  # live org rules carry the same context AND app (rc_drop_codified strict), so
-  # keep every declaration and verify its app pin against the live rules below.
-  local codified
-  if jq -e 'any(.[]?; .name == "code-quality" and .source_type == "Organization")' >/dev/null 2>&1 <<< "$rulesets_json"; then
-    :
-  elif ! codified=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$codified" ]] \
-    || ! declared=$(rc_drop_codified "$codified" "$declared" 2>/dev/null) || [[ -z "$declared" ]]; then
+  # Only audit the declarations the applier actually puts live with their own
+  # pin (effective_declared_checks); under an org code-quality that is every
+  # one, verified against the live rules below.
+  local effective cq_file="code-quality"
+  codeql_reusable_ruleset "$repo" && cq_file="$CODEQL_REUSABLE_RULESET_NAME"
+  if ! effective=$(effective_declared_checks "$repo" "$rulesets_json" "$declared"); then
     mark_repo_inconclusive "$repo"
     add_finding "$repo" "rulesets" "declared-required-checks-source-invalid" "error" \
-      "Cannot compare declared required checks: the codified source \`standards/rulesets/code-quality.json\` is missing or unparseable. Fail closed." \
+      "Cannot compare declared required checks: the codified source \`standards/rulesets/$cq_file.json\` is missing or unparseable. Fail closed." \
       "$std_ref"
     return 0
   fi
+  declared="$effective"
   [[ "$declared" = "[]" ]] && return 0
 
   # Absence of code-quality is reported by check_rulesets (missing-code-quality).
@@ -1304,10 +1325,11 @@ check_declared_required_checks() {
   # declared-required-check-missing-* issue open. Only a repo that declares
   # checks is marked: marking every repo without code-quality would hold back
   # issue auto-closure fleet-wide.
-  # Every code-quality (org and repo copy, during the cutover overlap) and the
-  # add-on: their rules are pooled, so a declared check enforced by any passes.
+  # Every code-quality (org and repo copy, during the cutover overlap), its
+  # CodeQL-reusable variant (which carries the declared checks on a listed repo)
+  # and the add-on: their rules are pooled, so a declared check enforced by any passes.
   local ids rs_id rs live='{"rules":[]}'
-  ids=$(jq -r --arg a "$ADDON_RULESET" '.[]? | select(.name == "code-quality" or .name == $a or .source_type == "Organization") | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
+  ids=$(jq -r --arg a "$ADDON_RULESET" --arg v "$CODEQL_REUSABLE_RULESET_NAME" '.[]? | select(.name == "code-quality" or .name == $v or .name == $a or .source_type == "Organization") | .id' <<< "$rulesets_json" 2>/dev/null || echo "")
   if [[ -z "$ids" ]]; then
     mark_repo_inconclusive "$repo"
     return 0
@@ -1548,21 +1570,19 @@ check_merge_queue_workflows() {
   if [[ "$rc" -ne 0 ]]; then
     response_is_http_404 "$(cat "$err")" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
   elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
-    # Audit only the effective declarations, as check_declared_required_checks
-    # does: under a repo-level code-quality the applier keeps a codified entry
-    # over a same-context declaration (rc_merge_payload), so that declaration's
-    # app pin is never live. An org code-quality keeps every declaration whose
-    # pin differs (apply_addon, rc_drop_codified strict), so nothing is dropped.
-    local cq_src
-    if [[ -n "$rulesets_json" ]] \
-      && ! jq -e 'any(.[]?; .name == "code-quality" and .source_type == "Organization")' >/dev/null 2>&1 <<< "$rulesets_json"; then
-      if ! cq_src=$(jq -c . "$RULESETS_SRC_DIR/code-quality.json" 2>/dev/null) || [[ -z "$cq_src" ]] \
-        || ! cq_src=$(rc_drop_codified "$cq_src" "$declared" 2>/dev/null) || [[ -z "$cq_src" ]]; then
+    # Audit only the effective declarations (effective_declared_checks), as
+    # check_declared_required_checks does: under a repo-level code-quality the
+    # applier keeps a codified entry over a same-context declaration, so that
+    # declaration's app pin is never live. With the ruleset list unknown
+    # (rulesets-unfetchable, repo already inconclusive) keep every declaration.
+    local effective
+    if [[ -n "$rulesets_json" ]]; then
+      if effective=$(effective_declared_checks "$repo" "$rulesets_json" "$declared"); then
+        declared="$effective"
+      else
         # check_declared_required_checks reports the unusable source; keep every
         # declaration (never drop one unverified) and hold this check open.
         mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
-      else
-        declared="$cq_src"
       fi
     fi
     contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")

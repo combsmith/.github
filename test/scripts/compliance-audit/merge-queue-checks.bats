@@ -52,7 +52,7 @@ codified() {
 workflow() { printf '%s\n' "$2" > "$TEST_TMP/wf/$1"; }
 
 # _run <rules_json|FAIL> [<rulesets_json>]: mock gh, run check_merge_queue
-# demo-repo main [<rulesets_json>], print findings.
+# ${MQ_REPO:-demo-repo} main [<rulesets_json>], print findings.
 _run() {
   printf '%s' "$1" > "$TEST_TMP/rules"
   printf '%s' "${2:-}" > "$TEST_TMP/rulesets"
@@ -89,12 +89,12 @@ case "\$path" in
 esac
 MOCK
   chmod +x "$MOCK_BIN/gh"
-  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" RULESETS_SRC_DIR="$TEST_TMP/src" bash -c '
+  PATH="$MOCK_BIN:$PATH" REPORT_DIR="$TEST_TMP" RULESETS_SRC_DIR="$TEST_TMP/src" MQ_REPO="${MQ_REPO:-demo-repo}" bash -c '
     set -uo pipefail
     echo "[]" > "$REPORT_DIR/findings.json"
     # shellcheck disable=SC1090
     source "'"$REPO_ROOT"'/scripts/compliance-audit.sh"
-    check_merge_queue "demo-repo" "main" "$(cat "$REPORT_DIR/rulesets")"
+    check_merge_queue "$MQ_REPO" "main" "$(cat "$REPORT_DIR/rulesets")"
     cat "$REPORT_DIR/findings.json"
   ' 2>"$TEST_TMP/stderr"
 }
@@ -491,4 +491,45 @@ RSC_LIVE_PINNED='{"type":"required_status_checks","ruleset_id":1,"parameters":{"
   run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"}]'
   [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
   grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+}
+
+@test "a dropped declaration never hides the live pin it shadows" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  live='{"type":"required_status_checks","ruleset_id":1,"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}}'
+  run _run "[$live,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+  [[ "$(detail "$output" required-check-no-merge-group-sonarcloud)" == *"4242"* ]]
+}
+
+@test "cutover (org and repo code-quality both apply): every declaration is kept" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"},{"id":7,"name":"code-quality","source_type":"Organization"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+}
+
+# ledgercomb is in CODEQL_REUSABLE_RULESET_REPOS: its code-quality is the variant.
+CQV_SRC='{"name":"code-quality-codeql-reusable","rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"SonarCloud","integration_id":15368},{"context":"CodeQL / CodeQL","integration_id":15368}]}}]}'
+
+@test "variant repo, org-owned variant: a declaration with another app is kept, so its pin is reported" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' "$CQV_SRC" > "$TEST_TMP/src/code-quality-codeql-reusable.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  MQ_REPO=ledgercomb run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":7,"name":"code-quality-codeql-reusable","source_type":"Organization"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-sonarcloud" ]
+}
+
+@test "variant repo, repo-level variant: the drop uses the variant's codified contexts" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  workflow codeql.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  analyze:\n    name: CodeQL\n    runs-on: x'
+  # code-quality.json codifies CodeQL; the variant does not, so a declared CodeQL goes live.
+  printf '%s' '{"name":"code-quality","rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"SonarCloud","integration_id":15368},{"context":"CodeQL","integration_id":15368}]}}]}' > "$TEST_TMP/src/code-quality.json"
+  printf '%s' "$CQV_SRC" > "$TEST_TMP/src/code-quality-codeql-reusable.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242},{"context":"CodeQL","integration_id":4242}]}' > "$TEST_TMP/declared"
+  MQ_REPO=ledgercomb run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality-codeql-reusable","source_type":"Repository"}]'
+  [ "$(checks "$output")" = "required-check-no-merge-group-codeql" ]
 }
