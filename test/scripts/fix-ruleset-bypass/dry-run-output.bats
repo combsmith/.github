@@ -104,3 +104,39 @@ _payload_path() { printf '%s\n' "$1" | sed -n 's/^ *payload: //p'; }
   [ "$status" -ne 0 ]
   [ ! -e "$WORK/created-by-attacker-link" ]
 }
+
+# ── merge-queue: the fixer never adds the Dependabot App (merge-queue ADR §3.1) ──
+
+_mq_stub() {
+  cat > "$STUB_BIN/gh" <<STUB
+#!/usr/bin/env bash
+case "\$*" in
+  *"rulesets/9"*)
+    echo '{"id":9,"name":"merge-queue","target":"branch","enforcement":"active",
+           "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
+           "rules":[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}],
+           "bypass_actors":${1}}' ;;
+  *"/rulesets"*) echo '[{"id":9}]' ;;
+  *"repos/combsmith/"*) echo 'main' ;;
+  *) echo '{}' ;;
+esac
+STUB
+  chmod +x "$STUB_BIN/gh"
+}
+
+@test "merge-queue with OrganizationAdmin only is already compliant (no PUT)" {
+  _mq_stub '[{"actor_id":0,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]'
+  run "$FIX" demo --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"merge-queue (id=9) already compliant"* ]]
+}
+
+@test "merge-queue payload drops a Dependabot App bypass and adds OrganizationAdmin" {
+  _mq_stub '[{"actor_id":3167543,"actor_type":"Integration","bypass_mode":"always"}]'
+  run "$FIX" demo --dry-run
+  [ "$status" -eq 0 ]
+  local out
+  out=$(_payload_path "$output")
+  [ -f "$out" ]
+  [ "$(jq -c '.bypass_actors' "$out")" = '[{"actor_id":0,"actor_type":"OrganizationAdmin","bypass_mode":"always"}]' ]
+}
