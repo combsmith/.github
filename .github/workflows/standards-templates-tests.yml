@@ -5,6 +5,9 @@
 #   - standards/**/*.yml, *.yaml        (workflow YAML added anywhere under standards/)
 #   - .github/dependabot.yml            (Dependabot coverage of the templates changed)
 #   - test/scripts/standards-templates/** (the guard itself changed)
+#   - .github/workflows/*.yml, .github/required-checks.json, standards/rulesets/*.json
+#                                       (merge-group-no-cancel.bats derives every
+#                                       required-check workflow from these)
 #
 # Gate: bats — every deployable template pins its major-scoped
 #       `<agent>/v<M>-stable` channel and never the bare `<agent>/stable` form,
