@@ -7,7 +7,8 @@
 # superseded or re-queued group into a failed one. Every workflow that provides
 # a required check must have no concurrency cancel, `false`, or an expression
 # that is false on `merge_group`, and every concurrency group it sets must be
-# per-ref (read github.ref or github.ref_name).
+# per-ref: an allowlist of plain expressions with github.ref or
+# github.ref_name among them (group_is_safe).
 #
 # The set is derived, not hand-listed:
 #   - every `required_status_checks` context in standards/rulesets/*.json (all
@@ -18,8 +19,9 @@
 # standards/workflows/ (the templates other repos adopt) whose name equals it,
 # or, for a reusable-workflow caller, whose name is the left half of
 # `<caller> / <inner job>` when the reusable it calls in this repo has that
-# inner job (an external reusable fails closed). A reusable a provider calls in this repo is checked
-# too, since its jobs can set their own concurrency. Every context must find at
+# inner job (an external reusable fails closed). A reusable a provider calls
+# in this repo is checked too, since its jobs can set their own concurrency;
+# one in another repository is reported missing. Every context must find at
 # least one provider, so the guard cannot pass vacuously.
 #
 # It checks the files in this checkout only. GitHub runs the revision a ruleset
@@ -115,7 +117,7 @@ local_reusable() {
 # level: no current reusable calls another in-repo reusable). Fails when any
 # read fails.
 required_check_files() {
-  local ctxs wfs files f uses u ctx jobs_json out=""
+  local ctxs wfs files f uses u r ctx jobs_json out=""
   ctxs="$(required_contexts)" || return 1
   wfs="$(required_workflow_files)" || return 1
   files="$(
@@ -129,7 +131,10 @@ required_check_files() {
     jobs_json="$(yq -o=json -I=0 '.jobs // {}' "$f")" || return 1
     uses="$(jq -r '.[] | .uses // empty' <<< "$jobs_json")" || return 1
     while IFS= read -r u; do
-      [ -z "$u" ] || out+="$(local_reusable "$u")"$'\n'
+      [ -n "$u" ] || continue
+      r="$(local_reusable "$u")"
+      # An external reusable cannot be checked here: test 2 reports it missing.
+      out+="${r:-${REPO_ROOT}/EXTERNAL:${u}}"$'\n'
     done <<< "$uses"
   done <<< "$files"
   printf '%s' "$out" | sed '/^$/d' | sort -u
@@ -173,13 +178,13 @@ cancel_is_safe() {
 # event-only or literal group, a conditional that can collapse to a constant)
 # fails: one group for every merge_group run lets a new run replace a pending one.
 group_is_safe() {
-  local g rest e per_ref=1
-  g="$(tr -d '[:space:]' <<< "$1")"
-  rest="$g"
+  local rest="$1" e per_ref=1
+  # Find the ${{ }} markers on the raw text (Actions does not read `${ {` or
+  # `$ {{` as an expression); strip whitespace only inside each expression.
   while [[ "$rest" == *'${{'* ]]; do
     rest="${rest#*'${{'}"
     [[ "$rest" == *'}}'* ]] || return 1
-    e="${rest%%'}}'*}"
+    e="$(tr -d '[:space:]' <<< "${rest%%'}}'*}")"
     rest="${rest#*'}}'}"
     case "$e" in
       github.ref|github.ref_name) per_ref=0 ;;
@@ -278,12 +283,22 @@ setup() {
   if grep -qxF "$d/repo/other.yml" <<< "$output"; then echo "unrelated job matched"; return 1; fi
   # A caller provides "<caller> / <inner>" only when its in-repo reusable has
   # that job (a mistyped inner name finds no provider); an external reusable
-  # cannot be read here, so its caller is accepted on the prefix.
+  # cannot be read here, so its caller yields EXTERNAL:<uses> (fail closed).
   [ -n "$(providers_of "caller / inner")" ]
   [ -z "$(providers_of "caller / typo")" ]
   printf 'jobs:\n  ext:\n    uses: other-org/x/.github/workflows/r.yml@v1\n' > "$d/tpl/ext.yml"
   JOBS="$(job_table)"
   [ "$(providers_of "ext / anything")" = "${REPO_ROOT}/EXTERNAL:other-org/x/.github/workflows/r.yml@v1" ]
+  # ...and that line reaches the derived set, where test 2 reports it missing,
+  # as does an external reusable called by a required provider.
+  printf '{"rules":[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ext / anything"}]}}]}' > "$d/rulesets/c.json"
+  printf 'jobs:\n  p:\n    name: plain\n    runs-on: x\n  q:\n    uses: other-org/y/.github/workflows/z.yml@v2\n' > "$d/repo/plain.yml"
+  JOBS="$(job_table)"
+  run required_check_files
+  [ "$status" -eq 0 ]
+  grep -qxF "${REPO_ROOT}/EXTERNAL:other-org/x/.github/workflows/r.yml@v1" <<< "$output"
+  grep -qxF "${REPO_ROOT}/EXTERNAL:other-org/y/.github/workflows/z.yml@v2" <<< "$output"
+  [ ! -f "${REPO_ROOT}/EXTERNAL:other-org/x/.github/workflows/r.yml@v1" ]
   # A malformed ruleset fails the context read instead of dropping contexts.
   printf '{"rules": [' > "$d/rulesets/b.json"
   run required_contexts
@@ -314,7 +329,7 @@ setup() {
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 3 ]
   group_is_safe "${lines[0]}"  # top-level group with github.ref
-  if group_is_safe "${lines[1]}"; then echo "shared group without ref/event accepted"; return 1; fi
+  if group_is_safe "${lines[1]}"; then echo "shared group without a ref accepted"; return 1; fi
   # An event-only group is one group for every merge_group run, so distinct
   # queue refs share it and a new run replaces a pending one.
   if group_is_safe "${lines[2]}"; then echo "event-only group accepted"; return 1; fi
@@ -332,7 +347,9 @@ setup() {
     "g-\${{ github.ref_name && 'const' }}" \
     "g-\${{ github.workflow }}#github.ref}" \
     "g-\${{ github.workflow }}" \
-    "g-\${{ github.ref"; do
+    "g-\${{ github.ref" \
+    "g-\${ { github.ref }}" \
+    "g-\$ {{ github.ref }}"; do
     if group_is_safe "$bad"; then echo "accepted: $bad"; return 1; fi
   done
 }
