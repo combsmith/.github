@@ -44,7 +44,8 @@ push_is_filtered() {
 
 @test "every template push trigger is filtered to named branches" {
   local violations=() f why
-  for f in "$WF_DIR"/*.yml; do
+  for f in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
+    [ -f "$f" ] || continue
     why="$(push_is_filtered "$f")" || violations+=("$(basename "$f"): $why")
   done
   if [ "${#violations[@]}" -ne 0 ]; then
