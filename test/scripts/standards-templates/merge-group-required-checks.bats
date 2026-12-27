@@ -4,14 +4,25 @@
 #
 # A GitHub merge queue only merges a PR once its required status checks report on
 # the queue's temporary `gh-readonly-queue/*` ref, which means every workflow that
-# provides a required check MUST trigger on the `merge_group` event. Three org
-# required-check stubs are owned here as thin caller stubs:
+# provides a required check MUST trigger on the `merge_group` event. These org
+# required-check templates are owned here:
 #
 #   - agent-shield.yml       → required check `agent-shield / AgentShield`
 #   - dependency-audit.yml   → required check `dependency-audit / Audit gate`
 #   - nosonar-marker-gate.yml → required check
 #                              `nosonar-marker-gate / nosonar-marker-gate` (#1669),
 #                              required org-wide by code-quality (#1671)
+#   - codeql.yml             → required check `CodeQL / CodeQL` in the repos
+#                              code-quality-codeql-reusable targets (#1706)
+#   - sonarcloud.yml         → required check `SonarCloud` (merge-queue ADR §3.3;
+#                              not a thin caller, but adopters copy it verbatim)
+#
+# Every context the FLEET rulesets require (code-quality.json and
+# code-quality-codeql-reusable.json) must map to one of these templates or to a
+# recorded exception below, so a context added to a fleet ruleset without a
+# merge_group-ready template fails here before a queue can stall on it.
+# Repo-declared checks (.github/required-checks.json) live in each repo and are
+# checked by the compliance audit, not here.
 #
 # Consumer repos may NOT add `merge_group` themselves (the stubs forbid editing
 # trigger events), so the trigger belongs in the template. This guard fails in CI
@@ -27,6 +38,26 @@ REQUIRED_CHECK_STUBS=(
   "agent-shield.yml:agent-shield"
   "dependency-audit.yml:dependency-audit"
   "nosonar-marker-gate.yml:nosonar-marker-gate"
+  "codeql.yml:codeql"
+  "sonarcloud.yml:sonarcloud"
+)
+
+RULESETS_DIR="${REPO_ROOT}/standards/rulesets"
+# The org rulesets that require checks across the fleet (not only the meta-repos).
+FLEET_RULESETS=(code-quality.json code-quality-codeql-reusable.json)
+
+# required-check context | template that provides it
+TEMPLATE_PROVIDERS=(
+  "SonarCloud|sonarcloud.yml"
+  "CodeQL / CodeQL|codeql.yml"
+  "agent-shield / AgentShield|agent-shield.yml"
+  "dependency-audit / Audit gate|dependency-audit.yml"
+  "nosonar-marker-gate / nosonar-marker-gate|nosonar-marker-gate.yml"
+)
+
+# required-check context | why no template provides it
+NO_TEMPLATE=(
+  "CodeQL|CodeQL default setup (no workflow file). It cannot report on merge_group, so such a repo moves to the codeql.yml stub (code-quality-codeql-reusable) before it joins a queue"
 )
 
 # Print the top-level `merge_group` trigger key line ONLY when it is a direct
@@ -114,4 +145,96 @@ job_header_lines() {
     wf="${entry%%:*}"
     [ -f "${WF_DIR}/${wf}" ] || { echo "required-check stub template not found: ${wf}"; return 1; }
   done
+}
+
+fleet_required_contexts() {
+  local f files=()
+  for f in "${FLEET_RULESETS[@]}"; do files+=("${RULESETS_DIR}/${f}"); done
+  jq -r '.rules[]? | select(.type == "required_status_checks")
+         | .parameters.required_status_checks[].context' "${files[@]}" | sort -u
+}
+
+@test "every context the fleet rulesets require has a template or a recorded exception" {
+  local missing=() ctx entry found
+  while IFS= read -r ctx; do
+    found=0
+    for entry in "${TEMPLATE_PROVIDERS[@]}" "${NO_TEMPLATE[@]}"; do
+      [ "${entry%%|*}" = "$ctx" ] && found=1
+    done
+    [ "$found" -eq 1 ] || missing+=("$ctx")
+  done < <(fleet_required_contexts)
+  if [ "${#missing[@]}" -ne 0 ]; then
+    printf 'fleet required context with no template -> %s\n' "${missing[@]}"
+    return 1
+  fi
+  [ "$(fleet_required_contexts | wc -l)" -ge 5 ] || { echo "expected >=5 fleet contexts"; return 1; }
+}
+
+@test "every template provider is a guarded required-check stub" {
+  # A provider in TEMPLATE_PROVIDERS that is not in REQUIRED_CHECK_STUBS would
+  # escape the merge_group and job-name checks above.
+  local missing=() entry wf stub found
+  for entry in "${TEMPLATE_PROVIDERS[@]}"; do
+    wf="${entry#*|}"; found=0
+    for stub in "${REQUIRED_CHECK_STUBS[@]}"; do
+      [ "${stub%%:*}" = "$wf" ] && found=1
+    done
+    [ "$found" -eq 1 ] || missing+=("$wf")
+  done
+  if [ "${#missing[@]}" -ne 0 ]; then
+    printf 'template provider not in REQUIRED_CHECK_STUBS -> %s\n' "${missing[@]}"
+    return 1
+  fi
+}
+
+@test "the sonarcloud template's job still reports as SonarCloud" {
+  grep -Eq '^    name: SonarCloud[[:space:]]*$' "${WF_DIR}/sonarcloud.yml"
+}
+
+@test "the sonarcloud template names the base branch on a merge queue run" {
+  # Without it every queued PR is recorded as a new long-lived branch in
+  # SonarCloud. Same wiring as this repo's own .github/workflows/sonarcloud.yml.
+  local f="${WF_DIR}/sonarcloud.yml" n
+  grep -v '^[[:space:]]*#' "$f" | grep -Fq 'github.event.merge_group.base_ref' \
+    || { echo "no step reads github.event.merge_group.base_ref"; return 1; }
+  n="$(grep -v '^[[:space:]]*#' "$f" | grep -c -- '-Dsonar.branch.name=')"
+  # Both the first scan and its retry must pass the argument.
+  [ "$n" -eq 2 ] || { echo "expected sonar.branch.name on scan and retry, found ${n}"; return 1; }
+}
+
+@test "the sonarcloud template header lists the merge_group trigger" {
+  # The CONVENTIONS block is what adopters read; it must not describe the old
+  # push + pull_request trigger set.
+  local f="${WF_DIR}/sonarcloud.yml"
+  grep -Eq '^#.*triggers:.*merge_group' "$f" || { echo "header triggers line does not name merge_group"; return 1; }
+  ! grep -Eq '^#.*triggers: push \+ pull_request to main;' "$f" || { echo "stale header triggers line"; return 1; }
+}
+
+@test "no required-check template cancels runs through a shared concurrency group" {
+  # A cancelled merge-group run ejects its queue entries (Factory decision 0206).
+  # Each queue group runs on its own gh-readonly-queue/* ref, so a group keyed on
+  # github.ref never spans two queue groups; a group without it can.
+  local violations=() entry wf f group seen=0
+  for entry in "${REQUIRED_CHECK_STUBS[@]}"; do
+    wf="${entry%%:*}"; f="${WF_DIR}/${wf}"
+    [ -f "$f" ] || continue
+    group="$(awk '
+      /^concurrency:/ { on = 1; next }
+      on && /^[^[:space:]]/ { on = 0 }
+      on && /^  group:/ { sub(/^  group:[[:space:]]*/, ""); print; exit }
+    ' "$f")"
+    [ -z "$group" ] && continue
+    seen=$((seen + 1))
+    case "$group" in
+      *github.ref*) ;;
+      *) violations+=("${wf}: concurrency group '${group}' is not keyed on github.ref") ;;
+    esac
+  done
+  if [ "${#violations[@]}" -ne 0 ]; then
+    printf 'shared concurrency group -> %s\n' "${violations[@]}"
+    return 1
+  fi
+  # Positive control: the matcher must find the groups codeql.yml and
+  # nosonar-marker-gate.yml declare, or the check above is vacuous.
+  [ "$seen" -ge 2 ] || { echo "expected >=2 concurrency groups, found ${seen}"; return 1; }
 }
