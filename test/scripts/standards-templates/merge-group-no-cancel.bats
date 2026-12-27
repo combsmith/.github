@@ -121,6 +121,14 @@ cancel_values() {
          | .["cancel-in-progress"] | select(. != null)' "$1"
 }
 
+# Every concurrency group value in the file (top level and per job), one per line.
+# Prints the group value as-is (may be a literal string or an expression).
+group_values() {
+  yq -r '[.concurrency, .jobs[].concurrency]
+         | .[] | select(. != null and tag == "!!map")
+         | .["group"] | select(. != null)' "$1"
+}
+
 # 0 when a cancel-in-progress value can never cancel a merge_group run.
 cancel_is_safe() {
   local v
@@ -130,6 +138,20 @@ cancel_is_safe() {
     false) return 0 ;;
     "\${{github.event_name!='merge_group'}}") return 0 ;;
     "\${{github.event_name=='pull_request'}}") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 0 when a concurrency group is per-ref or per-event (safe from collisions across
+# the queue ref, PR, and push events). Accepts groups containing github.ref or
+# github.event_name.
+group_is_safe() {
+  local g
+  # Strip whitespace and normalize quotes for consistent matching.
+  g="$(tr -d '[:space:]' <<< "$1" | tr '"' "'")"
+  case "$g" in
+    *\${{github.ref}}*) return 0 ;;
+    *\${{github.event_name}}*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -154,7 +176,7 @@ setup() {
 }
 
 @test "no required-check workflow cancels in progress on merge_group" {
-  local violations=() f v files vals
+  local violations=() f v g groups files vals
   files="$(required_check_files)" || { echo "could not derive the required-check workflows"; return 1; }
   while IFS= read -r f; do
     [ -f "$f" ] || { violations+=("${f#"$REPO_ROOT"/}: missing"); continue; }
@@ -163,6 +185,11 @@ setup() {
       [ -n "$v" ] || continue
       cancel_is_safe "$v" || violations+=("${f#"$REPO_ROOT"/}: cancel-in-progress: ${v}")
     done <<< "$vals"
+    groups="$(group_values "$f")" || { echo "could not parse ${f#"$REPO_ROOT"/}"; return 1; }
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      group_is_safe "$g" || violations+=("${f#"$REPO_ROOT"/}: group not per-ref/event: ${g}")
+    done <<< "$groups"
   done <<< "$files"
   if [ "${#violations[@]}" -ne 0 ]; then
     printf 'can cancel a merge_group run -> %s\n' "${violations[@]}"
@@ -233,6 +260,18 @@ setup() {
   if cancel_is_safe "${lines[1]}"; then echo "!= 'push' accepted"; return 1; fi
   cancel_is_safe "false"
   cancel_is_safe "\${{ github.event_name != 'merge_group' }}"
+}
+
+@test "group_values and group_is_safe verify per-ref or per-event groups" {
+  local wf="${BATS_TEST_TMPDIR}/wf.yml"
+  # shellcheck disable=SC2016  # the ${{ }} text is literal workflow YAML
+  printf 'on:\n  merge_group:\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: false\njobs:\n  x:\n    concurrency:\n      group: shared-group\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n  y:\n    concurrency:\n      group: event-${{ github.event_name }}\n      cancel-in-progress: false\n    runs-on: ubuntu-latest\n' > "$wf"
+  run group_values "$wf"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  group_is_safe "${lines[0]}"  # top-level group with github.ref
+  if group_is_safe "${lines[1]}"; then echo "shared group without ref/event accepted"; return 1; fi
+  group_is_safe "${lines[2]}"  # job group with github.event_name
 }
 
 @test "a malformed workflow fails the guard instead of reading as safe" {
