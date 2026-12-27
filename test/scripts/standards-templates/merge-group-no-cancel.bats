@@ -57,12 +57,13 @@ required_workflow_files() {
 
 # One line per job: <file> TAB <job name or id> TAB <uses or empty>.
 job_table() {
-  local f
+  local f json
   for f in "$REPO_WF_DIR"/*.yml "$TEMPLATE_WF_DIR"/*.yml; do
     [ -f "$f" ] || continue
-    yq -o=json -I=0 '.jobs // {}' "$f" \
-      | jq -r --arg f "$f" 'to_entries[]
-          | [$f, ((.value.name // .key) | tostring), (.value.uses // "")] | @tsv'
+    # Read first so a parse failure is a failure, not an empty job list.
+    json="$(yq -o=json -I=0 '.jobs // {}' "$f")" || return 1
+    jq -r --arg f "$f" 'to_entries[]
+          | [$f, ((.value.name // .key) | tostring), (.value.uses // "")] | @tsv' <<< "$json" || return 1
   done
 }
 
@@ -92,7 +93,7 @@ local_reusable() {
 # level: no current reusable calls another in-repo reusable). Fails when any
 # read fails.
 required_check_files() {
-  local ctxs wfs files f uses u ctx out=""
+  local ctxs wfs files f uses u ctx jobs_json out=""
   ctxs="$(required_contexts)" || return 1
   wfs="$(required_workflow_files)" || return 1
   files="$(
@@ -103,7 +104,8 @@ required_check_files() {
     [ -n "$f" ] || continue
     out+="$f"$'\n'
     [ -f "$f" ] || continue
-    uses="$(yq -o=json -I=0 '.jobs // {}' "$f" | jq -r '.[] | .uses // empty')" || return 1
+    jobs_json="$(yq -o=json -I=0 '.jobs // {}' "$f")" || return 1
+    uses="$(jq -r '.[] | .uses // empty' <<< "$jobs_json")" || return 1
     while IFS= read -r u; do
       [ -z "$u" ] || out+="$(local_reusable "$u")"$'\n'
     done <<< "$uses"
@@ -133,7 +135,7 @@ cancel_is_safe() {
 }
 
 setup() {
-  JOBS="$(job_table)"
+  JOBS="$(job_table)" || { echo "could not read the workflow jobs"; return 1; }
 }
 
 @test "every required context has at least one provider workflow" {
@@ -152,14 +154,15 @@ setup() {
 }
 
 @test "no required-check workflow cancels in progress on merge_group" {
-  local violations=() f v files
+  local violations=() f v files vals
   files="$(required_check_files)" || { echo "could not derive the required-check workflows"; return 1; }
   while IFS= read -r f; do
     [ -f "$f" ] || { violations+=("${f#"$REPO_ROOT"/}: missing"); continue; }
+    vals="$(cancel_values "$f")" || { echo "could not parse ${f#"$REPO_ROOT"/}"; return 1; }
     while IFS= read -r v; do
       [ -n "$v" ] || continue
       cancel_is_safe "$v" || violations+=("${f#"$REPO_ROOT"/}: cancel-in-progress: ${v}")
-    done < <(cancel_values "$f")
+    done <<< "$vals"
   done <<< "$files"
   if [ "${#violations[@]}" -ne 0 ]; then
     printf 'can cancel a merge_group run -> %s\n' "${violations[@]}"
@@ -230,4 +233,15 @@ setup() {
   if cancel_is_safe "${lines[1]}"; then echo "!= 'push' accepted"; return 1; fi
   cancel_is_safe "false"
   cancel_is_safe "\${{ github.event_name != 'merge_group' }}"
+}
+
+@test "a malformed workflow fails the guard instead of reading as safe" {
+  local d="${BATS_TEST_TMPDIR}"
+  mkdir -p "$d/repo" "$d/tpl"
+  printf 'jobs:\n  p:\n    name: plain\n    runs-on: [x\n' > "$d/repo/bad.yml"
+  run cancel_values "$d/repo/bad.yml"
+  [ "$status" -ne 0 ]
+  REPO_WF_DIR="$d/repo" TEMPLATE_WF_DIR="$d/tpl"
+  run job_table
+  [ "$status" -ne 0 ]
 }
