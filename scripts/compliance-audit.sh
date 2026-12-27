@@ -1496,7 +1496,7 @@ check_merge_queue() {
   fi
 
   if [[ -n "$codified" && "$queue" = "true" ]]; then
-    local live drift param expected actual slug
+    local live drift param expected actual slug seen=" "
     while IFS= read -r live; do
       [[ -z "$live" ]] && continue
       if ! drift=$(jq -rn --argjson exp "$exp_params" --argjson act "$live" "$RULESET_DRIFT_JQ" 2>/dev/null); then
@@ -1509,6 +1509,9 @@ check_merge_queue() {
       while IFS=$'\t' read -r param expected actual || [[ -n "$param" ]]; do
         [[ -z "$param" ]] && continue
         slug=$(printf '%s' "$param" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+        # Two live merge_queue rules drifting alike: report the parameter once.
+        [[ "$seen" == *" $slug "* ]] && continue
+        seen+="$slug "
         add_finding "$repo" "rulesets" "merge-queue-parameter-drift-$slug" "error" \
           "The live \`merge_queue\` rule on \`$default_branch\` has drifted on \`$param\` from \`standards/rulesets/merge-queue.json\`: expected \`$expected\`, actual \`$actual\`. Change the JSON first if the value should move (merge-queue ADR §3.1); otherwise converge with \`scripts/apply-rulesets.sh --org merge-queue\`." \
           "$MERGE_QUEUE_STANDARD_REF"
@@ -1537,7 +1540,7 @@ check_merge_queue_workflows() {
   raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
     "repos/$ORG/$repo/contents/$RC_DECLARED_PATH" 2>"$err") || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    grep -q 'HTTP 404' "$err" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    response_is_http_404 "$(cat "$err")" || mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
   elif declared=$(rc_declared_checks "$raw" 2>/dev/null); then
     contexts=$(jq -c --argjson d "$declared" '(. + [$d[].context]) | unique' <<< "$contexts")
   else
@@ -1556,20 +1559,31 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local wfs='[]' wf body json wfacts unread=false
+  # Workflows are parsed with mikefarah yq v4 (preinstalled on GitHub's
+  # ubuntu runners). Without it nothing can be decided: fail closed.
+  if ! yq --version 2>/dev/null | grep -q 'mikefarah'; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "The audit could not parse workflows (mikefarah \`yq\` v4 is not available where it ran), so the merge-queue workflow checks did not run for this repo. Fail closed: this is an audit-environment fault, not a repo change." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
+
+  local wfs='[]' wf body json wfacts unread="" entry
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
+    # Only the first YAML document counts (GitHub reads one), so a stray
+    # trailing `---` cannot turn the facts into two JSON values.
     if ! body=$(gh api -H "Accept: application/vnd.github.raw+json" \
         "repos/$ORG/$repo/contents/.github/workflows/$wf" 2>/dev/null) \
-      || ! json=$(yq -o=json -I=0 '.' <<< "$body" 2>/dev/null) \
-      || ! wfacts=$(mq_workflow_facts "$json" "$default_branch") || [[ -z "$wfacts" ]]; then
-      warn "Merge queue: could not read or parse .github/workflows/$wf in $repo; its jobs are not counted as providers"
-      mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
-      mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
-      unread=true
+      || ! json=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$body" 2>/dev/null) \
+      || ! wfacts=$(mq_workflow_facts "$json" "$default_branch") || [[ -z "$wfacts" ]] \
+      || ! entry=$(jq -c --arg f "$wf" --argjson x "$wfacts" '[{file: $f, facts: $x}]' 2>/dev/null <<< 'null'); then
+      unread+="${unread:+, }\`$wf\`"
       continue
     fi
-    wfs=$(jq -c --arg f "$wf" --argjson x "$wfacts" '. + [{file: $f, facts: $x}]' <<< "$wfs")
+    wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
     if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
       add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "unfiltered-push-trigger-$wf" "warning" \
         "Workflow \`$wf\` has a \`push\` trigger that also fires on the merge queue's \`gh-readonly-queue/$default_branch/*\` branches (no branch filter, or one that matches them), so every queued group runs it twice. Filter it, e.g. \`branches: [$default_branch]\`." \
@@ -1578,8 +1592,16 @@ check_merge_queue_workflows() {
   done <<< "$names"
 
   # A workflow that could not be read or parsed may be the provider (with
-  # merge_group) of any context, so no provider verdict is definite: report none.
-  [[ "$unread" = true ]] && return 0
+  # merge_group) of any context, so no provider verdict is definite: report the
+  # unreadable files instead, and hold the provider check open.
+  if [[ -n "$unread" ]]; then
+    mark_checks_inconclusive "$repo" "required-check-no-merge-group*"
+    mark_checks_inconclusive "$repo" "unfiltered-push-trigger*"
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not read or parse $unread in \`.github/workflows\`, so whether each required check reports on \`merge_group\` could not be decided (that file may be the provider). Fail closed: fix the file (one YAML document GitHub can parse) or re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    return 0
+  fi
 
   local missing
   if ! missing=$(mq_contexts_no_merge_group "$contexts" "$wfs" 2>/dev/null); then

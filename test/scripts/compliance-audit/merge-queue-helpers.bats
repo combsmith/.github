@@ -211,3 +211,32 @@ _wfs() {
   # Third column: the files whose expression-only job names could not be matched.
   [ "$output" = $'SonarCloud\t\tx.yml' ]
 }
+
+@test "contexts: a reusable caller with a matrix provides '<job> (<values>) / <inner>'" {
+  run mq_contexts_no_merge_group '["build (linux) / test"]' "$(_wfs 'b.yml|true|build|true')"
+  [ -z "$output" ]
+  # A plain matrix job does not get the ' / ' suffix.
+  run mq_contexts_no_merge_group '["build (linux) / test"]' "$(_wfs 'b.yml|true|build|false')"
+  [ "$output" = $'build (linux) / test\t\t' ]
+}
+
+@test "contexts: an expression containing braces is still an expression" {
+  run mq_contexts_no_merge_group '["lint py"]' "$(_wfs "l.yml|true|lint \${{ format('{0}', matrix.x) }}|false")"
+  [ -z "$output" ]
+}
+
+@test "push on queue: ? + and [] are GitHub filter operators, not literals" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"gh-readonly-queue/mai?n/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"gh-readonly-queu[ae]/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"gh-readonly-queue/ma+in/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\"gh-readonly-queue/x+/**\"]')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+}
+
+@test "targeted: repository names match case-insensitively" {
+  run mq_repo_targeted '{"conditions":{"repository_name":{"include":[".GitHub-Private"]}}}' .github-private
+  [ "$status" -eq 0 ]
+}

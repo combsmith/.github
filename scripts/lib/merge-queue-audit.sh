@@ -44,7 +44,8 @@
 #       and then the third column lists the files with a job named only by an
 #       expression (unmatchable, so possibly the real provider). A job provides a context equal to
 #       its name, its name plus " (<matrix values>)", or, for a reusable caller,
-#       its name plus " / <inner job>". A `${{ }}` expression in a job name
+#       its name plus " / <inner job>" (optionally with the matrix values
+#       before the slash). A `${{ }}` expression in a job name
 #       matches any text; a name with no literal text before its first
 #       expression provides nothing, so it can never pass a check silently.
 
@@ -73,7 +74,8 @@ mq_repo_targeted() {
   verdict=$(jq -r --arg r "$repo" '
     def re: gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; ".*") | gsub("\\?"; ".")
             | "^" + . + "$";
-    def m($r): . as $p | ($p == "~ALL") or ($r | test($p | re));
+    # Repository names are case-insensitive on GitHub.
+    def m($r): . as $p | ($p == "~ALL") or ($r | test($p | re; "i"));
     (.conditions.repository_name // null) as $c
     | if $c == null then "undecidable"
       elif ((($c.include // []) | any(m($r))) and ((($c.exclude // []) | any(m($r))) | not)) then "yes"
@@ -88,8 +90,10 @@ mq_repo_targeted() {
 mq_workflow_facts() {
   local wf="$1" db="${2:-main}"
   jq -c --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
-    # GitHub filter patterns: `**` crosses `/`, `*` does not; the rest literal.
-    def fre: gsub("(?<c>[.+?^$(){}|\\[\\]\\\\])"; "\\\(.c)")
+    # GitHub filter patterns: `**` crosses `/`, `*` does not; `?` and `+` act on
+    # the preceding character and `[...]` is a class, as in a regex, so they
+    # pass through; everything else is literal.
+    def fre: gsub("(?<c>[.^$(){}|\\\\])"; "\\\(.c)")
              | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*")
              | "^" + . + "$";
     def listed: if type == "array" then . elif type == "string" then [.] else [] end;
@@ -126,13 +130,13 @@ mq_contexts_no_merge_group() {
     # null when the name has no literal text before its first expression.
     def name_re:
       if test("^\\s*\\$\\{\\{") then null
-      else [ splits("\\$\\{\\{[^}]*\\}\\}") | esc ] | join(".*") end;
+      else [ splits("\\$\\{\\{.*?\\}\\}") | esc ] | join(".*") end;
     def provides($c):
       (.reusable // false) as $r
       | (.name | name_re) as $n
       | if $n == null then false
         else ($c | test("^" + $n + "( \\(.*\\))?$"))
-          or ($r and ($c | test("^" + $n + " / .+$")))
+          or ($r and ($c | test("^" + $n + "( \\([^/]*\\))? / .+$")))
         end;
     $ctx[] as $c
     | [ $wfs[] | select(any(.facts.jobs[]?; provides($c))) ] as $prov

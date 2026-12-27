@@ -76,6 +76,7 @@ case "\$path" in
   */contents/.github/workflows/*)
     f="$TEST_TMP/wf/\${path##*/}"
     [ -f "\$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    [ "\$(cat "\$f")" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     cat "\$f" ;;
   *) echo "unexpected gh call: \$path" >&2; exit 1 ;;
 esac
@@ -262,12 +263,28 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   grep -qF $'demo-repo\tunfiltered-push-trigger*' "$TEST_TMP/inconclusive-checks.tsv"
 }
 
-@test "an unparseable workflow file -> skipped and the check held inconclusive" {
+@test "an unparseable workflow file -> fail-closed error naming it, check held inconclusive" {
   workflow sonarcloud.yml "$SONAR_MG"
   workflow broken.yml $'on: [\n  :'
   run _run "[$RSC_LOOSE,$MQ_RULE]"
-  [ "$(jq length <<< "$output")" -eq 0 ]
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  [ "$(sev "$output" merge-queue-workflows-unreadable)" = "error" ]
+  [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *'`broken.yml`'* ]]
   grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+}
+
+@test "an unreadable workflow file (API error) -> the same fail-closed error" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf 'FAIL' > "$TEST_TMP/wf/gone.yml"   # listed, but its read fails (HTTP 500)
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [[ "$(checks "$output")" == *"merge-queue-workflows-unreadable"* ]]
+}
+
+@test "a multi-document workflow file -> the first document is read, the audit keeps going" {
+  workflow sonarcloud.yml "$SONAR_MG"$'\n---\n'
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$status" -eq 0 ]
+  [ "$(jq length <<< "$output")" -eq 0 ]
 }
 
 # --- unfiltered-push-trigger ----------------------------------------------------
@@ -296,7 +313,7 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
 @test "an unparseable workflow file -> a context with no provider is not reported (it may be in that file)" {
   workflow broken.yml $'on: [\n  :'
   run _run "[$RSC_LOOSE,$MQ_RULE]"
-  [ "$(jq length <<< "$output")" -eq 0 ]
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
   grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
 }
 
@@ -306,15 +323,17 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   workflow build.yml $'on:\n  push:\njobs:\n  b:\n    runs-on: x'
   run _run "[$RSC_LOOSE,$MQ_RULE]"
   # The push warning is per file and still definite; the provider verdict is not.
-  [ "$(checks "$output")" = "unfiltered-push-trigger-build.yml" ]
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable unfiltered-push-trigger-build.yml" ]
 }
 
-@test "yq unavailable -> the workflow checks are held inconclusive, nothing reported" {
+@test "yq unusable (missing, or not mikefarah v4) -> one fail-closed error, nothing else" {
   workflow sonarcloud.yml "$SONAR_NO_MG"
-  printf '#!/usr/bin/env bash\nexit 127\n' > "$MOCK_BIN/yq"; chmod +x "$MOCK_BIN/yq"
+  printf '#!/usr/bin/env bash\necho "yq 3.4.3"\n' > "$MOCK_BIN/yq"; chmod +x "$MOCK_BIN/yq"
   run _run "[$RSC_LOOSE,$MQ_RULE]"
-  [ "$(jq length <<< "$output")" -eq 0 ]
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *"yq"* ]]
   grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+  grep -qF $'demo-repo\tunfiltered-push-trigger*' "$TEST_TMP/inconclusive-checks.tsv"
 }
 
 @test "a job named only by an expression -> reported, and the detail names that file" {
@@ -324,4 +343,12 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   run _run "[$RSC_LOOSE,$MQ_RULE]"
   [ "$(checks "$output")" = "required-check-no-merge-group-mutation-all" ]
   [[ "$(detail "$output" required-check-no-merge-group-mutation-all)" == *'`mutation.yml`'*"expression"* ]]
+}
+
+@test "two live merge_queue rules drifting on one parameter -> one finding" {
+  codified
+  workflow sonarcloud.yml "$SONAR_MG"
+  local d; d=$(jq -c '.parameters.max_entries_to_build = 2' <<< "$MQ_RULE")
+  run _run "[$RSC_LOOSE,$d,$d]"
+  [ "$(checks "$output")" = "merge-queue-parameter-drift-max_entries_to_build" ]
 }
