@@ -91,11 +91,13 @@ Each such skip logs `could not evaluate (...); the base requires a merge queue �
 emits a `::warning title=auto-rebase gate::` annotation. The base requires a queue when its rules
 response carries a `merge_queue` rule, **or** the PR's GraphQL `isMergeQueueEnabled` is `true`
 (which also covers a classic-protection queue and an unreadable rules call). When neither source
-can say, there is no evidence of a queue and the fail safe above stands. The queue signal is only
+says a queue is required (each says no or cannot be read), there is no evidence of a queue
+and the fail safe above stands. The queue signal is only
 consulted on those two paths. With strict `true` it changes nothing: the PR is updated. With
 strict `false` it changes only the unknown-after-polling case, from updating to skipping with a
 warning. Whether a clean behind PR on a queued base should also be skipped while strict is still
-`true` depends on merge-queue trial T2 (ADR §4.4); until then ring-0 auto-rebase is disabled.
+`true` depends on merge-queue trial T2 (ADR §4.4); ring-0 auto-rebase is to be disabled from
+ADR §6.1 step 2 at least until T2 has run.
 
 Each behind PR gets exactly one gate-decision log line (followed by optional outcome messages):
 
