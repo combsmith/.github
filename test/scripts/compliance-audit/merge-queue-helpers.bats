@@ -347,3 +347,12 @@ _wfs() {
   [ "$(jq -c .contexts <<< "$output")" = '["SonarCloud","lint","test"]' ]
   [ "$(jq -c .app_pinned <<< "$output")" = '[{"context":"test","integration_id":57789}]' ]
 }
+
+@test "facts: merge_group branch filters are evaluated against the default branch" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [release/*]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches-ignore: [main]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [main]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+}
