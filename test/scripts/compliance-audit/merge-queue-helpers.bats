@@ -347,6 +347,13 @@ _wfs() {
   [ "$(jq -r .merge_group <<< "$output")" = "false" ]
 }
 
+@test "workflow facts: merge_group types null or empty -> no provider (fail closed)" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types:')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: []')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+}
+
 @test "workflow facts: merge_group types including checks_requested (list or string) is a provider" {
   run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    types: [checks_requested]')" main
   [ "$(jq -r .merge_group <<< "$output")" = "true" ]

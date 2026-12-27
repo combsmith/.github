@@ -1481,7 +1481,7 @@ check_merge_queue() {
       "$MERGE_QUEUE_STANDARD_REF"
   elif [[ "$strict" = "true" && "$queue" = "true" ]]; then
     add_finding "$repo" "rulesets" "strict-enabled-with-merge-queue" "warning" \
-      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). That is expected only between rollout steps 2 and 4 (merge-queue ADR §6.1); strict comes off fleet-wide in one org apply of \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` once the queue is live on every repo they target. That org apply leaves the repo-level \`$ADDON_RULESET\` ruleset (strict copied from \`code-quality\`) untouched: then run \`scripts/apply-rulesets.sh\` on every repo with declared checks and verify its \`$ADDON_RULESET\` has strict off." \
+      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). That is expected only between rollout steps 2 and 4 (merge-queue ADR §6.1); strict comes off fleet-wide in one org apply of \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` once the queue is live on every repo they target. That org apply leaves repo-level rulesets untouched: the \`$ADDON_RULESET\` add-on (strict copied from \`code-quality\`) and any repo-level \`code-quality\` or \`code-quality-codeql-reusable\` copy on a repo no org ruleset covers. Then run \`scripts/apply-rulesets.sh\` on each such repo and verify strict is off on every one." \
       "$MERGE_QUEUE_STANDARD_REF"
   fi
 
