@@ -325,7 +325,7 @@ there:
 - If ring-0 trial T3 (ADR §6.2) shows the App cannot use the queue, the App keeps its
   bypass and its own lane, and the ADR records why.
 
-On a base branch where a read confirms no queue is required, this section stands as written.
+On a base branch where both reads say no queue is required (the rules call has no `merge_queue` rule and `isMergeQueueEnabled` is `false`; ADR §4.4), this section stands as written.
 
 ### Caller Stub Format
 

@@ -192,7 +192,12 @@ Changes:
   thread opened or reopened while the PR is queued: pr-review must dequeue it, so the
   "all threads resolved before merge" requirement
   ([`ci-quality-gates.md`](../agents/ci-quality-gates.md)) holds after admission too. The
-  PR is re-enqueued once the thread is resolved.
+  PR is re-enqueued once the thread is resolved. GitHub Actions has no trigger for a
+  thread being resolved or unresolved (`pull_request_review_thread` is a webhook only), so
+  the mechanism cannot be an event handler: pr-review checks for unresolved threads in a
+  sweep (as dev-lead-retry does) and again at enqueue time. A new comment still fires
+  `pull_request_review_comment`, but an "Unresolve conversation" click fires nothing, so
+  the sweep is what catches it and what re-enqueues after a resolve.
 - The header of `.github` `test/workflows/auto-rebase/approval-survival.bats` models
   `dismiss_stale_reviews_on_push: false`. The live value is `true`
   (`standards/rulesets/pr-quality.json`). Correct the header with the pr-review change.
@@ -225,8 +230,10 @@ Changes:
   (`GET repos/{owner}/{repo}/rules/branches/{branch}`) carry a `merge_queue` rule, **or**
   the PR's GraphQL `isMergeQueueEnabled` is `true` (which also covers a
   classic-protection queue and an unreadable rules call). Either source alone is enough.
-  The pre-queue fail-safe (update "as before") stands only when a read **confirms** that
-  no queue is required. When neither source can say, the queue state is **unknown**: the
+  The pre-queue fail-safe (update "as before") stands only when **both** reads say no
+  queue is required: a `200` from the rules call with no `merge_queue` rule is not enough
+  alone, because it cannot see a classic-protection queue, so `isMergeQueueEnabled` must
+  also be `false`. When neither source can say, the queue state is **unknown**: the
   gate skips the update and warns, because an update commit to a PR in a live queue
   withdraws its approval. The gate consults this signal on the two unreadable paths above
   **and** on the clean-behind path while strict is still `true`: the queue goes live at
