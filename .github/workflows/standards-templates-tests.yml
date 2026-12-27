@@ -16,6 +16,8 @@ name: Standards Templates Tests
 on:
   pull_request:
     paths:
+      # merge-group-no-cancel.bats also guards this repo's own required nosonar gate.
+      - '.github/workflows/nosonar-marker-gate.yml'
       - 'standards/workflows/**'
       # Any workflow YAML under standards/, so a NEW directory of templates still
       # runs the Dependabot coverage guard (#1172).
@@ -28,6 +30,8 @@ on:
     branches:
       - main
     paths:
+      # merge-group-no-cancel.bats also guards this repo's own required nosonar gate.
+      - '.github/workflows/nosonar-marker-gate.yml'
       - 'standards/workflows/**'
       # Any workflow YAML under standards/, so a NEW directory of templates still
       # runs the Dependabot coverage guard (#1172).

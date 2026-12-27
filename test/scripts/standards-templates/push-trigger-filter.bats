@@ -5,8 +5,8 @@
 #
 # GitHub pushes a branch per queued group, so a push trigger with no branch
 # filter (a paths filter alone does not count) runs once per group on top of
-# the merge_group run, and the compliance audit reports it as
-# `unfiltered-push-trigger-<wf>`. Every template's push trigger must carry a
+# the merge_group run (the merge-queue compliance checks proposed in
+# combsmith/.github#1842 warn on it). Every template's push trigger must carry a
 # `branches` list of literal names (no glob that could match a queue branch)
 # or be tag-only.
 
@@ -17,7 +17,7 @@ WF_DIR="${REPO_ROOT}/standards/workflows"
 # queue branch; returns 0 when there is no push trigger or it is filtered.
 push_is_filtered() {
   local f="$1" kind
-  kind="$(yq -r '.on | tag' "$f")"
+  kind="$(yq -r '.on | tag' "$f" 2>/dev/null)" || { echo "does not parse"; return 1; }
   case "$kind" in
     '!!str') [ "$(yq -r '.on' "$f")" != "push" ] || { echo "on: push (no filter)"; return 1; }
              return 0 ;;
@@ -26,11 +26,12 @@ push_is_filtered() {
              fi
              return 0 ;;
     '!!map') ;;
-    *) return 0 ;;
+    '!!null') return 0 ;;
+    *) echo "unreadable on: (${kind:-empty})"; return 1 ;;
   esac
   yq -e '.on | has("push")' "$f" > /dev/null 2>&1 || return 0
   if yq -e '.on.push | select(tag == "!!map") | has("branches")' "$f" > /dev/null 2>&1; then
-    if yq -r '.on.push.branches[]' "$f" | grep -q '[*?[!]'; then
+    if yq -r '.on.push.branches[]' "$f" | grep -q '[*?+[!]'; then
       echo "push.branches has a pattern that may match gh-readonly-queue/*"; return 1
     fi
     return 0
@@ -53,21 +54,20 @@ push_is_filtered() {
 }
 
 @test "push_is_filtered rejects unfiltered and paths-only push triggers" {
-  local d
-  d="$(mktemp -d)"
+  local d="${BATS_TEST_TMPDIR}"
   printf 'on: push\n' > "$d/a.yml"
   printf 'on: [push, pull_request]\n' > "$d/b.yml"
   printf 'on:\n  push:\n    paths:\n      - x.yml\n' > "$d/c.yml"
   printf 'on:\n  push:\n    branches: ["**"]\n' > "$d/d.yml"
   printf 'on:\n  push:\n' > "$d/e.yml"
+  printf 'on:\n  push:\n    branches: [main+]\n' > "$d/f.yml"
+  printf 'on: [push\n' > "$d/g.yml"
   printf 'on:\n  push:\n    branches: [main]\n    paths: [x.yml]\n' > "$d/ok1.yml"
   printf 'on:\n  push:\n    tags: ["v*"]\n' > "$d/ok2.yml"
   printf 'on:\n  pull_request:\n' > "$d/ok3.yml"
   local f bad=()
-  for f in a b c d e; do push_is_filtered "$d/$f.yml" > /dev/null && bad+=("$f accepted"); done
+  for f in a b c d e f g; do push_is_filtered "$d/$f.yml" > /dev/null && bad+=("$f accepted"); done
   for f in ok1 ok2 ok3; do push_is_filtered "$d/$f.yml" > /dev/null || bad+=("$f rejected"); done
-  rm -f "$d"/*.yml
-  rmdir "$d"
   [ "${#bad[@]}" -eq 0 ] || { printf '%s\n' "${bad[@]}"; return 1; }
 }
 

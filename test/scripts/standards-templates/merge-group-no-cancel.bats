@@ -1,13 +1,18 @@
 #!/usr/bin/env bats
-# Guard: no required-check workflow may cancel a merge-group run
-# (merge-queue ADR, .github-private#2998; Factory decision 0206).
+# Guard: the nosonar-marker-gate required check and the other required-check
+# stub templates listed below never cancel a merge-group run (merge-queue ADR,
+# .github-private#2998; Factory decision 0206).
 #
 # A merge queue ejects a group whose required check is cancelled, so a
 # `cancel-in-progress: true` that can apply to a `merge_group` run turns a
-# superseded or re-queued group into a failed one. Each required-check stub
-# template (and this repo's own copy of the nosonar gate, a required check here)
-# must therefore have no concurrency cancel, `false`, or an expression that is
-# false on `merge_group`. A per-ref group is fine.
+# superseded or re-queued group into a failed one. Each listed file must have no
+# concurrency cancel, `false`, or an expression that is false on `merge_group`.
+# A per-ref group is fine.
+#
+# Scope: the list is explicit, not every required check. Not yet covered (they
+# still set `cancel-in-progress: true` with a per-ref group; follow-up on
+# .github-private#2998): standards/workflows/codeql.yml, .github/workflows/codeql.yml,
+# .github/workflows/duplicate-decl-gate.yml, .github/workflows/instruction-hygiene.yml.
 
 REPO_ROOT="$(cd -- "${BATS_TEST_DIRNAME}/../../.." && pwd)"
 
@@ -38,7 +43,7 @@ cancel_is_safe() {
   esac
 }
 
-@test "no required-check workflow cancels in progress on merge_group" {
+@test "the listed required-check workflows never cancel a merge_group run" {
   local violations=() f v
   for f in "${REQUIRED_CHECK_WORKFLOWS[@]}"; do
     [ -f "${REPO_ROOT}/${f}" ] || { violations+=("${f}: missing"); continue; }
@@ -56,11 +61,10 @@ cancel_is_safe() {
 @test "cancel_values and cancel_is_safe catch an unsafe cancel" {
   # Negative control: a literal true, top level or per job, is reported and unsafe.
   local wf
-  wf="$(mktemp)"
+  wf="${BATS_TEST_TMPDIR}/wf.yml"
   # shellcheck disable=SC2016  # the ${{ }} text is literal workflow YAML
   printf 'on:\n  merge_group:\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  x:\n    concurrency:\n      group: j\n      cancel-in-progress: ${{ github.event_name != '"'"'push'"'"' }}\n    runs-on: ubuntu-latest\n' > "$wf"
   run cancel_values "$wf"
-  rm -f "$wf"
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 2 ]
   if cancel_is_safe "${lines[0]}"; then echo "top-level true accepted"; return 1; fi
