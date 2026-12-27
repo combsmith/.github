@@ -89,7 +89,7 @@ mq_repo_targeted() {
 
 mq_workflow_facts() {
   local wf="$1" db="${2:-main}"
-  jq -c --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
+  jq -c --arg db "$db" --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
     # GitHub filter patterns: `**` crosses `/`, `*` does not; `?` and `+` act on
     # the preceding character and `[...]` is a class, as in a regex, so they
     # pass through; everything else is literal.
@@ -109,14 +109,21 @@ mq_workflow_facts() {
     triggers as $t
     | ($t | has("push")) as $has_push
     | ($t.push // {} | if type == "object" then . else {} end) as $p
+    | ($t.merge_group // {} | if type == "object" then . else {} end) as $mg
     | {
-        merge_group: ($t | has("merge_group")),
+        # merge_group filters apply to the branch the group targets (the default branch).
+        merge_group: (
+          if ($t | has("merge_group") | not) then false
+          elif ($mg | has("branches")) then (($mg.branches | listed) | any(. as $p | $db | test($p | fre)))
+          elif ($mg | has("branches-ignore")) then
+            ((($mg["branches-ignore"] | listed) | any(. as $i | $db | test($i | fre))) | not)
+          else true end),
         push_on_queue: (
           if ($has_push | not) then false
           elif ($p | has("branches")) then branches_fire($p.branches)
           elif ($p | has("branches-ignore")) then
             ((($p["branches-ignore"] | listed) | any(. as $i | $q | test($i | fre))) | not)
-          elif ($p | has("tags")) or ($p | has("tags-ignore")) then false
+          elif ($p | has("tags")) then false
           else true end),
         jobs: [ (.jobs // {}) | to_entries[]
                 | {name: ((.value.name // .key) | tostring), reusable: (.value.uses != null),
@@ -147,8 +154,8 @@ mq_contexts_no_merge_group() {
               # suffix must be one of them; otherwise any suffix is accepted.
               | (if $r then
                    (if (.inner | type) == "array"
-                    then ([ .inner[] | tostring | name_re ] | map(select(. != null))
-                          | any(. as $i | $c | test("^" + $n + $sfx + " / " + $i + "$")))
+                    then ([ .inner[] | tostring | (name_re // ".+") ]
+                          | any(. as $i | $c | test("^" + $n + $sfx + " / " + $i + "( \\(.*\\))?$")))
                     else ($c | test("^" + $n + $sfx + " / .+$")) end)
                  else ($c | test("^" + $n + $sfx + "$")) end))
         end;

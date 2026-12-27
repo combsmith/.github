@@ -269,3 +269,23 @@ _wfs() {
   run mq_contexts_no_merge_group '["agent-shield / nonexistent"]' "$wf"
   [ "$output" = $'agent-shield / nonexistent\t\t' ]
 }
+
+@test "contexts: resolved inner jobs accept a matrix suffix and expression-named jobs" {
+  local wf='[{"file":"a.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":["test","${{ inputs.l }}"]}]}}]'
+  run mq_contexts_no_merge_group '["ci / test (ubuntu-latest)","ci / Lint"]' "$wf"
+  [ -z "$output" ]
+}
+
+@test "facts: merge_group branch filters are evaluated against the default branch" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [release/*]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches-ignore: [main]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [main]\njobs:\n  t: {}')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+}
+
+@test "facts: a push trigger with only tags-ignore still fires on queue branches" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    tags-ignore: [v*]\njobs:\n  t: {}')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+}
