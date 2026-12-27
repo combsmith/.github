@@ -213,6 +213,48 @@ fleet_required_contexts() {
   [ "$status" -ne 0 ]
 }
 
+# Succeeds when the `merge_group:` key under `on:` has any non-blank, non-comment
+# line indented deeper than itself, whatever the indentation width.
+merge_group_has_nested_keys() {
+  awk '
+    /^[ ]+merge_group:[[:space:]]*$/ { match($0, /^[ ]+/); base = RLENGTH; seen = 1; next }
+    seen && /^[[:space:]]*(#.*)?$/   { next }
+    seen { match($0, /^[ ]*/); if (RLENGTH > base) bad = 1; seen = 0 }
+    END { exit bad ? 0 : 1 }
+  ' "$1"
+}
+
+# Print every concurrency group in a workflow, at workflow or job scope, in block
+# (`group:` child), inline-map (`{group: x}`) or scalar (`concurrency: x`) form.
+concurrency_groups() {
+  awk '
+    function indent(l) { match(l, /^[ ]*/); return RLENGTH }
+    function clean(v) {
+      sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+#.*$/, "", v)
+      sub(/[[:space:]]+$/, "", v); return v
+    }
+    /^[[:space:]]*#/ { next }
+    inblk && /^[[:space:]]*$/ { next }
+    inblk && indent($0) <= cind { inblk = 0 }
+    inblk && /^[[:space:]]+group:/ { v = $0; sub(/^[[:space:]]+group:/, "", v); print clean(v); next }
+    /^[[:space:]]*concurrency:/ {
+      v = $0; sub(/^[[:space:]]*concurrency:/, "", v); v = clean(v)
+      if (v == "") { inblk = 1; cind = indent($0) }
+      else if (v ~ /^\{/) {
+        if (match(v, /group:[[:space:]]*[^,}]+/)) {
+          g = substr(v, RSTART + 6, RLENGTH - 6); print clean(g)
+        }
+      } else print v
+    }
+  ' "$1"
+}
+
+# Succeeds when the group text contains the real ${{ github.ref }} context (not
+# github.ref_type / github.ref_name, which do not identify one queue ref).
+group_keyed_on_ref() {
+  grep -Eq '\$\{\{[^}]*github\.ref([^._A-Za-z0-9]|$)' <<< "$1"
+}
+
 @test "the merge_group trigger in a required-check template carries no filter" {
   # A filtered trigger can skip the workflow for some queue entries, which leaves
   # the required check unreported for exactly those entries.
@@ -220,12 +262,7 @@ fleet_required_contexts() {
   for entry in "${REQUIRED_CHECK_STUBS[@]}"; do
     wf="${entry%%:*}"; f="${WF_DIR}/${wf}"
     [ -f "$f" ] || continue
-    if awk '
-      /^  merge_group:[[:space:]]*$/ { seen = 1; next }
-      seen && /^[[:space:]]*(#.*)?$/  { next }
-      seen { if ($0 ~ /^    [^[:space:]]/) bad = 1; seen = 0 }
-      END { exit bad ? 0 : 1 }
-    ' "$f"; then
+    if merge_group_has_nested_keys "$f"; then
       violations+=("${wf}: merge_group has nested keys")
     fi
   done
@@ -283,17 +320,12 @@ fleet_required_contexts() {
   for entry in "${REQUIRED_CHECK_STUBS[@]}"; do
     wf="${entry%%:*}"; f="${WF_DIR}/${wf}"
     [ -f "$f" ] || continue
-    group="$(awk '
-      /^concurrency:/ { on = 1; next }
-      on && /^[^[:space:]]/ { on = 0 }
-      on && /^  group:/ { sub(/^  group:[[:space:]]*/, ""); print; exit }
-    ' "$f")"
-    [ -z "$group" ] && continue
-    seen=$((seen + 1))
-    case "$group" in
-      *github.ref*) ;;
-      *) violations+=("${wf}: concurrency group '${group}' is not keyed on github.ref") ;;
-    esac
+    while IFS= read -r group; do
+      [ -z "$group" ] && continue
+      seen=$((seen + 1))
+      group_keyed_on_ref "$group" \
+        || violations+=("${wf}: concurrency group '${group}' is not keyed on \${{ github.ref }}")
+    done < <(concurrency_groups "$f")
   done
   if [ "${#violations[@]}" -ne 0 ]; then
     printf 'shared concurrency group -> %s\n' "${violations[@]}"
@@ -302,4 +334,34 @@ fleet_required_contexts() {
   # Positive control: the matcher must find the groups codeql.yml and
   # nosonar-marker-gate.yml declare, or the check above is vacuous.
   [ "$seen" -ge 2 ] || { echo "expected >=2 concurrency groups, found ${seen}"; return 1; }
+}
+
+@test "concurrency_groups and group_keyed_on_ref catch shared groups in every form" {
+  local f g
+  f="$(mktemp)"
+  printf 'concurrency: {group: shared, cancel-in-progress: true}\njobs:\n  a:\n    concurrency:\n      group: job-shared\n      cancel-in-progress: true\n    runs-on: x\n  b:\n    concurrency: scalar-shared\n' > "$f"
+  g="$(concurrency_groups "$f")"; rm -f "$f"
+  [ "$(wc -l <<< "$g")" -eq 3 ] || { echo "expected 3 groups, got: ${g}"; return 1; }
+  grep -Fxq 'shared' <<< "$g"
+  grep -Fxq 'job-shared' <<< "$g"
+  grep -Fxq 'scalar-shared' <<< "$g"
+  if group_keyed_on_ref 'codeql-${{ github.ref_type }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_type }}'; return 1; fi
+  if group_keyed_on_ref 'codeql-${{ github.ref_name }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_name }}'; return 1; fi
+  if group_keyed_on_ref 'sonarcloud'; then echo "wrongly accepted: "'sonarcloud'; return 1; fi
+  group_keyed_on_ref 'codeql-${{ github.ref }}'
+  group_keyed_on_ref 'x-${{ github.event_name }}-${{ github.ref }}'
+}
+
+@test "merge_group_has_nested_keys rejects any indentation of a nested key" {
+  local f n
+  for n in 3 5 6; do
+    f="$(mktemp)"
+    printf 'on:\n  merge_group:\n%*sbranches: [main]\njobs: {}\n' "$n" "" > "$f"
+    merge_group_has_nested_keys "$f" || { rm -f "$f"; echo "indent ${n} not rejected"; return 1; }
+    rm -f "$f"
+  done
+  f="$(mktemp)"
+  printf 'on:\n  merge_group:\n  # c\n\n  push:\n    branches: [main]\n' > "$f"
+  if merge_group_has_nested_keys "$f"; then rm -f "$f"; echo "bare merge_group flagged"; return 1; fi
+  rm -f "$f"
 }
