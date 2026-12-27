@@ -22,6 +22,14 @@ machine-authored**. Each open PR is not free: with `code-quality`'s
 merge to `main` re-stales the rest, and the auto-rebase fan-out re-runs CI on the
 behind PRs. The epic's goal is to cap how many automation PRs are open at once.
 
+> **Update (2026-12-27, [merge-queue ADR](merge-queue-adr.md), `.github-private#2998`):**
+> the strict premise here, and the auto-rebase lever in §4 and §9, change at the
+> merge-queue ADR's strict flip (its §6.1, step 4). From then a merge queue tests each PR
+> against the latest `main`, `strict` is `false`, and auto-rebase updates only
+> conflicting PRs, so a merge no longer re-stales the other open PRs or fans CI out onto
+> them. The cap is unaffected: it bounds the standing queue of open automation PRs,
+> which the merge queue does not. Until the flip, this section stands as written.
+
 The planner's working assumption was that GitHub ships a first-party
 "pull request limits" feature (analogous to Dependabot's per-ecosystem cap) and
 that we just need to find its API. **This ADR's first job was to verify that
