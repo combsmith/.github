@@ -122,7 +122,9 @@ auto_rebase_update_decision() {
   for ((i = 1; i <= polls; i++)); do
     state=$(auto_rebase_pr_gate_state "$repo" "$pr")
     mergeable="${state%% *}"
-    queue=$(auto_rebase_queue_combine "$rules_queue" "${state#* }")
+    # Combine with the running reading, so a queue seen on an earlier poll is
+    # kept when a later read fails.
+    queue=$(auto_rebase_queue_combine "$queue" "${state#* }")
     rc=0
     reason=$(auto_rebase_gate_decide "$strict" "$mergeable" "$queue") || rc=$?
     if [[ "$rc" -ne 3 ]]; then
@@ -131,10 +133,5 @@ auto_rebase_update_decision() {
     fi
     if [[ "$i" -lt "$polls" ]]; then sleep "$delay"; fi
   done
-  if [[ "$queue" == "true" ]]; then
-    echo "could not evaluate (mergeability still unknown after ${polls} checks); the base requires a merge queue — skipping"
-    return 2
-  fi
-  echo "could not evaluate (mergeability still unknown after ${polls} checks) — updating as before"
-  return 0
+  auto_rebase_gate_polls_exhausted "$queue" "$polls"
 }

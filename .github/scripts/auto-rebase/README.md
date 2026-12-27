@@ -108,6 +108,7 @@ PR #N (ref) is K commit(s) behind BASE — skipping update [gate: none applied (
 | `auto_rebase_pr_gate_state REPO PR` | `owner/repo`, PR number | prints `MERGEABLE QUEUE`: `MERGEABLE` / `CONFLICTING` / `UNKNOWN`, and `isMergeQueueEnabled` as `true` / `false` / `unknown`; always `0` |
 | `auto_rebase_pr_mergeable REPO PR` | `owner/repo`, PR number | prints `MERGEABLE` / `CONFLICTING` / `UNKNOWN`; always `0` |
 | `auto_rebase_gate_decide STRICT MERGEABLE [QUEUE]` | gathered state (pure) | prints the reason; `0` update, `1` skip, `2` skip and warn (merge queue), `3` mergeability pending |
+| `auto_rebase_gate_polls_exhausted QUEUE POLLS` | queue reading + poll count (pure) | prints the reason; `2` skip and warn under a queue, else `0` update as before |
 | `auto_rebase_queue_combine A B` | two queue readings (pure) | prints `true` if either is `true`, `false` if both are `false`, else `unknown` |
 | `auto_rebase_update_decision STRICT REPO PR [QUEUE]` | strict policy + PR (+ the rules' queue reading) | prints the reason; `0` update, `1` skip, `2` skip and warn (polls while pending) |
 

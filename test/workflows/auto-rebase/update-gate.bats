@@ -637,6 +637,81 @@ _classic_unreadable() {
   [ "$output" = "UNKNOWN unknown" ]
 }
 
+@test "queue_combine: true wins, false needs both, anything else is unknown" {
+  local a b want
+  for a in true false unknown; do
+    for b in true false unknown; do
+      if [ "$a" = true ] || [ "$b" = true ]; then want=true
+      elif [ "$a" = false ] && [ "$b" = false ]; then want=false
+      else want=unknown; fi
+      run auto_rebase_queue_combine "$a" "$b"
+      [ "$output" = "$want" ] || { echo "combine $a $b → $output, want $want"; return 1; }
+    done
+  done
+}
+
+@test "polls_exhausted: skip and warn under a queue, update as before otherwise" {
+  run auto_rebase_gate_polls_exhausted true 5
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"after 5 checks"*"merge queue — skipping"* ]]
+  run auto_rebase_gate_polls_exhausted unknown 5
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updating as before"* ]]
+  run auto_rebase_gate_polls_exhausted false 5
+  [ "$status" -eq 0 ]
+}
+
+@test "update_decision: queue evidence from an earlier poll survives a failed later read" {
+  # Polls 1-2 see the queue; poll 3 cannot read GraphQL at all. The base
+  # still requires a queue, so the PR must not be updated.
+  local count="${TT_TMP}/polls"
+  echo 0 > "$count"
+  auto_rebase_pr_gate_state() {
+    local n; n=$(( $(cat "$count") + 1 )); echo "$n" > "$count"
+    if [ "$n" -le 2 ]; then echo "UNKNOWN true"; else echo "UNKNOWN unknown"; fi
+  }
+  AUTO_REBASE_MERGEABLE_POLLS=3 AUTO_REBASE_MERGEABLE_POLL_SECONDS=0 \
+    run auto_rebase_update_decision unknown owner/repo 7 unknown
+  [ "$status" -eq 2 ]
+  [ "$(cat "$count")" -eq 3 ]
+  # Strict off: same, the queue seen on poll 1 holds when poll 2 fails.
+  echo 1 > "$count"
+  AUTO_REBASE_MERGEABLE_POLLS=3 AUTO_REBASE_MERGEABLE_POLL_SECONDS=0 \
+    run auto_rebase_update_decision false owner/repo 7 unknown
+  [ "$status" -eq 2 ]
+}
+
+@test "queue: queue known only from GraphQL, mergeability UNKNOWN after polling → skips and warns" {
+  _seed_behind_pr
+  _rules false
+  _pr_state false true UNKNOWN
+  _run_workflow
+  [ "$status" -eq 0 ]
+  if _updated; then false; fi
+  [[ "$output" == *"skipping update [gate: could not evaluate (mergeability still unknown"*"merge queue"* ]]
+  [[ "$output" == *"::warning title=auto-rebase gate::PR #7"* ]]
+}
+
+@test "base_policy and pr_gate_state: malformed responses read as unknown" {
+  _fixture "repos/owner/repo/branches/main/protection/required_status_checks" \
+    '{"message":"Branch not protected","status":"404"}' 1
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" '[1, "x"]'
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown unknown" ]
+  _fixture "repos/owner/repo/rules/branches/main?per_page=100" 'not json'
+  run auto_rebase_base_policy owner/repo main
+  [ "$output" = "unknown unknown" ]
+  printf '%s\n' '{"data":null}' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "UNKNOWN unknown" ]
+  printf '%s\n' '{"data":{"repository":{"pullRequest":{"mergeable":"MERGEABLE","isMergeQueueEnabled":"true"}}}}' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "MERGEABLE unknown" ]
+  printf '%s\n' 'not json' > "${FIX_DIR}/graphql_7.json"
+  run auto_rebase_pr_gate_state owner/repo 7
+  [ "$output" = "UNKNOWN unknown" ]
+}
+
 @test "strict_policy: an unreadable ruleset response is 'unknown', never 'false'" {
   # Classic protection answers "not protected", so the ONLY way to reach 'unknown'
   # here is the unreadable ruleset. Mapping it to 'false' instead would fall

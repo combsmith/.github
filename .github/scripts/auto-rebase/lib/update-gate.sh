@@ -80,3 +80,17 @@ auto_rebase_queue_combine() {
     echo unknown
   fi
 }
+
+# auto_rebase_gate_polls_exhausted QUEUE POLLS
+#   Pure. The verdict once mergeability is still unknown after POLLS checks:
+#   skip and warn (2) when the base requires a merge queue, otherwise update as
+#   before (0). Prints the reason.
+auto_rebase_gate_polls_exhausted() {
+  local queue="$1" polls="$2"
+  if [[ "$queue" == "true" ]]; then
+    echo "could not evaluate (mergeability still unknown after ${polls} checks); the base requires a merge queue — skipping"
+    return 2
+  fi
+  echo "could not evaluate (mergeability still unknown after ${polls} checks) — updating as before"
+  return 0
+}
