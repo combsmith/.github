@@ -59,8 +59,11 @@
 
 # shellcheck disable=SC2016  # jq program text throughout
 
-# A sample queue branch: GitHub names them gh-readonly-queue/<base>/pr-<n>-<sha>.
-MQ_QUEUE_REF_SAMPLE_SUFFIX="pr-1-0123456789abcdef0123456789abcdef01234567"
+# Sample queue branches: GitHub names them gh-readonly-queue/<base>/pr-<n>-<sha>.
+# A push filter fires on the queue when it admits ANY of them, so a negation
+# that excludes one PR number or SHA does not hide the rest. The samples vary
+# the PR number's digits and length and the SHA's characters.
+MQ_QUEUE_REF_SAMPLE_SUFFIXES='["pr-1-0123456789abcdef0123456789abcdef01234567","pr-23-fedcba9876543210fedcba9876543210fedcba98","pr-4567-89abcdef0123456789abcdef0123456789abcdef","pr-890123-a1b2c3d4e5f60718293a4b5c6d7e8f9000112233"]'
 # The GitHub Actions app: the only app whose check runs a workflow job posts.
 MQ_ACTIONS_APP_ID=15368
 
@@ -103,12 +106,17 @@ mq_repo_targeted() {
 
 mq_workflow_facts() {
   local wf="$1" db="${2:-main}"
-  jq -c --arg db "$db" --arg q "gh-readonly-queue/$db/$MQ_QUEUE_REF_SAMPLE_SUFFIX" '
+  jq -c --arg db "$db" --argjson qs "$MQ_QUEUE_REF_SAMPLE_SUFFIXES" '
     # GitHub filter patterns: `**` crosses `/`, `*` does not; `?` and `+` act on
     # the preceding character and `[...]` is a class, as in a regex, so they
-    # pass through; everything else is literal.
-    def fre: gsub("(?<c>[.^$(){}|\\\\])"; "\\\(.c)")
+    # pass through; `\\` escapes the next character (taken literally);
+    # everything else is literal. An escaped character is parked as
+    # \u0002<codepoint>\u0003 until the operators are translated.
+    def lit: if test("[.+*?^$(){}|\\[\\]\\\\/-]") then "\\" + . else . end;
+    def fre: gsub("\\\\(?<c>.)"; "\u0002\(.c | explode[0])\u0003")
+             | gsub("(?<c>[.^$(){}|\\\\])"; "\\\(.c)")
              | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*")
+             | gsub("\u0002(?<n>[0-9]+)\u0003"; ([.n | tonumber] | implode | lit))
              | "^" + . + "$";
     def listed: if type == "array" then . elif type == "string" then [.] else [] end;
     # branches: evaluated in order, the last matching pattern wins (`!` negates).
@@ -121,7 +129,8 @@ mq_workflow_facts() {
       (.on // {}) | if type == "string" then {(.): null}
                     elif type == "array" then (map({(tostring): null}) | add // {})
                     elif type == "object" then . else {} end;
-    triggers as $t
+    ($qs | map("gh-readonly-queue/\($db)/\(.)")) as $qrefs
+    | triggers as $t
     | ($t | has("push")) as $has_push
     | ($t.push // {} | if type == "object" then . else {} end) as $p
     | ($t.merge_group // {} | if type == "object" then . else {} end) as $g
@@ -141,8 +150,8 @@ mq_workflow_facts() {
           else true end),
         push_on_queue: (
           if ($has_push | not) then false
-          elif ($p | has("branches")) then branches_fire($q; $p.branches)
-          elif ($p | has("branches-ignore")) then (ignored($q; $p["branches-ignore"]) | not)
+          elif ($p | has("branches")) then any($qrefs[]; branches_fire(.; $p.branches))
+          elif ($p | has("branches-ignore")) then any($qrefs[]; ignored(.; $p["branches-ignore"]) | not)
           elif ($p | has("tags")) or ($p | has("tags-ignore")) then false
           else true end),
         jobs: [ (.jobs // {}) | to_entries[]

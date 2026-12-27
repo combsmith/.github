@@ -1240,8 +1240,8 @@ RULESET_REF_JQ='
 #   Echo the declared checks apply-rulesets.sh actually puts live with their own
 #   app pin. The repo's code-quality is the variant CODEQL_REUSABLE_RULESET_NAME
 #   for a repo in CODEQL_REUSABLE_RULESET_REPOS (#1706), else code-quality.
-#   - Org-owned (an Organization ruleset of either name in <rulesets_json>,
-#     #1668): apply_addon drops a declaration only when the live org rules carry
+#   - Org-owned (an Organization ruleset of that same name in <rulesets_json>,
+#     #1668; apply_one checks the name it applies, not its sibling): apply_addon drops a declaration only when the live org rules carry
 #     the same context AND app (rc_drop_codified strict), so keep every one.
 #   - Repo-level: rc_merge_payload keeps the codified entry of that ruleset's
 #     file over a same-context declaration, so drop those (rc_drop_codified).
@@ -1249,8 +1249,7 @@ RULESET_REF_JQ='
 effective_declared_checks() {
   local repo="$1" rulesets_json="$2" declared="$3" cq_name="code-quality" src out
   codeql_reusable_ruleset "$repo" && cq_name="$CODEQL_REUSABLE_RULESET_NAME"
-  if jq -e --arg v "$CODEQL_REUSABLE_RULESET_NAME" \
-    'any(.[]?; (.name == "code-quality" or .name == $v) and .source_type == "Organization")' \
+  if jq -e --arg n "$cq_name" 'any(.[]?; .name == $n and .source_type == "Organization")' \
     >/dev/null 2>&1 <<< "$rulesets_json"; then
     printf '%s\n' "$declared"
     return 0
@@ -1490,7 +1489,13 @@ check_merge_queue() {
   if [[ ! -f "$codified_file" ]]; then
     : # Not codified yet: nothing targets the repo (logged once, in main).
   elif ! codified=$(jq -c . "$codified_file" 2>/dev/null) \
-    || ! exp_params=$(jq -c '[.rules[]? | select(.type == "merge_queue") | .parameters][0] // empty' <<< "$codified" 2>/dev/null) \
+    || ! exp_params=$(jq -c '[.rules[]? | select(.type == "merge_queue") | .parameters][0]
+        # Every parameter GitHub requires on a merge_queue rule, or the drift
+        # compare would pass over a list or a partial object (fail closed).
+        | select(type == "object" and (["merge_method", "grouping_strategy",
+            "min_entries_to_merge", "min_entries_to_merge_wait_minutes",
+            "max_entries_to_merge", "max_entries_to_build",
+            "check_response_timeout_minutes"] - keys | length) == 0)' <<< "$codified" 2>/dev/null) \
     || [[ -z "$exp_params" ]]; then
     mark_repo_inconclusive "$repo"
     add_finding "$repo" "rulesets" "merge-queue-source-invalid" "error" \
@@ -1641,7 +1646,7 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local wfs='[]' wf body json wfacts unread="" entry callee ujob via
+  local wfs='[]' wf body json wfacts unread="" entry callee ujob via held='[]' unresolved=""
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
     # Only the first YAML document counts (GitHub reads one), so a stray
@@ -1659,17 +1664,22 @@ check_merge_queue_workflows() {
       entry=$(jq -c --argjson x "$wfacts" '.[0].facts = $x' <<< "$entry")
     fi
     # An unresolved callee may define any inner job, so a required context
-    # under its caller's prefix is undecided (like an unreadable workflow):
-    # fail closed for it. A caller no required context runs through is moot.
+    # under its caller's prefix is undecided: hold those contexts open and
+    # report the callee, but keep deciding the others. A caller no required
+    # context runs through is moot.
     if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
       while IFS= read -r ujob; do
         [[ -z "$ujob" ]] && continue
-        # A helper failure counts as "may provide one": fail closed.
-        if via=$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]" 2>/dev/null); then
-          [[ -n "$via" ]] || continue
-        fi
         callee=$(jq -r '.uses' <<< "$ujob")
-        unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
+        if via=$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]" 2>/dev/null) \
+          && via=$(jq -Rsc 'split("\n") | map(select(length > 0))' <<< "$via" 2>/dev/null); then
+          [[ "$via" != "[]" ]] || continue
+          held=$(jq -c --argjson v "$via" '(. + $v) | unique' <<< "$held")
+          unresolved+="${unresolved:+, }\`$callee\` (called by \`$wf\`)"
+        else
+          # A helper failure counts as "may provide any": fail closed for all.
+          unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
+        fi
       done < <(jq -c '.[0].facts.jobs[] | select(.reusable and (has("inner") | not))' <<< "$entry")
     fi
     wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
@@ -1690,6 +1700,20 @@ check_merge_queue_workflows() {
       "Could not read or parse $unread (in \`.github/workflows\` unless named otherwise), so whether each required check reports on \`merge_group\` could not be decided (that file may be the provider). Fail closed: fix the file (one YAML document GitHub can parse) or re-run." \
       "$MERGE_QUEUE_STANDARD_REF"
     return 0
+  fi
+
+  # Contexts behind an unresolved callee: report the callee, hold each of
+  # those contexts open, and decide the rest below.
+  if [[ "$held" != "[]" ]]; then
+    local hctx
+    while IFS= read -r hctx; do
+      [[ -z "$hctx" ]] && continue
+      mark_checks_inconclusive "$repo" "required-check-no-merge-group-$(printf '%s' "$hctx" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+    done < <(jq -r '.[]' <<< "$held")
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "merge-queue-workflows-unreadable" "error" \
+      "Could not resolve $unresolved, so whether \`$(jq -r 'join("`, `")' <<< "$held")\` reports on \`merge_group\` could not be decided (the callee defines those jobs). Fail closed for those checks: make the callee readable (and not itself a caller of another reusable) or re-run." \
+      "$MERGE_QUEUE_STANDARD_REF"
+    contexts=$(jq -c --argjson h "$held" '. - $h' <<< "$contexts")
   fi
 
   # A context pinned to another app cannot come from a workflow job (Actions
@@ -1751,7 +1775,7 @@ mq_resolve_inner_jobs() {
       owner_repo=$(cut -d/ -f1-2 <<< "$path"); path=${path#*/*/}
     fi
     if raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
-          "repos/$owner_repo/contents/$path${ref:+?ref=$ref}" 2>/dev/null) \
+          "repos/$owner_repo/contents/$path${ref:+?ref=$(jq -rn --arg r "$ref" '$r | @uri')}" 2>/dev/null) \
       && names=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$raw" 2>/dev/null \
         | jq -ce 'if (.jobs // {}) | any(.[]; .uses != null) then error("nested")
                   else [(.jobs // {}) | to_entries[]

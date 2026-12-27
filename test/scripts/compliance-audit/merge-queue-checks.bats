@@ -373,7 +373,7 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   run _run "$(cat "$TEST_TMP/r.json")"
   [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
   [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *'missing-reusable.yml'*'sonarcloud.yml'* ]]
-  grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+  grep -qF $'demo-repo\trequired-check-no-merge-group-scan-anything' "$TEST_TMP/inconclusive-checks.tsv"
 }
 
 @test "a resolved reusable caller with a matrix inner job provides '<caller> / <inner> (<values>)'" {
@@ -424,7 +424,7 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"agent-shield / AgentShield"},{"context":"agent-shield / Typo"}]' > "$TEST_TMP/r.json"
   run _run "$(cat "$TEST_TMP/r.json")"
   [ "$(checks "$output")" = "required-check-no-merge-group-agent-shield-typo" ]
-  grep -q 'agent-shield-reusable.yml?ref=standards/v1-stable' "$TEST_TMP/gh-calls"
+  grep -qF 'agent-shield-reusable.yml?ref=standards%2Fv1-stable' "$TEST_TMP/gh-calls"
 }
 
 @test "a pinned-app context is reported even when a workflow file is unreadable" {
@@ -537,4 +537,43 @@ CQV_SRC='{"name":"code-quality-codeql-reusable","rules":[{"type":"required_statu
   printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242},{"context":"CodeQL","integration_id":4242}]}' > "$TEST_TMP/declared"
   MQ_REPO=variant-repo run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality-codeql-reusable","source_type":"Repository"}]'
   [ "$(checks "$output")" = "required-check-no-merge-group-codeql" ]
+}
+
+# --- CodeRabbit review of 5052df3 --------------------------------------------
+
+@test "ownership follows the repo's own ruleset name: an org variant does not own a non-variant repo's code-quality" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf '%s' "$CQ_SRC" > "$TEST_TMP/src/code-quality.json"
+  printf '%s' '{"version":1,"required_status_checks":[{"context":"SonarCloud","integration_id":4242}]}' > "$TEST_TMP/declared"
+  run _run "[$RSC_LIVE_PINNED,$MQ_RULE]" '[{"id":1,"name":"code-quality","source_type":"Repository"},{"id":7,"name":"code-quality-codeql-reusable","source_type":"Organization"}]'
+  [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "merge-queue.json with empty or incomplete merge_queue parameters -> fail-closed source-invalid error" {
+  local params
+  for params in '[]' '{}' '{"merge_method":"SQUASH"}'; do
+    jq -n --argjson p "$params" '{name:"merge-queue",conditions:{repository_name:{include:["demo-repo"],exclude:[]}},rules:[{type:"merge_queue",parameters:$p}]}' > "$TEST_TMP/src/merge-queue.json"
+    rm -f "$TEST_TMP/inconclusive-repos.txt"
+    run _run "[$RSC_LOOSE,$MQ_RULE]"
+    [[ " $(checks "$output") " == *" merge-queue-source-invalid "* ]]
+    grep -qxF demo-repo "$TEST_TMP/inconclusive-repos.txt"
+  done
+}
+
+@test "an unresolved callee holds only its own contexts; an unrelated context is still reported" {
+  workflow scan.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  scan:\n    uses: ./.github/workflows/missing-reusable.yml'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"scan / Result"},{"context":"SonarCloud"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable required-check-no-merge-group-sonarcloud" ]
+  [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *'missing-reusable.yml'* ]]
+  grep -qF $'demo-repo\trequired-check-no-merge-group-scan-result' "$TEST_TMP/inconclusive-checks.tsv"
+  ! grep -qF $'demo-repo\trequired-check-no-merge-group*' "$TEST_TMP/inconclusive-checks.tsv"
+}
+
+@test "a reusable ref is URL-encoded in the contents query" {
+  workflow agent-shield.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  agent-shield:\n    uses: combsmith/.github/.github/workflows/agent-shield-reusable.yml@v1&x=y#z'
+  workflow agent-shield-reusable.yml $'on:\n  workflow_call:\njobs:\n  scan:\n    name: AgentShield\n    runs-on: x'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"agent-shield / AgentShield"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  grep -qF 'agent-shield-reusable.yml?ref=v1%26x%3Dy%23z' "$TEST_TMP/gh-calls"
 }

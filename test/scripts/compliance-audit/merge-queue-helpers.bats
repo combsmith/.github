@@ -377,3 +377,25 @@ _wfs() {
   run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [main]\njobs:\n  t: {}')" main
   [ "$(jq -r .merge_group <<< "$output")" = "true" ]
 }
+
+# --- CodeRabbit review of 5052df3 --------------------------------------------
+
+@test "workflow facts: a push filter excluding one queue PR still fires on the others" {
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\'**\', \'!gh-readonly-queue/main/pr-1-*\']')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches: [\'**\', \'!gh-readonly-queue/**\']')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  push:\n    branches-ignore: [\'gh-readonly-queue/main/pr-1-*\']')" main
+  [ "$(jq -r .push_on_queue <<< "$output")" = "true" ]
+}
+
+@test "workflow facts: an escaped filter operator matches literally" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\'release\\+1\']')" 'release+1'
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\'release+1\']')" 'release+1'
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\'a\\*b\']')" 'a*b'
+  [ "$(jq -r .merge_group <<< "$output")" = "true" ]
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [\'a\\*b\']')" 'axb'
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
+}
