@@ -174,6 +174,12 @@ _mq_ruleset() {
   [ "$status" -eq 0 ]
   [ "$(jq -r '[.[] | select(.check | startswith("ruleset-bypass"))] | map(.check) | join(",")' <<< "$output")" = "ruleset-bypass-dependabot-forbidden-merge-queue" ]
   [ "$(jq -r '.[] | select(.check == "ruleset-bypass-dependabot-forbidden-merge-queue") | .severity' <<< "$output")" = "error" ]
+  # merge_queue is repo-level only on Team (T1): the remedy is the repo mode.
+  local d
+  d="$(jq -r '.[] | select(.check == "ruleset-bypass-dependabot-forbidden-merge-queue") | .detail' <<< "$output")"
+  [[ "$d" == *"apply-rulesets.sh --repo combsmith/"*" merge-queue"* ]]
+  [[ "$d" == *"include"*"by hand"* ]]
+  [[ "$d" != *"--org"* ]]
 }
 
 @test "merge-queue still requires OrganizationAdmin always" {
