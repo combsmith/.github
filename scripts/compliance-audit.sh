@@ -1553,6 +1553,17 @@ check_merge_queue_workflows() {
   fi
   rm -f "$err"
 
+  # A context pinned to another app cannot come from a workflow job (Actions
+  # posts those): report it now, whatever the workflow reads below decide.
+  local context apps slug
+  while IFS=$'\t' read -r context apps; do
+    [[ -z "$context" ]] && continue
+    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
+    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
+      "Required check \`$context\` is pinned to app \`integration_id\` $apps, not GitHub Actions ($MQ_ACTIONS_APP_ID), so no workflow job can satisfy it and the audit cannot tell whether that app reports on merge groups. An app-posted context cannot be relied on to report on a merge queue ref (ci-standards.md, Required-check stubs must support \`merge_group\`): bind it to GitHub Actions and provide it from a workflow that triggers on \`merge_group\`, or stop requiring it. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
+      "$MERGE_QUEUE_PROVIDER_REF"
+  done < <(jq -r 'group_by(.context)[] | [.[0].context, ([.[].integration_id | tostring] | unique | join(", "))] | @tsv' <<< "$pinned")
+
   local names list_rc=0
   names=$(list_workflow_files "$repo") || list_rc=$?
   if [[ "$list_rc" -eq 1 ]]; then
@@ -1575,7 +1586,7 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local wfs='[]' wf body json wfacts unread="" entry callee
+  local wfs='[]' wf body json wfacts unread="" entry callee ujob
   while IFS= read -r wf; do
     [[ "$wf" == *.yml || "$wf" == *.yaml ]] || continue
     # Only the first YAML document counts (GitHub reads one), so a stray
@@ -1588,12 +1599,16 @@ check_merge_queue_workflows() {
       unread+="${unread:+, }\`$wf\`"
       continue
     fi
-    # An unresolved callee may define any inner job, so (like an unreadable
-    # workflow) it leaves every provider verdict undecided: fail closed.
+    # An unresolved callee may define any inner job, so a required context
+    # under its caller's prefix is undecided (like an unreadable workflow):
+    # fail closed for it. A caller no required context runs through is moot.
     if ! entry=$(mq_resolve_inner_jobs "$repo" "$entry"); then
-      while IFS= read -r callee; do
-        [[ -n "$callee" ]] && unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
-      done < <(jq -r '.[0].facts.jobs[] | select(.reusable and (has("inner") | not)) | .uses // empty' <<< "$entry" | sort -u)
+      while IFS= read -r ujob; do
+        [[ -z "$ujob" ]] && continue
+        [[ -n "$(mq_contexts_via_unresolved "$contexts" "[{\"file\":\"\",\"facts\":{\"jobs\":[$ujob]}}]")" ]] || continue
+        callee=$(jq -r '.uses' <<< "$ujob")
+        unread+="${unread:+, }\`$callee\` (called by \`$wf\`)"
+      done < <(jq -c '.[0].facts.jobs[] | select(.reusable and (has("inner") | not))' <<< "$entry")
     fi
     wfs=$(jq -c --argjson e "$entry" '. + $e' <<< "$wfs")
     if [[ "$(jq -r '.push_on_queue' <<< "$wfacts")" = "true" ]]; then
@@ -1625,14 +1640,7 @@ check_merge_queue_workflows() {
     return 0
   fi
 
-  local line rest context files exprs slug why apps
-  while IFS=$'\t' read -r context apps; do
-    [[ -z "$context" ]] && continue
-    slug=$(printf '%s' "$context" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
-    add_finding "$repo" "$CI_WORKFLOWS_CATEGORY" "required-check-no-merge-group-$slug" "$no_mg_sev" \
-      "Required check \`$context\` is pinned to app \`integration_id\` $apps, not GitHub Actions ($MQ_ACTIONS_APP_ID), so no workflow job can satisfy it and the audit cannot tell whether that app reports on merge groups. An app-posted context cannot be relied on to report on a merge queue ref (ci-standards.md, Required-check stubs must support \`merge_group\`): bind it to GitHub Actions and provide it from a workflow that triggers on \`merge_group\`, or stop requiring it. Under a queue the entry waits out \`check_response_timeout_minutes\` and is ejected (merge-queue ADR §3.3)." \
-      "$MERGE_QUEUE_PROVIDER_REF"
-  done < <(jq -r 'group_by(.context)[] | [.[0].context, ([.[].integration_id | tostring] | unique | join(", "))] | @tsv' <<< "$pinned")
+  local line rest context files exprs slug why
 
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
@@ -1654,12 +1662,13 @@ check_merge_queue_workflows() {
   done <<< "$missing"
 }
 
-# Add `inner` (the called workflow's jobs as [{name, matrix, reusable}]) to each
+# Add `inner` (the called workflow's jobs as [{name, matrix}]) to each
 # reusable-caller job of a one-element [{file, facts}] entry, so a required
 # "<caller> / <inner>" context is only matched by a job the called workflow
-# really defines. Prints the entry (a job whose callee could not be read or
-# parsed keeps no `inner`) and returns 1 when any callee was unresolved, so the
-# caller fails closed instead of accepting any suffix.
+# really defines. A callee that could not be read or parsed, or that itself
+# calls a reusable (nested, not resolved here), leaves its caller job without
+# `inner`. Prints the entry; returns 1 when any callee was unresolved, so the
+# caller fails closed for the contexts such a job could provide.
 mq_resolve_inner_jobs() {
   local repo="$1" entry="$2" rc=0 u path ref owner_repo raw names
   while IFS= read -r u; do
@@ -1673,10 +1682,10 @@ mq_resolve_inner_jobs() {
     if raw=$(gh api -H "Accept: application/vnd.github.raw+json" \
           "repos/$owner_repo/contents/$path${ref:+?ref=$ref}" 2>/dev/null) \
       && names=$(yq -o=json -I=0 'select(document_index == 0)' <<< "$raw" 2>/dev/null \
-        | jq -ce '[(.jobs // {}) | to_entries[]
-                   | {name: ((.value.name // .key) | tostring),
-                      matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null),
-                      reusable: (.value.uses != null)}]' 2>/dev/null); then
+        | jq -ce 'if (.jobs // {}) | any(.[]; .uses != null) then error("nested")
+                  else [(.jobs // {}) | to_entries[]
+                        | {name: ((.value.name // .key) | tostring),
+                           matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null)}] end' 2>/dev/null); then
       entry=$(jq -c --arg u "$u" --argjson n "$names" \
         '.[0].facts.jobs |= map(if .uses == $u then . + {inner: $n} else . end)' <<< "$entry")
     else

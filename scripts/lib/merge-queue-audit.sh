@@ -126,9 +126,13 @@ mq_workflow_facts() {
     | ($t.push // {} | if type == "object" then . else {} end) as $p
     | ($t.merge_group // {} | if type == "object" then . else {} end) as $g
     | {
-        # merge_group branch filters match the branch the group targets.
+        # merge_group branch filters are evaluated against the name of the
+        # target branch, and a workflow with both branches and
+        # branches-ignore for one event is invalid (docs.github.com, Actions
+        # workflow syntax, on.merge_group.<branches|branches-ignore>).
         merge_group: (
           if ($t | has("merge_group") | not) then false
+          elif ($g | has("branches")) and ($g | has("branches-ignore")) then false
           elif ($g | has("branches")) then branches_fire($db; $g.branches)
           elif ($g | has("branches-ignore")) then (ignored($db; $g["branches-ignore"]) | not)
           else true end),
@@ -153,16 +157,15 @@ mq_contexts_no_merge_group() {
     def name_re:
       if test("^\\s*\\$\\{\\{") then null
       else [ splits("\\$\\{\\{.*?\\}\\}") | esc ] | join(".*") end;
-    # One resolved inner job of a called workflow as a regex: {name, matrix,
-    # reusable}, or a bare name (no metadata: possibly a matrix job). A name
-    # led by an expression matches any text (the caller part already anchors
-    # the context); a matrix job may add " (<values>)"; a nested reusable
-    # caller reports only "<inner> / <deeper job>".
+    # One resolved inner job of a called workflow as a regex: {name, matrix},
+    # or a bare name (no metadata: possibly a matrix job). A name led by an
+    # expression matches any text (the caller part already anchors the
+    # context); a matrix job may add " (<values>)". Never a deeper level:
+    # mq_resolve_inner_jobs leaves a caller of a nested reusable unresolved.
     def inner_re:
-      (if type == "object" then . else {name: tostring, matrix: true, reusable: false} end) as $j
+      (if type == "object" then . else {name: tostring, matrix: true} end) as $j
       | (($j.name | tostring | name_re) // ".+")
-        + (if ($j.matrix // false) then "( \\(.*\\))?" else "" end)
-        + (if ($j.reusable // false) then " / .+" else "" end);
+        + (if ($j.matrix // false) then "( \\(.*\\))?" else "" end);
     def provides($c):
       (.reusable // false) as $r
       | (.name | name_re) as $n
@@ -188,4 +191,22 @@ mq_contexts_no_merge_group() {
     | [ $wfs[] | select(any(.facts.jobs[]?; (.name | name_re) == null)) | .file ] as $expr
     | [ $c, ([ $prov[].file ] | join(",")), (if ($prov | length) == 0 then $expr | join(",") else "" end) ]
     | @tsv'
+}
+
+# mq_contexts_via_unresolved <contexts_json> <entry_json>
+#   <entry_json> is [{file, facts}] after mq_resolve_inner_jobs. Prints, one per
+#   line (sorted, unique), each context that a reusable caller left unresolved
+#   (no `inner`) could provide: "<caller>[ (<values>)] / ...". Such a caller
+#   accepts any inner name, so these contexts must fail closed; a caller no
+#   required context runs through cannot affect a verdict.
+mq_contexts_via_unresolved() {
+  jq -rn --argjson ctx "$1" --argjson e "$2" '
+    def esc: gsub("(?<c>[.+*?^$(){}|\\[\\]\\\\])"; "\\\(.c)");
+    def name_re:
+      if test("^\\s*\\$\\{\\{") then null
+      else [ splits("\\$\\{\\{.*?\\}\\}") | esc ] | join(".*") end;
+    [ $e[].facts.jobs[]? | select((.reusable // false) and (has("inner") | not))
+      | (.name | tostring | name_re) as $n | select($n != null)
+      | "^" + $n + (if (if has("matrix") then .matrix else true end) then "( \\(.*\\))?" else "" end) + " / " ] as $pre
+    | [ $ctx[] | select(. as $c | any($pre[]; . as $p | $c | test($p))) ] | unique | .[]'
 }

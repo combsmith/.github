@@ -318,12 +318,24 @@ _wfs() {
   [ -z "$output" ]
 }
 
-@test "contexts: a nested reusable inner job provides '<caller> / <inner> / <deeper>' only" {
-  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"ci","reusable":true,"matrix":false,"inner":[{"name":"deep","matrix":false,"reusable":true}]}]}}]'
-  run mq_contexts_no_merge_group '["ci / deep / build"]' "$wf"
+@test "contexts: a resolved inner job provides only its own name, never a deeper level" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"caller","reusable":true,"matrix":false,"inner":[{"name":"inner","matrix":false,"reusable":true}]}]}}]'
+  run mq_contexts_no_merge_group '["caller / inner / typo"]' "$wf"
+  [ "$output" = $'caller / inner / typo\t\t' ]
+}
+
+@test "unresolved callers: only contexts under an unresolved caller's prefix are returned" {
+  local e='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"scan","reusable":true,"matrix":false,"uses":"./x.yml"},{"name":"ok","reusable":true,"matrix":false,"uses":"./y.yml","inner":["a"]},{"name":"build","reusable":true,"matrix":true,"uses":"./z.yml"}]}}]'
+  run mq_contexts_via_unresolved '["scan / a","scanner / a","ok / a","SonarCloud","build (linux) / t","build / t"]' "$e"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'build (linux) / t\nbuild / t\nscan / a' ]
+  run mq_contexts_via_unresolved '["SonarCloud"]' "$e"
   [ -z "$output" ]
-  run mq_contexts_no_merge_group '["ci / deep"]' "$wf"
-  [ "$output" = $'ci / deep\t\t' ]
+}
+
+@test "workflow facts: merge_group with both branches and branches-ignore is invalid, no provider" {
+  run mq_workflow_facts "$(yaml $'on:\n  merge_group:\n    branches: [main]\n    branches-ignore: [x]')" main
+  [ "$(jq -r .merge_group <<< "$output")" = "false" ]
 }
 
 @test "branch facts: contexts pinned to an app other than GitHub Actions are listed" {

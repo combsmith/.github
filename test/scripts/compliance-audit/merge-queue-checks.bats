@@ -60,6 +60,7 @@ for a in "\$@"; do
   if [ "\$prev" = "--jq" ]; then jqexpr="\$a"; prev=""; continue; fi
   case "\$a" in --jq) prev="--jq" ;; --*|-H|api|Accept:*) : ;; *) path="\$a" ;; esac
 done
+printf '%s\n' "\$path" >> "$TEST_TMP/gh-calls"
 emit() { if [ -n "\$jqexpr" ]; then jq -r "\$jqexpr"; else cat; fi; }
 case "\$path" in
   */rules/branches/main)
@@ -74,7 +75,7 @@ case "\$path" in
     [ "\$(cat "$TEST_TMP/wflist")" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     ls "$TEST_TMP/wf" | jq -Rn '[inputs | {name: .}]' | emit ;;
   */contents/.github/workflows/*)
-    f="$TEST_TMP/wf/\${path##*/}"
+    p="\${path%%\\?*}"; f="$TEST_TMP/wf/\${p##*/}"
     [ -f "\$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     [ "\$(cat "\$f")" = "FAIL" ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
     cat "\$f" ;;
@@ -388,4 +389,37 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   run _run "[$RSC_LOOSE,$MQ_RULE]"
   [ "$(checks "$output")" = "required-check-no-merge-group-ext" ]
   [[ "$(detail "$output" required-check-no-merge-group-ext)" == *"4242"* ]]
+}
+
+@test "an unreadable callee that provides no required context -> no failure" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  workflow other.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  extra:\n    uses: ./.github/workflows/missing-reusable.yml'
+  run _run "[$RSC_LOOSE,$MQ_RULE]"
+  [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "a nested reusable behind a required caller context -> fail closed, never a pass" {
+  workflow ci.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  caller:\n    uses: ./.github/workflows/mid-reusable.yml'
+  workflow mid-reusable.yml $'on:\n  workflow_call:\njobs:\n  inner:\n    uses: ./.github/workflows/leaf-reusable.yml'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"caller / inner / typo"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable" ]
+  [[ "$(detail "$output" merge-queue-workflows-unreadable)" == *'mid-reusable.yml'*'ci.yml'* ]]
+}
+
+@test "fleet shape: a caller of combsmith/.github/...@standards/v1-stable is resolved through the ref" {
+  workflow agent-shield.yml $'on:\n  pull_request:\n  merge_group:\njobs:\n  agent-shield:\n    uses: combsmith/.github/.github/workflows/agent-shield-reusable.yml@standards/v1-stable'
+  workflow agent-shield-reusable.yml $'on:\n  workflow_call:\njobs:\n  scan:\n    name: AgentShield\n    runs-on: x'
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks = [{"context":"agent-shield / AgentShield"},{"context":"agent-shield / Typo"}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "required-check-no-merge-group-agent-shield-typo" ]
+  grep -q 'agent-shield-reusable.yml?ref=standards/v1-stable' "$TEST_TMP/gh-calls"
+}
+
+@test "a pinned-app context is reported even when a workflow file is unreadable" {
+  workflow sonarcloud.yml "$SONAR_MG"
+  printf 'FAIL' > "$TEST_TMP/wf/broken.yml"
+  printf '%s' "[$RSC_LOOSE,$MQ_RULE]" | jq -c '.[0].parameters.required_status_checks += [{"context":"ext","integration_id":4242}]' > "$TEST_TMP/r.json"
+  run _run "$(cat "$TEST_TMP/r.json")"
+  [ "$(checks "$output")" = "merge-queue-workflows-unreadable required-check-no-merge-group-ext" ]
 }
