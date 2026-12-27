@@ -96,7 +96,7 @@ MQ_RULE='{"type":"merge_queue","ruleset_id":9,"parameters":{"merge_method":"SQUA
   run mq_workflow_facts "$(yaml $'on:\n  pull_request:\n  merge_group:\njobs:\n  scan:\n    name: SonarCloud\n    runs-on: x')" main
   [ "$status" -eq 0 ]
   [ "$(jq -r .merge_group <<< "$output")" = "true" ]
-  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"SonarCloud","reusable":false}]' ]
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"SonarCloud","reusable":false,"matrix":false}]' ]
 }
 
 @test "workflow facts: on as a string or a list" {
@@ -109,7 +109,7 @@ MQ_RULE='{"type":"merge_queue","ruleset_id":9,"parameters":{"merge_method":"SQUA
 
 @test "workflow facts: job name falls back to the id; a uses: job is a reusable caller" {
   run mq_workflow_facts "$(yaml $'on: pull_request\njobs:\n  agent-shield:\n    uses: combsmith/.github/.github/workflows/agent-shield-reusable.yml@stable')" main
-  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"agent-shield","reusable":true}]' ]
+  [ "$(jq -c .jobs <<< "$output")" = '[{"name":"agent-shield","reusable":true,"matrix":false}]' ]
 }
 
 @test "push on queue: bare push and push with only paths fire on gh-readonly-queue" {
@@ -189,6 +189,20 @@ _wfs() {
 @test "contexts: a matrix job provides 'name (values)'" {
   run mq_contexts_no_merge_group '["mutation (all)"]' "$(_wfs 'mutation.yml|false|mutation|false')"
   [ "$output" = $'mutation (all)\tmutation.yml\t' ]
+}
+
+@test "contexts: a suffixed context needs a matrix job (matrix metadata)" {
+  local wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"test","reusable":false,"matrix":false}]}}]'
+  run mq_contexts_no_merge_group '["test (windows)"]' "$wf"
+  [ "$output" = $'test (windows)\t\t' ]
+  wf='[{"file":"ci.yml","facts":{"merge_group":true,"jobs":[{"name":"test","reusable":false,"matrix":true}]}}]'
+  run mq_contexts_no_merge_group '["test (windows)"]' "$wf"
+  [ -z "$output" ]
+}
+
+@test "contexts: slashes in reusable matrix values are accepted" {
+  run mq_contexts_no_merge_group '["build (a/b) / test"]' "$(_wfs 'b.yml|true|build|true')"
+  [ -z "$output" ]
 }
 
 @test "contexts: one provider with merge_group is enough" {

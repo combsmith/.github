@@ -119,7 +119,8 @@ mq_workflow_facts() {
           elif ($p | has("tags")) or ($p | has("tags-ignore")) then false
           else true end),
         jobs: [ (.jobs // {}) | to_entries[]
-                | {name: ((.value.name // .key) | tostring), reusable: (.value.uses != null)} ]
+                | {name: ((.value.name // .key) | tostring), reusable: (.value.uses != null),
+                    matrix: ((.value.strategy | if type == "object" then .matrix else null end) != null)} ]
       }' <<< "$wf" 2>/dev/null
 }
 
@@ -135,8 +136,12 @@ mq_contexts_no_merge_group() {
       (.reusable // false) as $r
       | (.name | name_re) as $n
       | if $n == null then false
-        else ($c | test("^" + $n + "( \\(.*\\))?$"))
-          or ($r and ($c | test("^" + $n + "( \\([^/]*\\))? / .+$")))
+        else ((if has("matrix") then .matrix else true end) as $m
+              # A " (values)" suffix only exists on a matrix job; facts without
+              # matrix metadata are treated as possibly-matrix.
+              | (if $m then "( \\(.*\\))?" else "" end) as $sfx
+              | ($c | test("^" + $n + $sfx + "$"))
+                or ($r and ($c | test("^" + $n + $sfx + " / .+$"))))
         end;
     $ctx[] as $c
     | [ $wfs[] | select(any(.facts.jobs[]?; provides($c))) ] as $prov
