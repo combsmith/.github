@@ -939,6 +939,7 @@ classify_fleet_repos() {
 # otherwise; other rulesets always pass.
 explicit_only_repo_allowed() {
   local repo="$1" f n is_explicit elem; shift
+  local name="${repo##*/}"  # repository_name.include lists unqualified names
   for f in "$@"; do
     n="$(basename "$f" .json)"
     is_explicit=false
@@ -946,7 +947,7 @@ explicit_only_repo_allowed() {
       [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
     done
     [[ "$is_explicit" = false ]] && continue
-    if ! jq -e --arg r "$repo" '(.conditions.repository_name.include // []) | map(. == $r) | any' "$f" >/dev/null 2>&1; then
+    if ! jq -e --arg r "$name" '(.conditions.repository_name.include // []) | map(. == $r) | any' "$f" >/dev/null 2>&1; then
       echo "::error::'${n}' does not target ${repo} (repository_name.include in ${n}.json); widen the include and apply with --org ${n}" >&2
       return 1
     fi
