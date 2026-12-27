@@ -938,11 +938,15 @@ classify_fleet_repos() {
 # when its file's repository_name.include names that repo. Fails (with an error)
 # otherwise; other rulesets always pass.
 explicit_only_repo_allowed() {
-  local repo="$1" f n; shift
+  local repo="$1" f n is_explicit elem; shift
   for f in "$@"; do
     n="$(basename "$f" .json)"
-    [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]] || continue
-    if ! jq -e --arg r "${repo#*/}" '(.conditions.repository_name.include // []) | index($r) != null' "$f" >/dev/null 2>&1; then
+    is_explicit=false
+    for elem in "${ORG_EXPLICIT_ONLY[@]}"; do
+      [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
+    done
+    [[ "$is_explicit" = false ]] && continue
+    if ! jq -e --arg r "$repo" '(.conditions.repository_name.include // []) | map(. == $r) | any' "$f" >/dev/null 2>&1; then
       echo "::error::'${n}' does not target ${repo} (repository_name.include in ${n}.json); widen the include and apply with --org ${n}" >&2
       return 1
     fi
@@ -1073,7 +1077,11 @@ main() {
     # Repo modes strip repository_name, so --all would copy an ORG_EXPLICIT_ONLY
     # ruleset onto every repo; it is never fleet-wide by accident.
     for n in "${names[@]}"; do
-      if [[ " ${ORG_EXPLICIT_ONLY[*]} " == *" $n "* ]]; then
+      local is_explicit=false elem
+      for elem in "${ORG_EXPLICIT_ONLY[@]}"; do
+        [[ "$n" = "$elem" ]] && { is_explicit=true; break; }
+      done
+      if [[ "$is_explicit" = true ]]; then
         echo "::error::'${n}' is never applied with --all; apply it with --org ${n} (its repository_name targeting decides the repos)" >&2
         return 2
       fi
