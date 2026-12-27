@@ -89,15 +89,18 @@ because default setup cannot be given one. In this repo
 covers two more providers. Until each is fixed, that repo cannot join the queue:
 
 - **The fleet `sonarcloud.yml` template** ([`standards/workflows/sonarcloud.yml`](workflows/sonarcloud.yml))
-  provides the required `SonarCloud` context but has no `merge_group` trigger today.
-  It needs the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no
+  provides the required `SonarCloud` context. On `main` it has no `merge_group` trigger;
+  #1837 adds the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no
   quality-gate wait on `merge_group`, as this repo's own `.github/workflows/sonarcloud.yml`
-  does ([§3](#3-sonarcloud-analysis-sonarcloudyml)).
-  `test/scripts/standards-templates/merge-group-required-checks.bats` then covers it.
+  does ([§3](#3-sonarcloud-analysis-sonarcloudyml)), and brings the template under
+  `test/scripts/standards-templates/merge-group-required-checks.bats`.
 - **Repo-declared checks** (`.github/required-checks.json`, e.g. `mutation (all)` in
   `empower-personal-dashboard`) must each report on `merge_group` before the repo
   joins the queue. A declared check without the trigger stalls the queue for the full
   `check_response_timeout_minutes` and ejects the entry.
+
+In both cases `merge_group` is added alongside `pull_request`, never in its place: a
+PR enters the queue only once its required checks have passed on the PR itself.
 
 A caller stub template gets a top-level `merge_group:` with no keys; reusables need
 nothing. No required workflow may cancel a merge-group run through a shared

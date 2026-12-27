@@ -139,7 +139,7 @@ A queue merges an entry only once each required check has reported on the queue'
 
 | Required context | Provider | Ready? |
 |---|---|---|
-| `SonarCloud` | Fleet: [`standards/workflows/sonarcloud.yml`](../../standards/workflows/sonarcloud.yml). Meta-repos: their own `sonarcloud.yml` | **Blocker for the fleet.** The template has no `merge_group` trigger; its header says "triggers: push + pull_request to main". It needs the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no quality-gate wait on `merge_group`: copy what `.github`'s own `.github/workflows/sonarcloud.yml` does ([`ci-standards.md` §3](../../standards/ci-standards.md#3-sonarcloud-analysis-sonarcloudyml): "`push` and `merge_group` runs do not wait") |
+| `SonarCloud` | Fleet: [`standards/workflows/sonarcloud.yml`](../../standards/workflows/sonarcloud.yml). Meta-repos: their own `sonarcloud.yml` | **Blocker for the fleet until #1837 ships.** On `main` the template has no `merge_group` trigger and its header says "triggers: push + pull_request to main". #1837 adds the trigger, `sonar.branch.name` from `merge_group.base_ref`, and no quality-gate wait on `merge_group`, copying what `.github`'s own `.github/workflows/sonarcloud.yml` does ([`ci-standards.md` §3](../../standards/ci-standards.md#3-sonarcloud-analysis-sonarcloudyml): "`push` and `merge_group` runs do not wait"), and extends `merge-group-required-checks.bats` to the template. A fleet repo is ready once its copy carries that change |
 | `CodeQL` / `CodeQL / CodeQL` | `codeql.yml` stub or the meta-repos' inline `codeql.yml` | Yes. Default setup cannot report on `merge_group` ([`ci-standards.md` §2](../../standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow)), so a repo on default setup cannot join the queue |
 | `agent-shield / AgentShield`, `dependency-audit / Audit gate`, `nosonar-marker-gate / nosonar-marker-gate` | Org stubs | Yes, guarded by `test/scripts/standards-templates/merge-group-required-checks.bats` |
 | `duplicate-decl-gate` | Meta-repos' `duplicate-decl-gate.yml` | Yes, guarded by `test/workflows/required-checks/merge-group.bats` |
@@ -151,6 +151,10 @@ Rules for providers:
 
 - A caller stub template gets a top-level `merge_group:` with no keys. Reusables are
   `workflow_call` and need nothing.
+- `merge_group` is added alongside `pull_request`, never in its place. A PR enters the
+  queue only once its required checks have passed on the PR itself, so a required check
+  must still run on `pull_request`; one that runs only on `merge_group` never reports on
+  the PR, and the PR can never be enqueued.
 - No required workflow may cancel a merge-group run through a shared concurrency
   group: a cancelled run ejects the entry (Factory decision 0206).
 - Never require an app-posted context. `SonarCloud Code Analysis` from the SonarCloud
@@ -208,6 +212,14 @@ Changes:
 - Fix the fail-safe before the flip: today, when the rules are unreadable, or
   mergeability is still unknown after the polls in `lib/gate-facts.sh` (5 × 3 s by
   default), the gate updates "as before". Under a queue it should skip and warn.
+- **Queue detection.** A base branch requires a queue when its rules
+  (`GET repos/{owner}/{repo}/rules/branches/{branch}`) carry a `merge_queue` rule, **or**
+  the PR's GraphQL `isMergeQueueEnabled` is `true` (which also covers a
+  classic-protection queue and an unreadable rules call). Either source alone is enough.
+  When neither can say, there is no evidence of a queue and the pre-queue fail-safe
+  stands. The gate consults this signal only on the two unreadable paths above; with
+  strict readable it changes nothing. The same rule decides "under a queue" for
+  `dependabot-rebase` (§4.3) and pr-review (§4.2).
 
 ---
 
