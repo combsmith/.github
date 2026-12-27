@@ -186,6 +186,13 @@ _wfs() {
   [ "$output" = $'agent-shield / AgentShield\t\t' ]
 }
 
+@test "contexts: a bare reusable-caller name is not a provider; a plain job's bare name is" {
+  run mq_contexts_no_merge_group '["agent-shield"]' "$(_wfs 'agent-shield.yml|true|agent-shield|true')"
+  [ "$output" = $'agent-shield\t\t' ]
+  run mq_contexts_no_merge_group '["agent-shield"]' "$(_wfs 'agent-shield.yml|true|agent-shield|false')"
+  [ -z "$output" ]
+}
+
 @test "contexts: a matrix job provides 'name (values)'" {
   run mq_contexts_no_merge_group '["mutation (all)"]' "$(_wfs 'mutation.yml|false|mutation|false')"
   [ "$output" = $'mutation (all)\tmutation.yml\t' ]

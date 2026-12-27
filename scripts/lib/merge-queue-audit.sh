@@ -140,8 +140,10 @@ mq_contexts_no_merge_group() {
               # A " (values)" suffix only exists on a matrix job; facts without
               # matrix metadata are treated as possibly-matrix.
               | (if $m then "( \\(.*\\))?" else "" end) as $sfx
-              | ($c | test("^" + $n + $sfx + "$"))
-                or ($r and ($c | test("^" + $n + $sfx + " / .+$"))))
+              # A reusable caller reports only nested "<caller> / <inner job>"
+              # contexts, never a bare caller check, so it needs the suffix.
+              | (if $r then ($c | test("^" + $n + $sfx + " / .+$"))
+                 else ($c | test("^" + $n + $sfx + "$")) end))
         end;
     $ctx[] as $c
     | [ $wfs[] | select(any(.facts.jobs[]?; provides($c))) ] as $prov
