@@ -243,28 +243,36 @@ concurrency_groups() {
       sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+#.*$/, "", v)
       sub(/[[:space:]]+$/, "", v); return v
     }
+    # A ${{ ... }} expression is one unit: its braces neither end the flow map
+    # nor cut the group value.
     function flow_group(v,  g) {
-      if (match(v, /group:[[:space:]]*[^,}]+/)) {
+      if (match(v, /group:[[:space:]]*(\$\{\{[^}]*\}\}|[^,}])+/)) {
         g = substr(v, RSTART + 6, RLENGTH - 6); print clean(g)
       }
+    }
+    function flow_closed(v) { gsub(/\$\{\{[^}]*\}\}/, "", v); return v ~ /\}/ }
+    function flow_start(v) {
+      if (flow_closed(v)) flow_group(v)
+      else { inflow = 1; flow = v }
     }
     /^[[:space:]]*#/ { next }
     inflow {
       flow = flow " " clean($0)
-      if (flow ~ /\}/) { inflow = 0; flow_group(flow) }
+      if (flow_closed(flow)) { inflow = 0; flow_group(flow) }
       next
     }
     inblk && /^[[:space:]]*$/ { next }
     inblk && indent($0) <= cind { inblk = 0 }
     inblk && /^[[:space:]]+group:/ { v = $0; sub(/^[[:space:]]+group:/, "", v); print clean(v); next }
+    inblk && /^[[:space:]]+\{/ { inblk = 0; flow_start(clean($0)); next }
     /^[[:space:]]*concurrency:/ {
       v = $0; sub(/^[[:space:]]*concurrency:/, "", v); v = clean(v)
       if (v == "") { inblk = 1; cind = indent($0) }
-      else if (v ~ /^\{/) {
-        if (v ~ /\}/) flow_group(v)
-        else { inflow = 1; flow = v }
-      } else print v
+      else if (v ~ /^\{/) flow_start(v)
+      else print v
     }
+    # An unterminated flow map is reported as a group no ref check accepts.
+    END { if (inflow) print "<unterminated concurrency flow map>" }
   ' "$1"
 }
 
@@ -323,7 +331,7 @@ sonar_branch_wiring() {
   [[ "$base" == *'github.event.merge_group.base_ref'* ]] \
     || { echo "step 'branch' does not read github.event.merge_group.base_ref into BASE_REF"; return 1; }
   run="$(yq '.jobs.sonarcloud.steps[] | select(.id == "branch") | .run // ""' "$f")"
-  [[ "$run" == *'BASE_REF'* && "$run" == *'name='*'GITHUB_OUTPUT'* ]] \
+  [[ "$run" == *'name=${BASE_REF'*'GITHUB_OUTPUT'* ]] \
     || { echo "step 'branch' does not write the name output from BASE_REF"; return 1; }
   for id in sonar sonar_retry; do
     [ "$(yq ".jobs.sonarcloud.steps[] | select(.id == \"${id}\") | .uses // \"\"" "$f")" != "" ] \
@@ -346,9 +354,12 @@ sonar_branch_wiring() {
   # scans not passing the branch, must fail.
   local f
   f="$(mktemp)"
-  yq '(.jobs.sonarcloud.steps[] | select(.id == "sonar" or .id == "sonar_retry") | .with.args) = "-Dsonar.qualitygate.wait=true"
-      | .jobs.sonarcloud.steps += [{"name": "unused", "run": "echo -Dsonar.branch.name=${{ format(\x27-Dsonar.branch.name={0}\x27, steps.branch.outputs.name) }}"}]' \
+  # The decoy step carries the exact strings the check looks for.
+  DECOY="echo \${{ github.event.merge_group.base_ref }} \${{ format('-Dsonar.branch.name={0}', steps.branch.outputs.name) }}" \
+    yq '(.jobs.sonarcloud.steps[] | select(.id == "sonar" or .id == "sonar_retry") | .with.args) = "-Dsonar.qualitygate.wait=true"
+      | .jobs.sonarcloud.steps += [{"name": "unused", "run": strenv(DECOY)}]' \
     "${WF_DIR}/sonarcloud.yml" > "$f"
+  grep -Fq "{0}', steps.branch.outputs.name" "$f" || { rm -f "$f"; echo "decoy not written"; return 1; }
   run sonar_branch_wiring "$f"
   [ "$status" -ne 0 ] || { rm -f "$f"; echo "disconnected wiring accepted"; return 1; }
   [[ "$output" == *"scanner step 'sonar'"* ]] || { rm -f "$f"; echo "unexpected: $output"; return 1; }
@@ -356,8 +367,15 @@ sonar_branch_wiring() {
   yq '(.jobs.sonarcloud.steps[] | select(.id == "branch") | .env.BASE_REF) = "${{ github.base_ref }}"' \
     "${WF_DIR}/sonarcloud.yml" > "$f"
   run sonar_branch_wiring "$f"
+  [ "$status" -ne 0 ] || { rm -f "$f"; echo "branch step without merge_group.base_ref accepted"; return 1; }
+  [[ "$output" == *"step 'branch' does not read"* ]] || { rm -f "$f"; echo "unexpected: $output"; return 1; }
+  # And a branch step that writes an empty name instead of BASE_REF.
+  yq '(.jobs.sonarcloud.steps[] | select(.id == "branch") | .run) = "echo \"name=\" >> \"$GITHUB_OUTPUT\" # BASE_REF unused"' \
+    "${WF_DIR}/sonarcloud.yml" > "$f"
+  run sonar_branch_wiring "$f"
   rm -f "$f"
-  [ "$status" -ne 0 ] || { echo "branch step without merge_group.base_ref accepted"; return 1; }
+  [ "$status" -ne 0 ] || { echo "branch step that drops BASE_REF accepted"; return 1; }
+  [[ "$output" == *"does not write the name output"* ]] || { echo "unexpected: $output"; return 1; }
 }
 
 @test "the sonarcloud template header lists the merge_group trigger" {
@@ -402,6 +420,21 @@ sonar_branch_wiring() {
   grep -Fxq 'job-shared' <<< "$g"
   grep -Fxq 'scalar-shared' <<< "$g"
   grep -Fxq 'multiline-shared' <<< "$g" || { echo "multiline flow map group missed: ${g}"; return 1; }
+  # A ${{ }} expression before or inside group: must not end the flow map early;
+  # a flow map opened on the line after `concurrency:` counts; an unterminated
+  # one is reported (as a group no ref check accepts), never dropped.
+  f="$(mktemp)"
+  printf 'jobs:\n  a:\n    concurrency: {\n      cancel-in-progress: ${{ github.event_name == 1 }},\n      group: expr-before\n    }\n  b:\n    concurrency: {\n      group: ci-${{ github.workflow }}-${{ github.ref }},\n    }\n  c:\n    concurrency:\n      { group: next-line }\n' > "$f"
+  g="$(concurrency_groups "$f")"; rm -f "$f"
+  [ "$(wc -l <<< "$g")" -eq 3 ] || { echo "expected 3 groups, got: ${g}"; return 1; }
+  grep -Fxq 'expr-before' <<< "$g" || { echo "group after an expression missed: ${g}"; return 1; }
+  grep -Fxq 'ci-${{ github.workflow }}-${{ github.ref }}' <<< "$g" || { echo "expression group cut: ${g}"; return 1; }
+  grep -Fxq 'next-line' <<< "$g" || { echo "next-line flow map missed: ${g}"; return 1; }
+  f="$(mktemp)"
+  printf 'concurrency: {\n  group: never-closed\n' > "$f"
+  g="$(concurrency_groups "$f")"; rm -f "$f"
+  [ -n "$g" ] || { echo "unterminated flow map dropped silently"; return 1; }
+  if group_keyed_on_ref "$g"; then echo "unterminated flow map accepted: ${g}"; return 1; fi
   if group_keyed_on_ref 'codeql-${{ github.ref_type }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_type }}'; return 1; fi
   if group_keyed_on_ref 'codeql-${{ github.ref_name }}'; then echo "wrongly accepted: "'codeql-${{ github.ref_name }}'; return 1; fi
   if group_keyed_on_ref 'sonarcloud'; then echo "wrongly accepted: "'sonarcloud'; return 1; fi
