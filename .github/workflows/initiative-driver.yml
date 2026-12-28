@@ -35,7 +35,8 @@
 # backend) and reads every threshold from standards/agent-rate-limits.json.
 # It throttles dispatches that DO start (cooldown / daily budget / breaker); it
 # does NOT pre-empt the cancel-in-progress concurrency group below — that group
-# cancels a superseded run before any step (gate included) executes (#443/#402).
+# may cancel a superseded run after its steps have started (#443/#402). A run
+# cancelled after its dispatch step succeeded still counts as a dispatch (#1327).
 # A `defer` simply skips the dispatch step — never a cancel, never a job failure.
 #
 # Gate tooling is fetched at a pinned commit SHA of combsmith/.github (not
@@ -116,7 +117,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: combsmith/.github
-          ref: cd0b16751454d2eb3486ec04477d7ee9cc96c425 # main @ 2026-10-02 (#1232)
+          ref: 39dc0df32332e9789ec98d4584810e90e14d66f4 # main @ 2026-12-28 (#1860)
           path: .arl-gate-tooling
           fetch-depth: 1
           persist-credentials: false
