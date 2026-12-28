@@ -67,8 +67,13 @@ Until the flip, branches must be up to date. Under a queue, every required check
 
 ### Required Status Checks by Repo
 
-This table covers classic branch protection only (`organizerbot` row verified 2026-12-28). The checks the org ruleset
-requires are separate and apply to every repo except the documented exclusions (`software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks); see the [coverage table](../../standards/github-settings.md#org-rulesets) and [github-settings.md § code-quality](../../standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories).
+This table covers classic branch protection only. Only the `organizerbot` row was verified (2026-12-28).
+The other rows have not been re-verified and may no longer match live branch protection.
+The checks the org ruleset requires are separate.
+They apply to every repo except the documented exclusions
+(`software-factory`, `software-factory-canary`, `software-factory-control-room` and GHSA temporary forks).
+See the [coverage table](../../standards/github-settings.md#org-rulesets)
+and [github-settings.md § code-quality](../../standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories).
 
 | Repo | Required Checks |
 |------|----------------|
