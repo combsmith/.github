@@ -144,6 +144,24 @@ cooldown's last-run, the rolling daily count, and the breaker's
 `arl_admission_decision` / `arl_breaker_decision`. It never reads or writes
 `AGENT_RATE_LIMITS_STATE`.
 
+**Cooldown and the daily budget count dispatches, not caller runs**
+([#1327](https://github.com/combsmith/.github/issues/1327)). An
+`initiative-driver` caller run that defers still finishes `success`, and one
+triggered by an unrelated label finishes `skipped`; neither dispatched anything.
+When an agent type declares `dispatch_step` in the config, the gate counts only
+runs in which that step **succeeded**, timed from the step's completion:
+
+- Deferred, `skipped` and `cancelled` runs count toward neither limit.
+- Concurrency and the circuit breaker still read the full run history.
+- The gate lists the last 24h of runs and makes one jobs-API call per run that is
+  not `skipped`, `cancelled` or queued, capped by `ARGATE_MAX_DISPATCH_READS`. A
+  run whose jobs cannot be read is not counted, and a warning is logged.
+- Agent types without `dispatch_step` count every run.
+
+`dispatch_step` must equal the step's name in
+`standards/workflows/initiative-driver.yml` (a test enforces this). Renaming the
+step hides earlier dispatches from the gate until they age out of the window.
+
 **On an ADR-0007 collapsed repo, run history comes from ingress role jobs**
 ([#1226](https://github.com/combsmith/.github/issues/1226)). A collapsed repo
 serves an agent from one job of `.github/workflows/agent-ingress.yml`, so the

@@ -40,12 +40,13 @@
       "max_concurrent_runs": 1,
       "max_runtime_minutes": 5,
       "cooldown_minutes": 10,
-      "daily_run_budget": 20,
+      "daily_run_budget": 40,
+      "dispatch_step": "Dispatch central initiative-driver",
       "circuit_breaker": {
         "consecutive_failure_threshold": 3,
         "backoff_minutes": 30
       },
-      "_note": "PROPOSAL (ADR §6). Runs no LLM itself (pure-bash dispatcher); its cost is the dev-lead fan-out it triggers, so daily_run_budget here is a DISPATCHES/day bound (ADR §3) — the concrete key that keeps a single epic from flooding dev-lead. cooldown_minutes targets the close-event + schedule double-fire race (#443)."
+      "_note": "PROPOSAL (ADR §6). Runs no LLM itself (pure-bash dispatcher); its cost is the dev-lead fan-out it triggers, so daily_run_budget here is a DISPATCHES/day bound (ADR §3) — the concrete key that keeps a single epic from flooding dev-lead. cooldown_minutes targets the close-event + schedule double-fire race (#443). daily_run_budget raised by maintainer decision 2026-12-28 (#1327). dispatch_step names the caller-workflow step whose success proves a dispatch: only runs in which it succeeded count toward cooldown_minutes and daily_run_budget, never deferred, skipped or cancelled runs (#1327). It must match the step name in standards/workflows/initiative-driver.yml."
     }
   },
   "org_wide": {
