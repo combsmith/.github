@@ -18,7 +18,7 @@ GATE_STEP='Agent rate-limit admission gate (enforcing)'
 @test "stub: gate tooling checkout is pinned to a full commit SHA" {
   run yq -r ".jobs.dispatch.steps[] | select(.name == \"${CHECKOUT_STEP}\") | .with.ref" "$STUB"
   [ "$status" -eq 0 ]
-  [ "$output" = 'cd0b16751454d2eb3486ec04477d7ee9cc96c425' ]
+  [ "$output" = '39dc0df32332e9789ec98d4584810e90e14d66f4' ]
 }
 
 @test "stub: gate tooling checkout still targets combsmith/.github" {
@@ -66,6 +66,15 @@ GATE_STEP='Agent rate-limit admission gate (enforcing)'
 @test "stub: header no longer claims the gate runs AHEAD of the concurrency group" {
   run grep -qiE 'AHEAD of the cancel-in-progress' "$STUB"
   [ "$status" -eq 1 ]
+}
+
+@test "stub: header does not claim a superseded run is always cancelled before any step (#1864)" {
+  # A run can be cancelled after its dispatch step succeeded, and the gate counts
+  # that dispatch (standards/agent-rate-limits.md §3.1).
+  run grep -qiE 'before any step' "$STUB"
+  [ "$status" -eq 1 ]
+  run grep -qF 'after its steps have started' "$STUB"
+  [ "$status" -eq 0 ]
 }
 
 @test "stub: adoption step names the canonical GH_PAT_DON_PETRY secret" {
