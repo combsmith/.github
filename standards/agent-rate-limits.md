@@ -151,11 +151,22 @@ triggered by an unrelated label finishes `skipped`; neither dispatched anything.
 When an agent type declares `dispatch_step` in the config, the gate counts only
 runs in which that step **succeeded**, timed from the step's completion:
 
-- Deferred, `skipped` and `cancelled` runs count toward neither limit.
+- Deferred and `skipped` runs count toward neither limit. A `cancelled` run is
+  decided by its step like any other: `cancel-in-progress` can cancel a run after
+  its dispatch step succeeded, and that dispatch still counts.
 - Concurrency and the circuit breaker still read the full run history.
-- The gate lists the last 24h of runs and makes one jobs-API call per run that is
-  not `skipped`, `cancelled` or queued, capped by `ARGATE_MAX_DISPATCH_READS`. A
-  run whose jobs cannot be read is not counted, and a warning is logged.
+- The gate lists the last 25h of runs (split by time when the listing hits its
+  1,000-run limit, so skipped runs cannot hide a dispatch), merges them with the
+  fetched history (which still holds an older run that was re-run), and reads each
+  candidate's jobs, every page, newest first. It makes no reads when the breaker or
+  concurrency already defers, and stops at the first dispatch inside the cooldown or
+  once the daily budget is reached. Reads are capped by `ARGATE_MAX_DISPATCH_READS`.
+  A read that fails is retried once; then a `success` run is counted at its
+  `createdAt` (conservative), any other run is not counted, and a warning is logged.
+  A run created before the 25h window is found only when it is in the fetched
+  `--history-limit` runs.
+- The counting above and the cap of 40 start only after the pin bump and
+  standards-sync reach the caller repos.
 - Agent types without `dispatch_step` count every run.
 
 `dispatch_step` must equal the step's name in

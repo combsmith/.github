@@ -46,11 +46,13 @@ case "$1 ${2:-}" in
     if [ -n "$created" ] && [ -e "$GH_FIX/created.transient" ]; then
       echo "HTTP 502" >&2; exit 1
     fi
-    jq -c --argjson n "$limit" --arg c "$created" \
-      'map(select(.createdAt >= $c)) | sort_by(.createdAt) | reverse | .[:$n]' "$GH_FIX/runs.json"
+    lo="${created%%..*}" hi=""
+    case "$created" in *..*) hi="${created#*..}" ;; esac
+    jq -c --argjson n "$limit" --arg lo "$lo" --arg hi "$hi" \
+      'map(select(.createdAt >= $lo and ($hi == "" or .createdAt <= $hi))) | sort_by(.createdAt) | reverse | .[:$n]' "$GH_FIX/runs.json"
     ;;
   "api "*)
-    id="$(sed -E 's#.*/runs/([0-9]+)/jobs.*#\1#' <<<"$2")"
+    id="$(sed -E 's#.*/runs/([0-9]+)/jobs.*#\1#' <<<"${@: -1}")"
     if [ -f "$GH_FIX/jobs/$id.json" ]; then cat "$GH_FIX/jobs/$id.json"; exit 0; fi
     echo '{"message":"Bad Gateway"}'; echo "HTTP 502" >&2; exit 1
     ;;
@@ -174,8 +176,16 @@ run_gate() {
   [[ "$output" == *"cooldown 500s/600s"* ]]
 }
 
-@test "cancelled runs count toward neither limit" {
+@test "a cancelled run counts when its dispatch step succeeded, not when it was skipped" {
   add_run 1 60 cancelled success
+  add_run 2 90 cancelled skipped
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  [[ "$output" == *"cooldown 60s/600s"* ]]
+  [[ "$output" == *"last_run=$(( NOW - 60 )) daily=1 "* ]]
+}
+
+@test "a cancelled run whose dispatch step was skipped counts toward neither limit" {
   add_run 2 90 cancelled skipped
   run_gate
   [[ "$output" == *"decision=allow"* ]]
@@ -212,11 +222,86 @@ run_gate() {
   [[ "$output" == *"consecutive_failures=3"* ]]
 }
 
-@test "unreadable jobs degrade visibly: the run is not counted and a warning is logged" {
+@test "unreadable jobs of a successful run: retried once, then counted at createdAt" {
   add_run 1 60 success
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  [[ "$output" == *"warning: jobs of run 1"* ]]
+  run grep -c '^api ' "$GH_STUB_LOG"
+  [ "$output" = "2" ]
+}
+
+@test "unreadable jobs of a failed run: not counted, with a warning" {
+  add_run 1 60 failure
   run_gate
   [[ "$output" == *"decision=allow"* ]]
   [[ "$output" == *"warning: jobs of run 1"* ]]
+  [[ "$output" == *"last_run=0 daily=0 "* ]]
+}
+
+@test "jobs are read through every page" {
+  add_run 1 60 success success
+  run_gate
+  grep -q -- '--paginate' "$GH_STUB_LOG"
+}
+
+@test "a dispatch on a later jobs page is counted" {
+  add_run 1 60 success success
+  # --paginate emits one document per page: page 1 has no dispatch step.
+  { jq -nc '{total_count: 2, jobs: [{name: "x", steps: []}]}'; cat "$GH_FIX/jobs/1.json"; } >"$GH_FIX/jobs/1.multi"
+  mv "$GH_FIX/jobs/1.multi" "$GH_FIX/jobs/1.json"
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  [[ "$output" == *"cooldown 60s/600s"* ]]
+}
+
+@test "a run created before the window but re-run inside it is counted" {
+  add_run 1 172800 success success
+  local t; t="$(iso $(( NOW - 300 )))"
+  jq -c --arg t "$t" 'map(.updatedAt = $t)' "$GH_FIX/runs.json" >"$GH_FIX/runs.new"; mv "$GH_FIX/runs.new" "$GH_FIX/runs.json"
+  jq -c --arg t "$t" '.jobs[0].steps |= map(.completed_at = $t)' "$GH_FIX/jobs/1.json" >"$GH_FIX/jobs/1.new"; mv "$GH_FIX/jobs/1.new" "$GH_FIX/jobs/1.json"
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  [[ "$output" == *"cooldown 300s/600s"* ]]
+}
+
+@test "a saturated run listing is partitioned so skipped runs cannot hide a dispatch" {
+  add_run 1 3000 success success
+  local i
+  for i in $(seq 2 40); do add_run "$i" $(( i )) skipped; done
+  export ARGATE_RUN_LIST_LIMIT=10 ARGATE_HISTORY_LIMIT=10
+  run bash -c "SOURCE_NOW=$NOW bash '$GATE' initiative-driver --mode enforce --workflow initiative-driver.yml --repo o/r --history-limit 5"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"last_run=$(( NOW - 3000 )) "* ]]
+}
+
+@test "reading stops at the first dispatch inside the cooldown" {
+  local i
+  add_run 1 30 success success
+  for i in $(seq 2 20); do add_run "$i" $(( i * 700 )) success success; done
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  run grep -c '^api ' "$GH_STUB_LOG"
+  [ "$output" = "1" ]
+}
+
+@test "no jobs are read when the breaker already defers" {
+  local i
+  for i in 1 2 3; do add_run "$i" $(( i * 60 )) failure skipped; done
+  add_run 4 700 success success
+  run_gate
+  [[ "$output" == *"decision=defer"* ]]
+  run grep -c '^api ' "$GH_STUB_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "no jobs are read when concurrency already defers" {
+  add_run 1 5 in_progress skipped
+  add_run 2 700 success success
+  run_gate
+  [[ "$output" == *"concurrency 1/1"* ]]
+  run grep -c '^api ' "$GH_STUB_LOG"
+  [ "$output" = "0" ]
 }
 
 @test "a failed windowed listing falls back to the fetched history, with a warning" {
@@ -246,4 +331,23 @@ run_gate() {
   [[ "$output" == *"cooldown 60s/600s"* ]]
   run grep -c '^api ' "$GH_STUB_LOG"
   [ "$output" = "0" ]
+}
+
+@test "jobs are read with filter=all so a re-run keeps an earlier attempt's dispatch" {
+  add_run 1 60 success success
+  run_gate
+  grep -q -- 'filter=all' "$GH_STUB_LOG"
+}
+
+@test "the listing window reaches one hour before the 24h window" {
+  # Created 24h30m ago, dispatched 23h45m ago: only the extra hour lists it, as
+  # the 1-run history read holds just the newer skipped run.
+  add_run 1 88200 success success
+  add_run 2 10 skipped
+  local t; t="$(iso $(( NOW - 85500 )))"
+  jq -c --arg t "$t" 'map(select(.databaseId == 1).updatedAt = $t)' "$GH_FIX/runs.json" >"$GH_FIX/runs.new"; mv "$GH_FIX/runs.new" "$GH_FIX/runs.json"
+  jq -c --arg t "$t" '.jobs[0].steps |= map(.completed_at = $t)' "$GH_FIX/jobs/1.json" >"$GH_FIX/jobs/1.new"; mv "$GH_FIX/jobs/1.new" "$GH_FIX/jobs/1.json"
+  run bash -c "SOURCE_NOW=$NOW bash '$GATE' initiative-driver --mode enforce --workflow initiative-driver.yml --repo o/r --history-limit 1"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *" daily=1 "* ]]
 }

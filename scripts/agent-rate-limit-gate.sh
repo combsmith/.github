@@ -252,26 +252,35 @@ argate_dispatch_step() {
 }
 
 # ---------------------------------------------------------------------------
-# argate_dispatch_candidates <runs_json> — PURE. Ids (newest first) of the runs
-# that may have dispatched. `skipped` and `cancelled` runs never count (#1327),
-# a queued run has executed nothing, and the current run is the one being decided.
+# argate_dispatch_candidates <runs_json> [since_iso] — PURE. Tab-separated
+# `id createdAt conclusion` lines for the runs that may have dispatched, newest
+# activity first. A run's activity is its `updatedAt` (a re-run moves it past its
+# `createdAt`), falling back to `createdAt`; runs with no activity since <since_iso>
+# are left out. Only `skipped` runs and queued runs are excluded (a queued run has
+# executed nothing; the current run is the one being decided). A `cancelled` run is
+# a candidate: `cancel-in-progress` can cancel a run after its dispatch step
+# succeeded, so the step's own conclusion decides, not the run's.
 # ---------------------------------------------------------------------------
 argate_dispatch_candidates() {
-  jq -r --arg current "${GITHUB_RUN_ID:-}" '
+  jq -r --arg current "${GITHUB_RUN_ID:-}" --arg since "${2:-}" '
     [ .[]?
-      | select((.conclusion // "") as $c | $c != "skipped" and $c != "cancelled")
+      | select((.conclusion // "") != "skipped")
       | select((.status // "") != "queued")
-      | select((.databaseId | tostring) != $current) ]
-    | sort_by(.createdAt) | reverse | .[].databaseId
+      | select((.databaseId | tostring) != $current)
+      | . + {activity: (.updatedAt // .createdAt // "")}
+      | select($since == "" or .activity >= $since) ]
+    | sort_by(.activity) | reverse | .[]
+    | [.databaseId, (.createdAt // ""), (.conclusion // "")] | @tsv
   ' <<<"${1:-[]}" 2>/dev/null || true
 }
 
 # ---------------------------------------------------------------------------
 # argate_dispatch_records <run_id> <step> — PURE. Read a jobs-API payload on stdin
-# and print one {databaseId, createdAt} record per successful <step>, where
-# createdAt is when the step completed, i.e. the moment of dispatch. The records
-# have the run-history shape, so the counters above apply unchanged. Returns
-# non-zero when the payload is not a jobs listing.
+# (one JSON document per page when read with --paginate) and print one
+# {databaseId, createdAt} record per successful <step>, where createdAt is when the
+# step completed, i.e. the moment of dispatch. The records have the run-history
+# shape, so the counters above apply unchanged. Returns non-zero when a page is not
+# a jobs listing.
 # ---------------------------------------------------------------------------
 argate_dispatch_records() {
   jq -ce --argjson id "$1" --arg step "$2" '
@@ -282,45 +291,108 @@ argate_dispatch_records() {
     end' 2>/dev/null
 }
 
+# argate_iso <epoch> — ISO-8601 UTC timestamp for an epoch.
+argate_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+
 # ---------------------------------------------------------------------------
-# argate_fetch_dispatches <workflow> <repo> <step> <now> <runs_json> — gather the
-# actual dispatches of the trailing daily window as a JSON array of dispatch
-# records. Lists the window's runs itself: a burst of skipped runs can push a real
-# dispatch out of the --history-limit newest runs in <runs_json>. When that listing
-# fails (or an ingress serves the role), <runs_json> is used instead.
+# argate_list_window <workflow> <repo> <from_epoch> <to_epoch> <limit> [depth] —
+# list every run created in [from, to]. `gh run list` returns at most <limit> runs,
+# so a saturated listing (newer skipped runs can fill it before a real dispatch) is
+# partitioned in two by time and each half listed again, until no slice is
+# saturated. Returns non-zero when any read fails, so the caller degrades visibly.
+# ---------------------------------------------------------------------------
+argate_list_window() {
+  local workflow="$1" repo="$2" from="$3" to="$4" limit="$5" depth="${6:-0}"
+  local out n mid lower upper
+  out="$(_arl_gh_run_list "$workflow" "$repo" "$limit" "" "$(argate_iso "$from")..$(argate_iso "$to")")" || return 1
+  n="$(jq 'length' <<<"$out")"
+  if [[ "$n" -ge "$limit" ]]; then
+    if [[ $(( to - from )) -le 60 || "$depth" -ge 20 ]]; then
+      argate_log "warning: ${n} runs created within one minute hit the listing limit (${limit}) — older ones are not counted (degraded)"
+      printf '%s' "$out"
+      return 0
+    fi
+    mid=$(( (from + to) / 2 ))
+    lower="$(argate_list_window "$workflow" "$repo" "$from" "$mid" "$limit" $(( depth + 1 )))" || return 1
+    upper="$(argate_list_window "$workflow" "$repo" $(( mid + 1 )) "$to" "$limit" $(( depth + 1 )))" || return 1
+    jq -sc 'add | unique_by(.databaseId)' <<<"${lower}"$'\n'"${upper}"
+    return 0
+  fi
+  printf '%s' "$out"
+}
+
+# argate_read_jobs <repo> <run_id> — every page of a run's jobs (filter=all: a
+# re-run must not hide a dispatch made by an earlier attempt). Retries once.
+argate_read_jobs() {
+  local repo="$1" id="$2" payload
+  for _ in 1 2; do
+    if payload="$(gh api --paginate "repos/${repo:-"{owner}/{repo}"}/actions/runs/${id}/jobs?filter=all&per_page=100" 2>/dev/null)"; then
+      printf '%s' "$payload"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# argate_fetch_dispatches <workflow> <repo> <step> <now> <runs_json> <cooldown_s>
+# <budget> — gather the actual dispatches of the trailing daily window as a JSON
+# array of dispatch records. Lists the window's runs itself (partitioned when the
+# listing is saturated) and merges them with <runs_json>, which still holds an older
+# run that was re-run inside the window. Candidates are read newest first, and
+# reading stops once a dispatch inside the cooldown is found or the daily budget is
+# reached: either already settles the decision.
 #
-# Fail-safe: a run whose jobs are unreadable is not counted, with a warning — the
-# same permissive, disclosed degrade as an unreadable history.
+# Fail-safe: a run whose jobs stay unreadable after one retry is counted at its
+# createdAt when it finished `success` (it may have dispatched; the old counting
+# would have deferred), and not counted otherwise, with a warning.
 # ---------------------------------------------------------------------------
 argate_fetch_dispatches() {
-  local workflow="$1" repo="$2" step="$3" now="$4" runs="$5"
-  local since windowed id records all="" reads=0 cap
+  local workflow="$1" repo="$2" step="$3" now="$4" runs="$5" cooldown_s="${6:-0}" budget="${7:-0}"
+  local since_epoch since windowed id created concl payload records all="" reads=0 cap limit
+  local day_iso cooldown_iso
   cap="$(arl_sanitize_int "${ARGATE_MAX_DISPATCH_READS:-100}" 100)"
+  limit="$(arl_sanitize_int "${ARGATE_RUN_LIST_LIMIT:-1000}" 1000)"
+  [[ "$limit" -gt 0 ]] || limit=1000
 
   # One extra hour, so a run created before the window that dispatched inside it is
   # still listed; argate_daily_count applies the exact window.
-  since="$(date -u -d "@$(( now - ARGATE_DAILY_WINDOW_SECONDS - 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
-  if windowed="$(_arl_gh_run_list "$workflow" "$repo" 1000 "" ">=${since}")"; then
-    runs="$windowed"
+  since_epoch=$(( now - ARGATE_DAILY_WINDOW_SECONDS - 3600 ))
+  since="$(argate_iso "$since_epoch")"
+  day_iso="$(argate_iso $(( now - ARGATE_DAILY_WINDOW_SECONDS )))"
+  cooldown_iso="$(argate_iso $(( now - cooldown_s )))"
+  if windowed="$(argate_list_window "$workflow" "$repo" "$since_epoch" $(( now + 3600 )) "$limit")"; then
+    runs="$(jq -sc 'add | unique_by(.databaseId)' <<<"${windowed}"$'\n'"${runs}")"
   else
     argate_log "warning: could not list '${workflow}' runs since ${since} — deriving dispatches from the fetched run history (degraded)"
   fi
 
-  while IFS= read -r id; do
+  while IFS=$'\t' read -r id created concl; do
     [[ "$id" =~ ^[0-9]+$ ]] || continue
     if [[ "$reads" -ge "$cap" ]]; then
       argate_log "warning: dispatch-evidence jobs-read cap (${cap}, ARGATE_MAX_DISPATCH_READS) hit — older runs are not counted (degraded)"
       break
     fi
     reads=$(( reads + 1 ))
-    # filter=all: a re-run must not hide a dispatch made by an earlier attempt.
-    if records="$(gh api "repos/${repo:-"{owner}/{repo}"}/actions/runs/${id}/jobs?filter=all&per_page=100" 2>/dev/null \
-      | argate_dispatch_records "$id" "$step")"; then
+    if payload="$(argate_read_jobs "$repo" "$id")" \
+      && records="$(argate_dispatch_records "$id" "$step" <<<"$payload")"; then
       all+="${records}"$'\n'
+    elif [[ "$concl" = "success" && -n "$created" ]]; then
+      argate_log "warning: jobs of run ${id} were unreadable — counting that successful run at its createdAt (degraded)"
+      all+="$(jq -nc --argjson id "$id" --arg t "$created" '[{databaseId: $id, createdAt: $t}]')"$'\n'
     else
       argate_log "warning: jobs of run ${id} were unreadable — not counting it as a dispatch (degraded)"
     fi
-  done < <(argate_dispatch_candidates "$runs")
+    # Stop reading once the outcome is settled.
+    if [[ "$cooldown_s" -gt 0 ]] && [[ "$(jq -sr --arg th "$cooldown_iso" '[.[][]? | select((.createdAt // "") >= $th)] | length' <<<"$all")" -gt 0 ]]; then
+      argate_log "a dispatch inside the cooldown was found — not reading older runs"
+      break
+    fi
+    if [[ "$budget" -gt 0 ]] && [[ "$(jq -sr --arg th "$day_iso" '[.[][]? | select((.createdAt // "") >= $th)] | length' <<<"$all")" -ge "$budget" ]]; then
+      argate_log "the daily budget is reached — not reading older runs"
+      break
+    fi
+  done < <(argate_dispatch_candidates "$runs" "$since")
 
   jq -sc 'add // []' <<<"$all"
 }
@@ -577,20 +649,9 @@ argate_gate() {
   local runs concurrent last_run daily_count failures last_failure history_rc=0
   runs="$(argate_fetch_runs "$workflow" "$repo" "$history_limit" "$agent_type")" || history_rc=$?
   concurrent="$(argate_concurrent "$runs")"
-  # Cooldown and the daily budget bound dispatches, not caller runs (#1327).
-  local dispatch_step dispatches="$runs"
-  dispatch_step="$(argate_dispatch_step "$agent_type")"
-  if [[ -n "$dispatch_step" ]] && [[ "$history_rc" -ne 3 ]]; then
-    dispatches="$(argate_fetch_dispatches "$workflow" "$repo" "$dispatch_step" "$now" "$runs")"
-    argate_log "cooldown and daily budget count only runs whose '${dispatch_step}' step succeeded"
-  fi
-  last_run="$(argate_last_run_epoch "$dispatches")"
-  daily_count="$(argate_daily_count "$dispatches" "$now")"
   failures="$(argate_consecutive_failures "$runs")"
   last_failure="$(argate_last_failure_epoch "$runs")"
-  : "${last_run:=0}" "${last_failure:=0}"
-
-  argate_log "derived for '${agent_type}' (workflow=${workflow}): concurrent=${concurrent} last_run=${last_run} daily=${daily_count} consecutive_failures=${failures} last_failure=${last_failure} now=${now}"
+  : "${last_failure:=0}"
 
   # Circuit breaker first — an open breaker defers regardless of admission. The
   # last-failure epoch is the stateless opened-timestamp proxy. `|| true`: the
@@ -601,6 +662,33 @@ argate_gate() {
     decision="defer"
     breaker_open=1
   fi
+
+  # Cooldown and the daily budget bound dispatches, not caller runs (#1327). Each
+  # candidate run costs a jobs-API read on a shared rate limit, so the reads are
+  # skipped when the breaker or concurrency already defers.
+  local dispatch_step dispatches="$runs" prefilter=""
+  dispatch_step="$(argate_dispatch_step "$agent_type")"
+  if [[ "$decision" = "allow" ]]; then
+    prefilter="$(arl_admission_decision "$agent_type" "$concurrent" 0 0 "$now")" || true
+    [[ "$prefilter" != "decision=allow" ]] && decision="defer"
+  fi
+  if [[ -n "$dispatch_step" ]] && [[ "$history_rc" -ne 3 ]]; then
+    if [[ "$decision" = "allow" ]]; then
+      local cooldown_min budget
+      cooldown_min="$(arl_sanitize_int "$(arl_agent_threshold "$agent_type" cooldown_minutes)")"
+      budget="$(arl_sanitize_int "$(arl_agent_threshold "$agent_type" daily_run_budget)")"
+      dispatches="$(argate_fetch_dispatches "$workflow" "$repo" "$dispatch_step" "$now" "$runs" "$(( cooldown_min * 60 ))" "$budget")"
+      argate_log "cooldown and daily budget count only runs whose '${dispatch_step}' step succeeded"
+    else
+      dispatches="[]"
+      argate_log "breaker or concurrency already defers — dispatch evidence not read"
+    fi
+  fi
+  last_run="$(argate_last_run_epoch "$dispatches")"
+  daily_count="$(argate_daily_count "$dispatches" "$now")"
+  : "${last_run:=0}"
+
+  argate_log "derived for '${agent_type}' (workflow=${workflow}): concurrent=${concurrent} last_run=${last_run} daily=${daily_count} consecutive_failures=${failures} last_failure=${last_failure} now=${now}"
 
   # Admission — concurrency / cooldown / daily budget (only if the breaker is closed).
   if [[ "$decision" = "allow" ]]; then
