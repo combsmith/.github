@@ -455,7 +455,7 @@ arl_state_field() {
 # ---------------------------------------------------------------------------
 _arl_gh_run_list() {
   local workflow="$1" repo="$2" limit="$3" status="${4:-}" created="${5:-}" out err errfile rc=0
-  local json_fields="databaseId,status,conclusion,createdAt"
+  local json_fields="databaseId,status,conclusion,createdAt,updatedAt"
   local -a args=(run list --workflow "$workflow" --json "$json_fields" --limit "$limit")
   [[ -n "$repo" ]] && args+=(--repo "$repo")
   [[ -n "$status" ]] && args+=(--status "$status")
