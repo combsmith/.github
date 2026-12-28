@@ -16,7 +16,7 @@ AI content tooling, beekeeping tech, personal finance, consumer apps, and agent 
 | [empower-personal-dashboard](https://github.com/combsmith/empower-personal-dashboard) | Modern Python client and CLI for the Empower Personal Dashboard (formerly Personal Capital) API with 2FA, session persistence, balances, holdings, and transactions. | Python |
 | [ContentTwin](https://github.com/combsmith/ContentTwin) | AI-powered Social Media Agent for small organizations — enterprise-quality social presence at non-profit pricing | Shell |
 | [bmad-bgreat-suite](https://github.com/combsmith/bmad-bgreat-suite) | BMad Operations Suite — SRE and DevOps agents and workflows for the BMad Method ecosystem | Shell |
-| [google-app-scripts](https://github.com/combsmith/google-app-scripts) | A place to share Google AppScripts for personal productivity | JavaScript |
+| [organizerbot](https://github.com/combsmith/organizerbot) | OrganizerBot — free automations for Gmail™, Google Calendar™ and Google Drive™ that run entirely in your own Google account | JavaScript |
 | [incubator](https://github.com/combsmith/incubator) | Product incubator: pre-product idea Discussions, decision briefs/PRD-lite, and disposable POCs. Ideas graduate to their own product repo once a POC proves out. Front-of-funnel for the `.github-private` ideation pipeline. | Python |
 | [worldchest](https://github.com/combsmith/worldchest) | Automatic backup, sync, restore and versioning for Minecraft Bedrock worlds on kids' devices (not an official Minecraft product) | — |
 | [software-factory](https://github.com/combsmith/software-factory) | The Factory's decision core: a pure, checkable Kernel over GitHub facts, with schemas, lifecycles and a simulator | Python |
