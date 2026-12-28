@@ -299,6 +299,11 @@ the source layer.
 | Daily budget | 40–60 runs/day | 1 (weekly) | 1 (weekly) | 20 dispatches/day |
 | Failure breaker | open after 3 consecutive; backoff 30 min → half-open | 3 → 60 min | 3 → 60 min | 3 → 30 min |
 
+> **Update (2026-12-28, [#1327](https://github.com/combsmith/.github/issues/1327)):**
+> the initiative-driver daily budget was raised to 40 dispatches/day by maintainer
+> decision, and its cooldown and budget now count only runs that dispatched. The
+> table above keeps the original proposal.
+
 Final values, and whether dev-lead's cap is global vs. per-repo, are **deferred to
 human sign-off** before the config story.
 
