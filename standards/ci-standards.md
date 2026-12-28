@@ -878,7 +878,7 @@ the same. The adopting repos are listed once, in `CODEQL_REUSABLE_RULESET_REPOS`
 [`scripts/lib/codeql-advanced.sh`](../scripts/lib/codeql-advanced.sh). Its first
 entry is `broodminder-data`, the pilot (#1690). The rest of ring 1 (`worldchest`,
 `incubator`, `empower-personal-dashboard`, `repo-template`) followed (#1752), then
-ring 2 (`broodly`, `TalkTerm`, `google-app-scripts`, #1762), then ring 3
+ring 2 (`broodly`, `TalkTerm`, `organizerbot`, #1762), then ring 3
 (`bmad-bgreat-suite`, `ContentTwin`, `markets`, #1769).
 Every entry must also be a stub consumer. `scripts/apply-rulesets.sh`
 reads it, so no repo gets both rulesets:
@@ -921,7 +921,7 @@ is reported and is listed as required. Only then move the next repo in the ring.
 check. The same holds for the rest of ring 1 (`worldchest`, `incubator`,
 `empower-personal-dashboard`, `repo-template`). On 2026-12-15 each had default
 setup `not-configured` and a merged named stub (#1752). So does ring 2
-(`broodly`, `TalkTerm`, `google-app-scripts`): on 2026-12-16 each had default
+(`broodly`, `TalkTerm`, `organizerbot`): on 2026-12-16 each had default
 setup `not-configured` and a merged named stub (#1762). So does ring 3
 (`bmad-bgreat-suite`, `ContentTwin`, `markets`): on 2026-12-16 each had default
 setup `not-configured` and a merged named stub (#1769). The `broodminder-data`
