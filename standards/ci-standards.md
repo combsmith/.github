@@ -2188,7 +2188,7 @@ steps:
   - run: npm test              # unit tests + coverage
 ```
 
-**Repos using this pattern:** google-app-scripts, ContentTwin
+**Repos using this pattern:** organizerbot, ContentTwin
 
 ### TypeScript / Node.js (pnpm)
 
@@ -2575,7 +2575,7 @@ autofix:
         fi
 ```
 
-**Repos using this pattern:** google-app-scripts
+**Repos using this pattern:** organizerbot
 
 > **Note:** Auto-fix only runs on same-repo PRs (not forks) since it needs
 > write access to the PR branch.
@@ -2610,6 +2610,11 @@ Still unique to this document:
 
 ## Current Repository CI Status
 
+> **Dated snapshot.** The per-repo findings in this section (the table, the numbered
+> gaps that name a repo, and the SonarCloud version row) date from April–May 2026 and are
+> not kept current. Repo names are updated on rename; the findings are not. Check the
+> repo itself, or the weekly compliance audit, for its present state.
+
 All five check categories are **required on every repository** (see
 [GitHub Settings — code-quality ruleset](github-settings.md#code-quality--required-checks-ruleset-all-repositories)).
 The specific ecosystems configured in each check depend on the repo's stack.
@@ -2622,7 +2627,7 @@ standard: compliant means `codeql.yml` present and default setup
 |------------|:--:|:------:|:----------:|:------:|:--------:|:--------------:|:---------:|:-----------------:|:-------------:|
 | **broodly** | Yes | Pending | Yes | Yes | Yes | Yes | Yes | Yes | — |
 | **markets** | — | Pending | Yes | Yes | — | Yes | Yes | Partial | — |
-| **google-app-scripts** | Yes | Pending | Yes | Yes | Yes | Yes (older) | — | Non-standard | — |
+| **organizerbot** | Yes | Pending | Yes | Yes | Yes | Yes (older) | — | Non-standard | — |
 | **TalkTerm** | Yes | Pending | — | — | Yes | — | — | — | — |
 | **ContentTwin** | — | Pending | Yes | — | — | — | — | — | — |
 | **bmad-bgreat-suite** | — | Pending | — | — | — | — | — | — | — |
@@ -2641,7 +2646,7 @@ Every `—` in the table above is a gap that must be remediated. Priority order:
 2. **ContentTwin:** Missing CI, Claude, Coverage, Dependabot — 4 of 8 categories missing
 3. **TalkTerm:** Missing SonarCloud, Claude, Dependabot — 3 of 8 categories missing
 4. **markets:** Missing CI pipeline and Coverage; Dependabot config only covers `github-actions` (missing `npm` ecosystem)
-5. **google-app-scripts:** Missing dependency audit; Dependabot npm `limit:10` (should be `0` per policy); auto-merge uses older `--admin` bypass pattern
+5. **organizerbot:** Missing dependency audit; Dependabot npm `limit:10` (should be `0` per policy); auto-merge uses older `--admin` bypass pattern
 6. **All repos except those approved for advanced setup ([§2](#2-codeql-analysis-github-managed-default-setup)):**
    Keep a CodeQL GitHub Actions workflow (`codeql.yml`): default setup cannot satisfy the required `CodeQL` check (#1793)
 7. **All repos:** Add `copilot-setup-steps.yml` — copy from [`standards/workflows/`](workflows/copilot-setup-steps.yml), uncomment the matching stack block, and merge to `main`
@@ -2652,7 +2657,7 @@ All repos MUST align to the latest version of each action:
 
 | Action | Target Version | Repos Needing Update |
 |--------|---------------|---------------------|
-| **SonarCloud action** | v7.0.0 | ContentTwin, google-app-scripts (currently v6) |
+| **SonarCloud action** | v7.0.0 | ContentTwin, organizerbot (currently v6) |
 | **Claude Code Action** | v1.0.123 (`51ea8ea7`) | All repos should use the same pinned SHA |
 
 > **`github/codeql-action` is no longer pinned per repo** because the
