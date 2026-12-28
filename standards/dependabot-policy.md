@@ -263,11 +263,23 @@ check that runs only on the queue keeps every Dependabot PR out of it.
 **Open for trial T3:** an entry the queue ejects (a red merge group) keeps green
 PR checks, so the next run enqueues it again; nothing bounds the retries yet.
 
-The queue builds the squash commit from the repository's squash settings, so the
-fixed squash body (#1572) applies only to the direct merge. A repo whose squash
-message is the PR body ([`squash-pr-body-repos.json`](squash-pr-body-repos.json))
-should not run the Dependabot lanes under a queue until trial T4 shows the queue
-keeps the auto-merge body (open question in the ADR).
+The queue builds the squash commit from the repository's squash settings and
+ignores a body given at merge time (trial T4 failed, merge-queue ADR §6.2), so the
+fixed squash body (#1572) applies only to the direct merge. On a repo whose
+squash message is the branch's commits (`COMMIT_MESSAGES`) the queue's commit
+carries Dependabot's commit message: its links and YAML block, not the upstream
+release notes.
+
+**Standing rule (2026-12-28, merge-queue ADR §4.3):** no repo in
+[`squash-pr-body-repos.json`](squash-pr-body-repos.json), whose squash message is
+the PR body, may run the Dependabot lanes (`dependabot-automerge`,
+`dependabot-rebase`) where `main` has a merge queue. The PR body holds the
+upstream release notes, and they would land on `main`. The rule stands until the
+PR body is rewritten to the fixed body before the enqueue
+([#1853](https://github.com/combsmith/.github/issues/1853)), the rewrite is
+trialled, and the result is recorded in the ADR. The applier's refusal and the audit
+finding for it are [#1854](https://github.com/combsmith/.github/issues/1854) and
+[#1855](https://github.com/combsmith/.github/issues/1855).
 
 Using the app token for merges ensures each merge triggers a new push to `main`,
 creating a self-sustaining chain that serializes Dependabot PR merges.
