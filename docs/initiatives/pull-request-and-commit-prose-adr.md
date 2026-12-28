@@ -2,6 +2,9 @@
 
 - **Status:** Accepted (2026-11-23, the Maintainer)
 - **Date:** 2026-11-22
+- **Amended:** 2026-12-28 (the Maintainer): `PR_BODY` is the org standard's target squash message and
+  `COMMIT_MESSAGES` the transitional holding value; under a merge queue the message cannot be edited at merge
+  (Commits); the preconditions for moving a repo to the body (Consequences).
 - **Issue:** [#1565](https://github.com/combsmith/.github/issues/1565)
 - **Scope:** this ADR and the org's default pull request template. No setting, ruleset or workflow changes here.
 - **Reference implementation:** [combsmith/software-factory](https://github.com/combsmith/software-factory), which has held these rules since 2026-11-21.
@@ -66,9 +69,15 @@ The body is permanent public history: no secrets, tokens or raw logs, and securi
 
 - Squash-merge only, as `pr-quality` already enforces.
 - The squash commit's title is the pull request's title, and its message is the body: `squash_merge_commit_title` is
-  `PR_TITLE` and `squash_merge_commit_message` is `PR_BODY`. The standard set the message to `COMMIT_MESSAGES`;
-  [#1568](https://github.com/combsmith/.github/issues/1568) moves repos to `PR_BODY` one at a time. These settings give only the
-  default text, which the person merging can edit. Merge with the default, so the reviewed text is what lands.
+  `PR_TITLE` and `squash_merge_commit_message` is `PR_BODY`. That is the org standard's target (amended 2026-12-28).
+  Until a repo meets the preconditions under Consequences it keeps `COMMIT_MESSAGES`, the transitional holding value,
+  and [#1568](https://github.com/combsmith/.github/issues/1568) moves repos to `PR_BODY` one at a time.
+- Without a merge queue these settings give only the default text, which the person merging can edit. Merge with the
+  default, so the reviewed text is what lands.
+- Under a merge queue no one edits the message at merge time. The queue writes it from these settings and ignores a
+  subject or body given when the pull request is merged or armed (`gh pr merge --subject` / `--body`): trial T4 in the
+  [merge-queue ADR](merge-queue-adr.md) §6.2. So with `PR_BODY` and a queue, the reviewed title and body are the only
+  text that reaches main, and whatever is in the body when the queue merges is what lands.
 - A commit on a branch is plain too: one short line that says what changed.
 
 ### Issue titles
@@ -114,14 +123,36 @@ names its own four headings, so software-factory keeps "Record and protected edi
 ## Consequences
 
 - **Squash message.** [#1568](https://github.com/combsmith/.github/issues/1568) lets a repo on an opt-in list,
-  `standards/squash-pr-body-repos.json`, move to `PR_BODY`; every other repo stays on `COMMIT_MESSAGES`. Until a repo is
-  listed, a run of `apply-repo-settings.sh` keeps it on commit messages, and would reset software-factory, which uses
-  `PR_BODY`. With `PR_BODY`, a footer in a branch commit no longer reaches main. So repos move to the body by an opt-in
-  list, one at a time after a dry run, with this repo and `.github-private` last.
+  `standards/squash-pr-body-repos.json`, move to `PR_BODY`; every other repo stays on `COMMIT_MESSAGES` for now. A run
+  of `apply-repo-settings.sh` keeps an unlisted repo on commit messages, and would reset software-factory, which uses
+  `PR_BODY`, if it were not listed. With `PR_BODY`, a footer in a branch commit no longer reaches main.
+- **Preconditions for the body (amended 2026-12-28).** A repo moves to `PR_BODY` only once these hold, in this order:
+  1. The records: this amendment, trial T4 in the merge-queue ADR and the `.github-private` trial log, and the
+     Dependabot guard in `standards/dependabot-policy.md`.
+  2. The body marker check (#1571) has a caller stub in `standards/workflows/` and is a required check on the repo
+     before it is listed ([#1851](https://github.com/combsmith/.github/issues/1851)).
+  3. A title and body shape check runs on `pull_request` and `merge_group`, with a rule for text a third-party App
+     writes into a body ([#1852](https://github.com/combsmith/.github/issues/1852)).
+  4. dev-lead's titles and bodies, and pr-review's description triage, follow these rules; dev-lead's run notes and
+     backfill marker move to a pull request comment
+     ([combsmith/.github-private#3078](https://github.com/combsmith/.github-private/issues/3078)).
+  5. Dependabot's body is rewritten to the fixed body before it is enqueued
+     ([#1853](https://github.com/combsmith/.github/issues/1853)).
+  6. Each repo is enrolled on its own, after a dry run of `apply-repo-settings.sh`, with this repo and
+     `.github-private` last.
+  7. End state: once the list covers the fleet, the applier's default becomes `PR_BODY` and the list goes.
+- **Dependabot under a queue.** The fixed Dependabot body (#1572) is passed at merge time, so a queue drops it (T4).
+  Until step 5 is built and trialled, no repo on the opt-in list may run the Dependabot lanes under a queue. On a
+  `COMMIT_MESSAGES` repo the queue's commit carries Dependabot's links and YAML block, not the upstream release notes.
+  The applier's refusal and the audit findings for this are
+  [#1854](https://github.com/combsmith/.github/issues/1854) and [#1855](https://github.com/combsmith/.github/issues/1855).
+- **Open question: text a third-party App writes into a body.** cubic appends a marked block to bodies, and other bots
+  may (#1570). Under `PR_BODY` it would land on main unreviewed. Whether the shape check fails on it, ignores a marked
+  block, or the App is told to comment instead is the Maintainer's call (#1852).
 - **Org template.** This ADR adds `.github/pull_request_template.md` with the four headings, as the org's default.
 - **Agents (`.github-private`).** dev-lead's titles and body builder, and pr-review's description triage, move to these
   rules. The exception for Conventional Commits types can go once the autocut takes its bump from elsewhere.
-- **The check.** One pull request here adds the reusable workflow and its stub; each repo then opts in.
+- **The check.** One pull request here adds the reusable workflow and its stub (#1852); each repo then opts in.
 - **Left out.** Dependabot keeps its own titles, and the check skips its pull requests. Whether this repo's own ADRs
   take the record budget is the Maintainer's call; existing ADRs stay as they are.
 
