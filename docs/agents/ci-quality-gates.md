@@ -67,11 +67,14 @@ Until the flip, branches must be up to date. Under a queue, every required check
 
 ### Required Status Checks by Repo
 
+This table covers classic branch protection only (`organizerbot` row verified 2026-12-28). The checks the org ruleset
+requires on every repo are separate; see [github-settings.md § code-quality](../../standards/github-settings.md#code-quality--required-checks-ruleset-all-repositories).
+
 | Repo | Required Checks |
 |------|----------------|
 | **broodly** | `Analyze` (CodeQL) |
 | **markets** | `SonarCloud`, `claude` |
-| **google-app-scripts** | `build-and-test` |
+| **organizerbot** | `build-and-test` |
 | **TalkTerm** | `Analyze (Python)` (CodeQL) |
 | **ContentTwin** | `SonarCloud` |
 
