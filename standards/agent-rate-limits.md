@@ -144,6 +144,40 @@ cooldown's last-run, the rolling daily count, and the breaker's
 `arl_admission_decision` / `arl_breaker_decision`. It never reads or writes
 `AGENT_RATE_LIMITS_STATE`.
 
+**Cooldown and the daily budget count dispatches, not caller runs**
+([#1327](https://github.com/combsmith/.github/issues/1327)). An
+`initiative-driver` caller run that defers still finishes `success`, and one
+triggered by an unrelated label finishes `skipped`; neither dispatched anything.
+When an agent type declares `dispatch_step` in the config, the gate counts only
+runs in which that step **succeeded**, timed from the step's completion:
+
+- Deferred and `skipped` runs count toward neither limit. A `cancelled` run is
+  decided by its step like any other: `cancel-in-progress` can cancel a run after
+  its dispatch step succeeded, and that dispatch still counts.
+- Concurrency and the circuit breaker still read the full run history.
+- The gate lists the last 25h of runs (split by time when the listing hits its
+  1,000-run limit, so skipped runs cannot hide a dispatch), merges them with the
+  fetched history (which still holds an older run that was re-run), and reads each
+  candidate's jobs, every page, newest first. It makes no reads when the breaker or
+  concurrency already defers, and stops at the first dispatch inside the cooldown or
+  once the daily budget is reached. Reads are capped by `ARGATE_MAX_DISPATCH_READS`.
+  The cap fails open: when more candidates than the cap remain (for example 100
+  newer deferred runs hiding older dispatches), the older ones are not counted, so
+  the cooldown or daily count can be too low and the gate can allow. A warning is
+  logged. A read that fails is retried once. After 3 failed reads in a row, or the
+  first 403/429 answer, no more jobs calls are made and the fallback below applies
+  to the remaining candidates. Then a `success` run is counted at its
+  `createdAt` (conservative), any other run is not counted, and a warning is logged.
+  A run created before the 25h window is found only when it is in the fetched
+  `--history-limit` runs.
+- The counting above and the cap of 40 start only after the pin bump and
+  standards-sync reach the caller repos.
+- Agent types without `dispatch_step` count every run.
+
+`dispatch_step` must equal the step's name in
+`standards/workflows/initiative-driver.yml` (a test enforces this). Renaming the
+step hides earlier dispatches from the gate until they age out of the window.
+
 **On an ADR-0007 collapsed repo, run history comes from ingress role jobs**
 ([#1226](https://github.com/combsmith/.github/issues/1226)). A collapsed repo
 serves an agent from one job of `.github/workflows/agent-ingress.yml`, so the
