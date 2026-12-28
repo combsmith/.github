@@ -3,17 +3,25 @@
 - **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
-  trials T2–T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied until
-  each of them passes and its result is appended here. T1 failed; its question (can
-  the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5).
+  trials T2, T3 and T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied
+  until each of them passes and its result is appended here. T1 failed; its question (can
+  the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5). T4
+  failed too; the Maintainer accepted it with a fallback (§4.1, §4.3).
 - **Date:** 2026-12-27
 - **Update 2026-12-27 (T1 failed):** the org rulesets API rejects a `merge_queue` rule
   on Team (§6.2). The queue is delivered as a **per-repo** ruleset instead, created
   from the same `merge-queue.json` by `apply-rulesets.sh --repo <owner/repo> merge-queue`
   (§5). Ring 0 runs that way on `.github-private`. The strict flip (§6.1, step 4) is
-  unchanged. Fleet rollout stays gated on T2–T5. Unlike the original record, this update
+  unchanged. Fleet rollout stays gated on T2, T3 and T5 (T4 failed and was accepted with
+  a fallback, see the 2026-12-28 update). Unlike the original record, this update
   also changes code: `apply-rulesets.sh --org` refuses `merge-queue`, and the
   compliance-audit remediation for it names the repo mode.
+- **Update 2026-12-28 (T4 failed, fallback accepted by the Maintainer):** the queue writes
+  the squash message from the repository's settings and ignores a subject or body given
+  at merge time (§6.2). The fallback is a rule, not a setting change: no path may rely on
+  a merge-time message (§4.1), and a repo whose squash message is the pull request body
+  may not run the Dependabot lanes under a queue until Dependabot's body is rewritten
+  before enqueue (§4.3, §9). Documentation only.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
@@ -98,8 +106,8 @@ does nothing for real pushes to a PR (§9).
 6. **Status "Recommended".** [ADR-0000](https://github.com/combsmith/.github-private/blob/main/docs/architecture/adr/0000-adr-process.md)
    in `.github-private` allows `proposed` / `accepted` / `superseded-by-NNNN`, and the
    other `.github` initiatives use "Proposed". The maintainer asked for
-   "Recommended": it is the pattern's standing, and the T2–T5 trials (T1 failed, §5) are the
-   preconditions for fleet rollout.
+   "Recommended": it is the pattern's standing, and the T2, T3 and T5 trials (T1 and T4
+   failed, §5 and §6.2) are the preconditions for fleet rollout.
 
 No record is superseded. The records amended are listed in §10.
 
@@ -191,7 +199,16 @@ Changes:
   the push is refused (409, Factory decision 0085).
 - Classify an ejection (a failed group or a timeout) as fix-flow input, with a retry
   bound, since the approval stands after ejection (decision 0085).
-- Confirm that `--subject` / `--body` survive the queue's squash (T4).
+- **A merge-time message does not survive the queue (T4 failed, §6.2).** The queue
+  builds the commit from the repository's squash settings
+  (`squash_merge_commit_title`, `squash_merge_commit_message`) and nothing else. A
+  `--subject` / `--body` given to `gh pr merge`, or stored in the PR's
+  `autoMergeRequest` when auto-merge is armed, is dropped. So the text that lands is
+  fixed before the enqueue: the PR's title, and its body or its branch commits, as the
+  settings name. No path may rely on a merge-time message. dev-lead's auto-merge restore
+  (`scripts/lib/auto-merge.sh`) replays a captured subject or body, which the queue
+  drops; its default path, which passes none, is unaffected
+  ([combsmith/.github-private#3078](https://github.com/combsmith/.github-private/issues/3078)).
 
 ### 4.2 pr-review
 
@@ -233,6 +250,20 @@ Changes:
   Under a queue it is routed through the queue: no App bypass on `merge-queue`, no
   `update-branch`, enqueue instead. Its "strict false" direct-merge fallback changes in
   the same release.
+- **No body squash message with the Dependabot lanes under a queue (T4).** The fixed
+  squash body (#1572) is passed at merge time, so the queue drops it. On a repo whose
+  message is `COMMIT_MESSAGES` that is harmless: the commit carries Dependabot's commit
+  message, its links and YAML block, not the upstream release notes. On a repo in
+  [`squash-pr-body-repos.json`](../../standards/squash-pr-body-repos.json) the commit
+  would be the PR body, which holds the release notes (about 12,000 characters on
+  #1820). So no listed repo may run the Dependabot lanes under a queue until the PR
+  body is rewritten to the fixed body before it is enqueued
+  ([#1853](https://github.com/combsmith/.github/issues/1853)), the rewrite is trialled,
+  and the result is recorded here. The standing rule is in
+  [`dependabot-policy.md`](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow).
+  The applier's refusal and the audit finding for it are
+  [#1854](https://github.com/combsmith/.github/issues/1854) and
+  [#1855](https://github.com/combsmith/.github/issues/1855).
 - **If T3 fails**, keep the App's bypass and its own lane, and record why here. That
   direct-merge lane must not pass through the strict flip (step 4 of §6.1) unless an
   equivalent tested-merge gate protects it: today's gate checks the PR head, not its
@@ -356,6 +387,22 @@ So the queue is delivered one repo at a time:
   (§9) does not apply: the org rulesets API on Team does not accept a `merge_queue`
   rule. Nothing was created. The Maintainer chose
   the repo-level fallback (§5), and ring 0 went live repo-level (§6.1, step 2).
+- **T4: FAIL, with a fallback (2026-12-28).** dev-lead's own path passes: it arms
+  `--auto --squash` with no subject or body, and the queue wrote GitHub's default
+  squash message, `<PR title> (#N)` and the commit messages as bullets, the same as
+  before the queue (`.github-private` #3049, commit `7b32d94a`; #3011, `bb7323ab`). An
+  explicit subject and body fail: `.github-private` #3051 was armed with
+  `gh pr merge --auto --squash --subject "… [T4 subject probe] (#3051)" --body "T4
+  probe: …"`, its `autoMergeRequest` stored both, and the commit on `main`
+  (`782390cc`) has the PR-title subject and the commit-message body. The full log is in
+  `.github-private` `docs/initiatives/merge-queue-trials.md`
+  ([combsmith/.github-private#3073](https://github.com/combsmith/.github-private/pull/3073)).
+  The Maintainer accepted the failure on 2026-12-28 with a fallback, as for T1: the rule
+  in §4.1, the body-message exclusion in §4.3, and the guard in `dependabot-policy.md`.
+  Changing a repository setting to carry a fixed body was rejected (sf-architect,
+  2026-12-28). During the trial `.github-private` had the squash title
+  `COMMIT_OR_PR_TITLE` where the standard wants `PR_TITLE`; once the Maintainer
+  re-applies the standard settings, the default-path check is repeated.
 
 ---
 
@@ -379,6 +426,10 @@ audited repo; the last two run only where a queue is live or `merge-queue.json`
 targets the repo. The first two skip when `merge-queue.json` is absent; it is on `main`
 since #1841, which also added `merge-queue` to `SANCTIONED_RULESETS`. Before this, the
 audit did not compare strict.
+
+Planned after T4 ([#1855](https://github.com/combsmith/.github/issues/1855)): an error
+where a repo has the body squash message, a live queue and the Dependabot lanes but no
+Dependabot body rewrite (§4.3).
 
 ---
 
@@ -412,6 +463,16 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
   T1 used one too, and failed (§6.2).
 - **Actions capacity:** up to five speculative groups per repo.
 - **Disabling ring-0 auto-rebase in the interim** while the trials run.
+- **The body squash message and the queue
+  ([#1568](https://github.com/combsmith/.github/issues/1568)).** The org's target squash
+  message is the PR body (the prose ADR, #1566, amended 2026-12-28). The queue suits it:
+  the reviewed title and body are the only text that reaches `main`. But the queue drops
+  every merge-time message (T4), so the fixed Dependabot body (#1572) no longer applies,
+  and a body-message repo would land Dependabot's release notes. The two rollouts meet in
+  the prose ADR's preconditions: a repo joins the opt-in list under a queue only once
+  Dependabot's body is rewritten before enqueue (#1853), or if it runs no Dependabot
+  lanes. software-factory has the body message and a live queue, and runs no Dependabot
+  lanes.
 - **Only required checks gate a group.** Non-required `.github-private` workflows such
   as `test.yml` and `ci.yml` have no `merge_group` trigger, so they never run on a group.
 - **Unfiltered `push` triggers** also fire on `gh-readonly-queue/*` branches (§7).
@@ -433,7 +494,9 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
 | [`standards/ci-standards.md` § Centralization tiers, "Required-check stubs must support `merge_group`"](../../standards/ci-standards.md#centralization-tiers) | Extended to the fleet `sonarcloud.yml` template and to repo-declared checks |
 | [`docs/initiatives/pull-request-limits-adr.md`](pull-request-limits-adr.md) | Dated update to the strict premise of §1, §4 and §9 |
 | [`standards/pr-limits.md` §1](../../standards/pr-limits.md#1-what-is-limited) | Same |
-| [`standards/dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow) | Behaviour under a queue |
+| [`standards/dependabot-policy.md` § Update and Merge Behind PRs Workflow](../../standards/dependabot-policy.md#update-and-merge-behind-prs-workflow) | Behaviour under a queue; from 2026-12-28 (T4) the standing guard on body-message repos |
+| [`standards/github-settings.md` § Merge Settings](../../standards/github-settings.md#merge-settings) | Amended (2026-12-28): the body is the target squash message, commit messages the transitional value, and the Dependabot guard |
+| [`.github/scripts/dependabot/README.md`](../../.github/scripts/dependabot/README.md) | Amended (2026-12-28): the fixed `--body` is inert under a queue |
 | [org-rulesets ADR](org-rulesets-adr.md) §2, §4, §5.2 | Dated update (2026-12-27): `merge_queue` is repo-level only on Team (T1) |
 | [`standards/github-settings.md` § Org rulesets](../../standards/github-settings.md#org-rulesets) | Dated update (2026-12-27): `merge-queue` leaves the org-ruleset table and joins the repo-level rulesets the applier manages |
 | [`standards/rulesets/README.md`](../../standards/rulesets/README.md) | Same: `merge-queue` is applied with `--repo`, and `--org` refuses it |
