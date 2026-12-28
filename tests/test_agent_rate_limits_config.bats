@@ -238,3 +238,17 @@ AGENT_TYPES=(dev-lead compliance-audit feature-ideation initiative-driver)
   [ "$status" -eq 0 ]
   [ "$output" = "true" ]
 }
+
+@test "initiative-driver daily dispatch budget is 40 (#1327 maintainer decision)" {
+  run jq -er '.agent_types["initiative-driver"].daily_run_budget' "$CONFIG"
+  [ "$status" -eq 0 ]
+  [ "$output" = "40" ]
+}
+
+@test "only initiative-driver declares a dispatch_step, and it is a non-empty string (#1327)" {
+  run jq -c '[.agent_types | to_entries[] | select(.value | has("dispatch_step")) | .key]' "$CONFIG"
+  [ "$status" -eq 0 ]
+  [ "$output" = '["initiative-driver"]' ]
+  run jq -e '.agent_types["initiative-driver"].dispatch_step | type == "string" and length > 0' "$CONFIG"
+  [ "$status" -eq 0 ]
+}

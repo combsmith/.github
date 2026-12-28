@@ -4,6 +4,7 @@
 #   - .github/workflows/initiative-driver*.yml
 #   - test/workflows/initiative-driver/**
 #   - standards/workflows/initiative-driver.yml
+#   - standards/agent-rate-limits.json (dispatch_step must name a stub step)
 #
 # Gates (all must pass before merge):
 #   1. bats — unit tests for the secret-wiring assertions
@@ -16,6 +17,7 @@ on:
       - '.github/workflows/initiative-driver*.yml'
       - 'test/workflows/initiative-driver/**'
       - 'standards/workflows/initiative-driver.yml'
+      - 'standards/agent-rate-limits.json'
   push:
     branches:
       - main
@@ -23,6 +25,7 @@ on:
       - '.github/workflows/initiative-driver*.yml'
       - 'test/workflows/initiative-driver/**'
       - 'standards/workflows/initiative-driver.yml'
+      - 'standards/agent-rate-limits.json'
 
 permissions:
   contents: read
