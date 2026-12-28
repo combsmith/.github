@@ -161,7 +161,12 @@ runs in which that step **succeeded**, timed from the step's completion:
   candidate's jobs, every page, newest first. It makes no reads when the breaker or
   concurrency already defers, and stops at the first dispatch inside the cooldown or
   once the daily budget is reached. Reads are capped by `ARGATE_MAX_DISPATCH_READS`.
-  A read that fails is retried once; then a `success` run is counted at its
+  The cap fails open: when more candidates than the cap remain (for example 100
+  newer deferred runs hiding older dispatches), the older ones are not counted, so
+  the cooldown or daily count can be too low and the gate can allow. A warning is
+  logged. A read that fails is retried once. After 3 failed reads in a row, or the
+  first 403/429 answer, no more jobs calls are made and the fallback below applies
+  to the remaining candidates. Then a `success` run is counted at its
   `createdAt` (conservative), any other run is not counted, and a warning is logged.
   A run created before the 25h window is found only when it is in the fetched
   `--history-limit` runs.

@@ -35,9 +35,10 @@ set -euo pipefail
 printf '%q ' "$@" >>"$GH_STUB_LOG"; printf '\n' >>"$GH_STUB_LOG"
 case "$1 ${2:-}" in
   "run list")
-    limit=20 created=""
+    limit=20 created="" fields=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --json) fields="$2"; shift ;;
         --limit) limit="$2"; shift ;;
         --created) created="${2#>=}"; shift ;;
       esac
@@ -49,10 +50,12 @@ case "$1 ${2:-}" in
     lo="${created%%..*}" hi=""
     case "$created" in *..*) hi="${created#*..}" ;; esac
     jq -c --argjson n "$limit" --arg lo "$lo" --arg hi "$hi" \
-      'map(select(.createdAt >= $lo and ($hi == "" or .createdAt <= $hi))) | sort_by(.createdAt) | reverse | .[:$n]' "$GH_FIX/runs.json"
+      'map(select(.createdAt >= $lo and ($hi == "" or .createdAt <= $hi))) | sort_by(.createdAt) | reverse | .[:$n]' "$GH_FIX/runs.json" \
+      | jq -c --arg f "$fields" '($f | split(",")) as $k | map(with_entries(select(.key as $x | $k | index($x))))'
     ;;
   "api "*)
     id="$(sed -E 's#.*/runs/([0-9]+)/jobs.*#\1#' <<<"${@: -1}")"
+    if [ -e "$GH_FIX/ratelimit" ]; then echo "gh: API rate limit exceeded (HTTP 429)" >&2; exit 1; fi
     if [ -f "$GH_FIX/jobs/$id.json" ]; then cat "$GH_FIX/jobs/$id.json"; exit 0; fi
     echo '{"message":"Bad Gateway"}'; echo "HTTP 502" >&2; exit 1
     ;;
@@ -350,4 +353,32 @@ run_gate() {
   run bash -c "SOURCE_NOW=$NOW bash '$GATE' initiative-driver --mode enforce --workflow initiative-driver.yml --repo o/r --history-limit 1"
   [ "$status" -eq 0 ]
   [[ "$output" == *" daily=1 "* ]]
+}
+
+@test "a dispatch exactly at cooldown expiry does not stop the daily-budget scan" {
+  write_config 10 2
+  add_run 1 600 success success
+  add_run 2 1200 success success
+  run_gate
+  [[ "$output" == *" daily=2 "* ]]
+  [[ "$output" == *"decision=defer"* ]]
+}
+
+@test "three failed jobs reads in a row stop the API calls, then fall back" {
+  local i
+  for i in 1 2 3 4 5 6; do add_run "$i" $(( i * 1000 )) success; done
+  run_gate
+  run grep -c '^api ' "$GH_STUB_LOG"
+  # 3 candidates x 2 attempts, then none for the other 3 runs.
+  [ "$output" = "6" ]
+}
+
+@test "a 429 on the first jobs read stops all further API calls" {
+  local i
+  touch "$GH_FIX/ratelimit"
+  for i in 1 2 3 4 5; do add_run "$i" $(( i * 1000 )) success; done
+  run_gate
+  [[ "$output" == *"rate limit"* ]]
+  run grep -c '^api ' "$GH_STUB_LOG"
+  [ "$output" = "1" ]
 }

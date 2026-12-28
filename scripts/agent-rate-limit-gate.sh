@@ -322,17 +322,34 @@ argate_list_window() {
 }
 
 # argate_read_jobs <repo> <run_id> — every page of a run's jobs (filter=all: a
-# re-run must not hide a dispatch made by an earlier attempt). Retries once.
+# re-run must not hide a dispatch made by an earlier attempt). Retries once, with
+# a WARN per retry. Sets (call it directly, not in a subshell): ARGATE_JOBS_PAYLOAD
+# on success, and ARGATE_JOBS_BLOCKED=1 when the API answered 403/429 (rate limit),
+# in which case it does not retry: more calls would only deepen the exhaustion.
 argate_read_jobs() {
-  local repo="$1" id="$2" payload
-  for _ in 1 2; do
-    if payload="$(gh api --paginate "repos/${repo:-"{owner}/{repo}"}/actions/runs/${id}/jobs?filter=all&per_page=100" 2>/dev/null)"; then
-      printf '%s' "$payload"
+  local repo="$1" id="$2" attempt err_file err
+  ARGATE_JOBS_PAYLOAD=""
+  err_file="$(mktemp)"
+  for attempt in 1 2; do
+    if ARGATE_JOBS_PAYLOAD="$(gh api --paginate "repos/${repo:-"{owner}/{repo}"}/actions/runs/${id}/jobs?filter=all&per_page=100" 2>"$err_file")"; then
+      rm -f "$err_file"
       return 0
     fi
+    err="$(cat "$err_file" 2>/dev/null || true)"
+    if [[ "$err" =~ (HTTP|status)[^0-9]*(403|429) ]]; then
+      ARGATE_JOBS_BLOCKED=1
+      argate_log "warning: jobs read of run ${id} was refused (HTTP 403/429, rate limit) — not retrying"
+      break
+    fi
+    argate_log "warning: jobs read of run ${id} failed (attempt_number=${attempt} max_retries=2)"
   done
+  rm -f "$err_file"
+  ARGATE_JOBS_PAYLOAD=""
   return 1
 }
+
+# Consecutive failed jobs reads after which the API is treated as unavailable.
+ARGATE_MAX_CONSECUTIVE_READ_FAILURES=3
 
 # ---------------------------------------------------------------------------
 # argate_fetch_dispatches <workflow> <repo> <step> <now> <runs_json> <cooldown_s>
@@ -343,14 +360,16 @@ argate_read_jobs() {
 # reading stops once a dispatch inside the cooldown is found or the daily budget is
 # reached: either already settles the decision.
 #
-# Fail-safe: a run whose jobs stay unreadable after one retry is counted at its
+# Fail-safe: a run whose jobs stay unreadable after one retry (or, once 3 reads in
+# a row failed or one was refused with 403/429, with no call made at all) is counted at its
 # createdAt when it finished `success` (it may have dispatched; the old counting
 # would have deferred), and not counted otherwise, with a warning.
 # ---------------------------------------------------------------------------
 argate_fetch_dispatches() {
   local workflow="$1" repo="$2" step="$3" now="$4" runs="$5" cooldown_s="${6:-0}" budget="${7:-0}"
-  local since_epoch since windowed id created concl payload records all="" reads=0 cap limit
-  local day_iso cooldown_iso
+  local since_epoch since windowed id created concl records all="" reads=0 cap limit
+  local day_iso cooldown_iso now_iso fails=0 api_down=0 read_ok
+  ARGATE_JOBS_BLOCKED=0
   cap="$(arl_sanitize_int "${ARGATE_MAX_DISPATCH_READS:-100}" 100)"
   limit="$(arl_sanitize_int "${ARGATE_RUN_LIST_LIMIT:-1000}" 1000)"
   [[ "$limit" -gt 0 ]] || limit=1000
@@ -361,6 +380,7 @@ argate_fetch_dispatches() {
   since="$(argate_iso "$since_epoch")"
   day_iso="$(argate_iso $(( now - ARGATE_DAILY_WINDOW_SECONDS )))"
   cooldown_iso="$(argate_iso $(( now - cooldown_s )))"
+  now_iso="$(argate_iso "$now")"
   if windowed="$(argate_list_window "$workflow" "$repo" "$since_epoch" $(( now + 3600 )) "$limit")"; then
     runs="$(jq -sc 'add | unique_by(.databaseId)' <<<"${windowed}"$'\n'"${runs}")"
   else
@@ -373,18 +393,32 @@ argate_fetch_dispatches() {
       argate_log "warning: dispatch-evidence jobs-read cap (${cap}, ARGATE_MAX_DISPATCH_READS) hit — older runs are not counted (degraded)"
       break
     fi
-    reads=$(( reads + 1 ))
-    if payload="$(argate_read_jobs "$repo" "$id")" \
-      && records="$(argate_dispatch_records "$id" "$step" <<<"$payload")"; then
-      all+="${records}"$'\n'
-    elif [[ "$concl" = "success" && -n "$created" ]]; then
-      argate_log "warning: jobs of run ${id} were unreadable — counting that successful run at its createdAt (degraded)"
-      all+="$(jq -nc --argjson id "$id" --arg t "$created" '[{databaseId: $id, createdAt: $t}]')"$'\n'
-    else
-      argate_log "warning: jobs of run ${id} were unreadable — not counting it as a dispatch (degraded)"
+    read_ok=0
+    if [[ "$api_down" -eq 0 ]]; then
+      reads=$(( reads + 1 ))
+      if argate_read_jobs "$repo" "$id" \
+        && records="$(argate_dispatch_records "$id" "$step" <<<"$ARGATE_JOBS_PAYLOAD")"; then
+        read_ok=1
+        fails=0
+        all+="${records}"$'\n'
+      else
+        fails=$(( fails + 1 ))
+        if [[ "$ARGATE_JOBS_BLOCKED" -eq 1 || "$fails" -ge "$ARGATE_MAX_CONSECUTIVE_READ_FAILURES" ]]; then
+          api_down=1
+          argate_log "warning: jobs reads keep failing (${fails} in a row or rate limited) — making no more API calls; remaining runs use the fallback (degraded)"
+        fi
+      fi
+    fi
+    if [[ "$read_ok" -eq 0 ]]; then
+      if [[ "$concl" = "success" && -n "$created" ]]; then
+        argate_log "warning: jobs of run ${id} were unreadable — counting that successful run at its createdAt (degraded)"
+        all+="$(jq -nc --argjson id "$id" --arg t "$created" '[{databaseId: $id, createdAt: $t}]')"$'\n'
+      else
+        argate_log "warning: jobs of run ${id} were unreadable — not counting it as a dispatch (degraded)"
+      fi
     fi
     # Stop reading once the outcome is settled.
-    if [[ "$cooldown_s" -gt 0 ]] && [[ "$(jq -sr --arg th "$cooldown_iso" '[.[][]? | select((.createdAt // "") >= $th)] | length' <<<"$all")" -gt 0 ]]; then
+    if [[ "$cooldown_s" -gt 0 ]] && [[ "$(jq -sr --arg th "$cooldown_iso" --arg now "$now_iso" '[.[][]? | select((.createdAt // "") > $th and (.createdAt // "") <= $now)] | length' <<<"$all")" -gt 0 ]]; then
       argate_log "a dispatch inside the cooldown was found — not reading older runs"
       break
     fi
