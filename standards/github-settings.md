@@ -61,7 +61,7 @@ configuration — see the [Advanced Security (GHAS) Standard](advanced-security.
 | **Allow auto-merge** | `true` | Required for Dependabot auto-merge workflow |
 | **Automatically delete head branches** | `true` | Clean up merged branches automatically |
 | **Default squash merge commit title** | `PR_TITLE` | Clean, descriptive commit history |
-| **Default squash merge commit message** | Commit messages (`COMMIT_MESSAGES`); pull request body (`PR_BODY`) for each repo in [`squash-pr-body-repos.json`](squash-pr-body-repos.json) | The ADR ([pull request and commit prose](../docs/initiatives/pull-request-and-commit-prose-adr.md)) moves repos to the reviewed body one list entry at a time. `PR_BODY` needs the `PR_TITLE` title, and both are always sent together |
+| **Default squash merge commit message** | Target: pull request body (`PR_BODY`), today for each repo in [`squash-pr-body-repos.json`](squash-pr-body-repos.json). Transitional: commit messages (`COMMIT_MESSAGES`) for every other repo | The prose ADR ([#1566](https://github.com/combsmith/.github/pull/1566), amended 2026-12-28) makes the reviewed body the target and moves repos to it one list entry at a time, once its preconditions hold. `PR_BODY` needs the `PR_TITLE` title, and both are always sent together. Under a merge queue a listed repo may not run the Dependabot lanes until Dependabot's PR body is rewritten before enqueue ([guard](dependabot-policy.md#update-and-merge-behind-prs-workflow)) |
 
 > **Note:** While merge commits and rebase merging are enabled at the repository
 > level, the `pr-quality` ruleset enforces **squash-only** merges. The repo-level
