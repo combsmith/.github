@@ -102,7 +102,7 @@ deployed() {  # <ref>
 @test "lib: the ring-2 repos are stub consumers on the reusable ruleset (#1758, #1762)" {
   run bash -c '
     source "$1"
-    for r in broodly TalkTerm google-app-scripts; do
+    for r in broodly TalkTerm organizerbot; do
       codeql_uses_org_stub "$r"    || { echo "not a stub consumer: $r"; exit 1; }
       codeql_pending_stub "$r"     && { echo "still pending: $r"; exit 1; }
       codeql_reusable_ruleset "$r" || { echo "not on the reusable ruleset: $r"; exit 1; }
@@ -183,7 +183,7 @@ deployed() {  # <ref>
   GH_MATCHING_REFS="$(channel_refs 1)"; export GH_MATCHING_REFS
   install_gh_stub
   local repo
-  for repo in broodly TalkTerm google-app-scripts; do
+  for repo in broodly TalkTerm organizerbot; do
     run env GH_TOKEN=x bash "$SCRIPT" --dry-run --repo "$repo" --workflow "$WF"
     [ "$status" -eq 0 ] || { echo "$repo: status $status: $output"; return 1; }
     echo "$output" | grep -qF "$repo/codeql.yml would pin @codeql/v1-stable" \

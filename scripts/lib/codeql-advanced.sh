@@ -67,7 +67,7 @@
 #                    — ring 1 of the rollout: the repos already on the
 #                      security-extended suite (#1696). broodminder-data ran
 #                      the pilot (broodminder-data#272).
-#   broodly, TalkTerm, google-app-scripts
+#   broodly, TalkTerm, organizerbot (renamed from google-app-scripts)
 #                    — ring 2: the `default`-suite repos with JS/TS (#1758).
 #                      Listed so the sweep deploys the stub; not yet in
 #                      CODEQL_REUSABLE_RULESET_REPOS (see below).
@@ -86,7 +86,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "empower-personal-dashboard"
   "broodly"
   "TalkTerm"
-  "google-app-scripts"
+  "organizerbot"
   "bmad-bgreat-suite"
   "ContentTwin"
   "markets"
@@ -128,7 +128,7 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 #                      of ring 1 (#1752). On 2026-12-15 their default-branch
 #                      stubs named the caller job `CodeQL` and their runs
 #                      reported `CodeQL / CodeQL`.
-#   broodly, TalkTerm, google-app-scripts — ring 2 (#1762). On 2026-12-16
+#   broodly, TalkTerm, organizerbot (formerly google-app-scripts) — ring 2 (#1762). On 2026-12-16
 #                      default setup was `not-configured`, their named stubs
 #                      were merged (broodly#724, TalkTerm#622,
 #                      google-app-scripts#753) and their default-branch runs
@@ -146,7 +146,7 @@ CODEQL_REUSABLE_RULESET_REPOS=(
   "repo-template"
   "broodly"
   "TalkTerm"
-  "google-app-scripts"
+  "organizerbot"
   "bmad-bgreat-suite"
   "ContentTwin"
   "markets"
