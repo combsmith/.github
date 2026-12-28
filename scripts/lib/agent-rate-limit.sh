@@ -446,18 +446,20 @@ arl_state_field() {
 }
 
 # ---------------------------------------------------------------------------
-# _arl_gh_run_list <workflow> <repo> <limit> [status] — one `gh run list` read. Echoes the
+# _arl_gh_run_list <workflow> <repo> <limit> [status] [created] — one `gh run list`
+# read, optionally filtered server-side (`created` as in gh's --created). Echoes the
 # runs JSON array (databaseId,status,conclusion,createdAt) and returns 0; returns
 # 1 on a TRANSIENT failure (5xx, network, empty/malformed payload) and 3 when the
 # workflow PERMANENTLY does not exist (agent_ingress_gh_error_kind), so the two
 # are never conflated. An empty <repo> reads the current repository.
 # ---------------------------------------------------------------------------
 _arl_gh_run_list() {
-  local workflow="$1" repo="$2" limit="$3" status="${4:-}" out err errfile rc=0
-  local json_fields="databaseId,status,conclusion,createdAt"
+  local workflow="$1" repo="$2" limit="$3" status="${4:-}" created="${5:-}" out err errfile rc=0
+  local json_fields="databaseId,status,conclusion,createdAt,updatedAt"
   local -a args=(run list --workflow "$workflow" --json "$json_fields" --limit "$limit")
   [[ -n "$repo" ]] && args+=(--repo "$repo")
   [[ -n "$status" ]] && args+=(--status "$status")
+  [[ -n "$created" ]] && args+=(--created "$created")
   errfile="$(mktemp)"
   out="$(gh "${args[@]}" 2>"$errfile")" || rc=$?
   err="$(cat "$errfile" 2>/dev/null || true)"

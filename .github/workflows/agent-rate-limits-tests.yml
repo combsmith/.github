@@ -11,6 +11,7 @@
 #   - tests/test_agent_rate_limit_token_budget.bats
 #   - tests/test_agent_rate_limit_weekly_glide.bats
 #   - tests/test_agent_rate_limit_ingress.bats
+#   - tests/test_agent_rate_limit_dispatch_evidence.bats
 #   - .github/workflows/agent-rate-limits-tests.yml
 #
 # Gate: bats validates that standards/agent-rate-limits.json parses as JSON, all
@@ -54,6 +55,7 @@ on:
       - 'tests/test_agent_rate_limit_weekly_glide.bats'
       - 'tests/test_agent_rate_limit_gate.bats'
       - 'tests/test_agent_rate_limit_ingress.bats'
+      - 'tests/test_agent_rate_limit_dispatch_evidence.bats'
       - '.github/workflows/agent-rate-limits-tests.yml'
   push:
     branches:
@@ -69,6 +71,7 @@ on:
       - 'tests/test_agent_rate_limit_weekly_glide.bats'
       - 'tests/test_agent_rate_limit_gate.bats'
       - 'tests/test_agent_rate_limit_ingress.bats'
+      - 'tests/test_agent_rate_limit_dispatch_evidence.bats'
       - '.github/workflows/agent-rate-limits-tests.yml'
 
 permissions:
@@ -105,4 +108,5 @@ jobs:
             tests/test_agent_rate_limit_token_budget.bats \
             tests/test_agent_rate_limit_weekly_glide.bats \
             tests/test_agent_rate_limit_gate.bats \
-            tests/test_agent_rate_limit_ingress.bats
+            tests/test_agent_rate_limit_ingress.bats \
+            tests/test_agent_rate_limit_dispatch_evidence.bats
