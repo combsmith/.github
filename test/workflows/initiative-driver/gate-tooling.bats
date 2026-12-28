@@ -99,3 +99,13 @@ GATE_STEP='Agent rate-limit admission gate (enforcing)'
   [[ "$output" == *'-f target_repo="${TARGET_REPO}"'* ]]
   [[ "$output" != *'${{'* ]]
 }
+
+@test "stub: the config's dispatch_step names the step that dispatches the central driver (#1327)" {
+  # The gate counts a run as a dispatch only when this step succeeded. Renaming
+  # the step without the config would make every dispatch invisible to the limits.
+  local step
+  step="$(jq -er '.agent_types["initiative-driver"].dispatch_step' "${TT_REPO_ROOT}/standards/agent-rate-limits.json")"
+  run env STEP="$step" yq -r '.jobs.dispatch.steps[] | select(.name == env(STEP)) | .run' "$STUB"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh workflow run initiative-driver.yml"* ]]
+}
