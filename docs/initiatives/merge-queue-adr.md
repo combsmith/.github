@@ -12,8 +12,8 @@
   on Team (§6.2). The queue is delivered as a **per-repo** ruleset instead, created
   from the same `merge-queue.json` by `apply-rulesets.sh --repo <owner/repo> merge-queue`
   (§5). Ring 0 runs that way on `.github-private`. The strict flip (§6.1, step 4) is
-  unchanged. Fleet rollout stays gated on T2–T5 (T4 since resolved, see the 2026-12-28
-  update). Unlike the original record, this update
+  unchanged. Fleet rollout stays gated on T2, T3 and T5 (T4 failed and was accepted with
+  a fallback, see the 2026-12-28 update). Unlike the original record, this update
   also changes code: `apply-rulesets.sh --org` refuses `merge-queue`, and the
   compliance-audit remediation for it names the repo mode.
 - **Update 2026-12-28 (T4 failed, fallback accepted by the Maintainer):** the queue writes
