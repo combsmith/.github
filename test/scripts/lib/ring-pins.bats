@@ -141,7 +141,7 @@ _override_fixture() {  # <name> <pin_overrides-json>
   }
   local a repo
   local -a repos=(.github-private .github TalkTerm bmad-bgreat-suite markets
-                  broodly ContentTwin google-app-scripts some-unlisted-repo)
+                  broodly ContentTwin organizerbot some-unlisted-repo)
   for a in $(jq -r '(.agents // {}) | keys[]?' "${REPO_ROOT}/standards/canary-rings.json"); do
     [ "$a" = "apply-repo-settings" ] && continue
     # #1696: codeql's rings are its stub consumers, not the usual canaries (own test above).

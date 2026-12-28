@@ -223,6 +223,26 @@ assert_log_contains() {
   [ "$output" = "ContentTwin" ]
 }
 
+# #1858 — the titles match no keyword, so only the repo-name token can route
+# these. organizerbot was renamed from google-app-scripts; both names must route.
+@test "classify_by_rules: organizerbot repo work → Google App Scripts" {
+  run classify_by_rules "zzq nonsense placeholder |  | combsmith/organizerbot"
+  [ "$status" -eq 0 ]
+  [ "$output" = "Google App Scripts" ]
+}
+
+@test "classify_by_rules: old google-app-scripts repo name still → Google App Scripts" {
+  run classify_by_rules "zzq nonsense placeholder |  | combsmith/google-app-scripts"
+  [ "$status" -eq 0 ]
+  [ "$output" = "Google App Scripts" ]
+}
+
+@test "classify_by_rules: worldchest repo work is NOT Google App Scripts" {
+  run classify_by_rules "zzq nonsense placeholder |  | combsmith/worldchest"
+  [ "$status" -eq 0 ]
+  [ "$output" != "Google App Scripts" ]
+}
+
 @test "classify_by_rules: bmad-suite repo work → BMAD (not dev-lead)" {
   run classify_by_rules "feat: add planning agent persona |  | combsmith/bmad-bgreat-suite"
   [ "$output" = "BMAD" ]
