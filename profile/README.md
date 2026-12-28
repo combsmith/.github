@@ -1,7 +1,7 @@
 # CombSmith
 
 A collection of open-source tools and experiments spanning AI agent interfaces, local-market coordination,
-AI content tooling, beekeeping tech, personal finance, consumer apps, and agent orchestration.
+AI content tooling, beekeeping tech, personal finance, backup and sync utilities, consumer apps, and agent orchestration.
 
 ---
 
@@ -14,13 +14,17 @@ AI content tooling, beekeeping tech, personal finance, consumer apps, and agent 
 | [broodly](https://github.com/combsmith/broodly) | Field-first beekeeping decision-support app — Expo/React Native mobile + Go GraphQL API on GCP | HTML |
 | [broodminder-data](https://github.com/combsmith/broodminder-data) | Unified Python client, CLI, bulk export, periodic delta sync, OpenAPI 3.1 spec, and MCP server for BroodMinder beehive data | Python |
 | [empower-personal-dashboard](https://github.com/combsmith/empower-personal-dashboard) | Modern Python client and CLI for the Empower Personal Dashboard (formerly Personal Capital) API with 2FA, session persistence, balances, holdings, and transactions. | Python |
+| [ledgercomb](https://github.com/combsmith/ledgercomb) | ToS-compliant BYOT financial-data extractor and atomic Beancount / plain-text ledger writer | Python |
+| [spendcomb](https://github.com/combsmith/spendcomb) | Offline-first, ledger-agnostic subscription-creep, price-hike, zombie-renewal, and anomaly watchdog for Beancount/Fava, hledger, Firefly III, Actual Budget, Plaid, SimpleFIN, and CSV/OFX exports. | Python |
+| [cloudalbumsync](https://github.com/combsmith/cloudalbumsync) | CloudAlbumSync — macOS Photos Library to NAS & Immich Sync | Python |
 | [ContentTwin](https://github.com/combsmith/ContentTwin) | AI-powered Social Media Agent for small organizations — enterprise-quality social presence at non-profit pricing | Shell |
 | [bmad-bgreat-suite](https://github.com/combsmith/bmad-bgreat-suite) | BMad Operations Suite — SRE and DevOps agents and workflows for the BMad Method ecosystem | Shell |
 | [organizerbot](https://github.com/combsmith/organizerbot) | OrganizerBot — free automations for Gmail™, Google Calendar™ and Google Drive™ that run entirely in your own Google account | JavaScript |
 | [incubator](https://github.com/combsmith/incubator) | Product incubator: pre-product idea Discussions, decision briefs/PRD-lite, and disposable POCs. Ideas graduate to their own product repo once a POC proves out. Front-of-funnel for the `.github-private` ideation pipeline. | Python |
-| [worldchest](https://github.com/combsmith/worldchest) | Automatic backup, sync, restore and versioning for Minecraft Bedrock worlds on kids' devices (not an official Minecraft product) | — |
+| [worldchest](https://github.com/combsmith/worldchest) | Automatic backup, sync, restore and versioning for Minecraft Bedrock worlds on kids' devices (not an official Minecraft product) | Python |
 | [software-factory](https://github.com/combsmith/software-factory) | The Factory's decision core: a pure, checkable Kernel over GitHub facts, with schemas, lifecycles and a simulator | Python |
 | [software-factory-canary](https://github.com/combsmith/software-factory-canary) | Throwaway repo for the Factory's platform trials. Nothing here is depended on. | Shell |
+| [software-factory-control-room](https://github.com/combsmith/software-factory-control-room) | Derived, public history of the Software Factory (dated files; read by no decision) | — |
 | [repo-template](https://github.com/combsmith/repo-template) | Org template repository: one-click scaffold for new combsmith repos. Files via 'Use this template'; non-file standards via bootstrap. | Shell |
 | [.github-private](https://github.com/combsmith/.github-private) | Org-wide custom agents, skills, and agentic workflow infrastructure | Shell |
 | [.github](https://github.com/combsmith/.github) | Organization-wide GitHub configuration, CI templates, and engineering standards | Shell |
