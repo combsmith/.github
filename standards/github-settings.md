@@ -61,7 +61,7 @@ configuration — see the [Advanced Security (GHAS) Standard](advanced-security.
 | **Allow auto-merge** | `true` | Required for Dependabot auto-merge workflow |
 | **Automatically delete head branches** | `true` | Clean up merged branches automatically |
 | **Default squash merge commit title** | `PR_TITLE` | Clean, descriptive commit history |
-| **Default squash merge commit message** | Commit messages (`COMMIT_MESSAGES`); pull request body (`PR_BODY`) for each repo in [`squash-pr-body-repos.json`](squash-pr-body-repos.json) | The ADR ([pull request and commit prose](../docs/initiatives/pull-request-and-commit-prose-adr.md)) moves repos to the reviewed body one list entry at a time. `PR_BODY` needs the `PR_TITLE` title, and both are always sent together |
+| **Default squash merge commit message** | Target: pull request body (`PR_BODY`), today for each repo in [`squash-pr-body-repos.json`](squash-pr-body-repos.json). Transitional: commit messages (`COMMIT_MESSAGES`) for every other repo | The prose ADR ([#1566](https://github.com/combsmith/.github/pull/1566), amended 2026-12-28) makes the reviewed body the target and moves repos to it one list entry at a time, once its preconditions hold. `PR_BODY` needs the `PR_TITLE` title, and both are always sent together. Under a merge queue a listed repo may not run the Dependabot lanes until Dependabot's PR body is rewritten before enqueue ([guard](dependabot-policy.md#update-and-merge-behind-prs-workflow)) |
 
 > **Note:** While merge commits and rebase merging are enabled at the repository
 > level, the `pr-quality` ruleset enforces **squash-only** merges. The repo-level
@@ -480,7 +480,7 @@ ecosystems in each check.
 > the merge queue replaces "require branches to be up to date". `strict` stays `true`
 > until the queue is live on every repo `code-quality`, `code-quality-codeql-reusable`
 > and `duplicate-decl-gate` target. It then goes to `false` in all three in one org
-> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T2–T5 (ADR §6.2); T1 failed, so the queue is applied per repo.
+> apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T2, T3 and T5 (ADR §6.2); T1 failed, so the queue is applied per repo, and T4 failed with a fallback (ADR §4.1, §4.3).
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 
