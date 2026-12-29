@@ -6,7 +6,8 @@
   trials T2, T3 and T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied
   until each of them passes and its result is appended here. T1 failed; its question (can
   the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5). T4
-  failed too; the Maintainer accepted it with a fallback (§4.1, §4.3).
+  failed too; the Maintainer accepted it with a fallback (§4.1, §4.3). T5 passed
+  (2026-12-29, §6.2).
 - **Date:** 2026-12-27
 - **Update 2026-12-27 (T1 failed):** the org rulesets API rejects a `merge_queue` rule
   on Team (§6.2). The queue is delivered as a **per-repo** ruleset instead, created
@@ -22,6 +23,9 @@
   a merge-time message (§4.1), and a repo whose squash message is the pull request body
   may not run the Dependabot lanes under a queue until Dependabot's body is rewritten
   before enqueue (§4.3, §9). Documentation only.
+- **Update 2026-12-29 (T5 passed):** a failed merge group ejects the PR with its
+  approval standing, and dev-lead's sweep answers with one fix-ci pass, bounded by its
+  ejection count (§6.2). The response waits for the sweep's cron. Documentation only.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
@@ -107,7 +111,7 @@ does nothing for real pushes to a PR (§9).
    in `.github-private` allows `proposed` / `accepted` / `superseded-by-NNNN`, and the
    other `.github` initiatives use "Proposed". The maintainer asked for
    "Recommended": it is the pattern's standing, and the T2, T3 and T5 trials (T1 and T4
-   failed, §5 and §6.2) are the preconditions for fleet rollout.
+   failed, §5 and §6.2; T5 passed, §6.2) are the preconditions for fleet rollout.
 
 No record is superseded. The records amended are listed in §10.
 
@@ -403,6 +407,37 @@ So the queue is delivered one repo at a time:
   2026-12-28). During the trial `.github-private` had the squash title
   `COMMIT_OR_PR_TITLE` where the standard wants `PR_TITLE`; once the Maintainer
   re-applies the standard settings, the default-path check is repeated.
+- **T5: PASS (2026-12-29, on the second rerun).** All PR and issue numbers in this
+  entry are in `.github-private`.
+  - **Earlier attempts.** The first run (#3056) ejected correctly, but dev-lead ignored
+    the removal: it took `RemovedFromMergeQueueEvent.beforeCommit`, which is the
+    merge-group commit, for the PR head (#3072). #3074 fixed that. The first rerun
+    (#3139) was invalidated, not failed: a deliberate rollback of `dev-lead/v139-ring0`
+    took the fix away before the sweep ran (it moved the tag back to `97ee7567`, which
+    predates #3074).
+  - **The second rerun.** #3146 ran with the `dev-lead/v139-ring0` tag at `2cbba7d9`,
+    which contains the fix. It added only a sentinel file, which a temporary
+    `merge_group`-only step in `duplicate-decl-gate` rejects (#3051; #3148 removes it,
+    issue #3052). Its `pull_request` checks passed and pr-review approved it.
+  - **The ejection.** In the group, the sentinel step failed. The queue removed the PR
+    with `reason: "failed_checks"`. The approval stood and `autoMergeRequest` was null.
+  - **dev-lead's response.** The dev-lead-retry sweep classified the removal as
+    `failed` and posted the `dev-lead-mq-ejection … class=failed action=fix-ci` marker.
+    This was ejection 1 of 2: dev-lead acts on the first, and the second escalates
+    (`MQE_MAX_EJECTIONS`). It dispatched fix-ci at the PR head, which found nothing to
+    change (`status=no-changes`), as expected for a synthetic failure. Nothing
+    re-enqueued the PR at the same head.
+  - **Side effect.** An ejected group's still-running CodeQL run fails afterwards,
+    because the `gh-readonly-queue/…` ref it uploads to is deleted. The group shows
+    that failure, but dev-lead keeps only the checks that completed by the removal, so
+    fix-ci received `duplicate-decl-gate` alone.
+  - **Latency.** Every sweep in the trials was dispatched by hand, because the 2-hour
+    cron fired late or not at all. So the trial does not show the cron path. In
+    production the response waits for the next 2-hour slot, and longer when the cron
+    fires late.
+  - The full log is in `.github-private` `docs/initiatives/merge-queue-trials.md`
+    ([combsmith/.github-private#3148](https://github.com/combsmith/.github-private/pull/3148),
+    which also removes the hook).
 
 ---
 
