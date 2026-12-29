@@ -25,7 +25,8 @@
   before enqueue (§4.3, §9). Documentation only.
 - **Update 2026-12-29 (T5 passed):** a failed merge group ejects the PR with its
   approval standing, and dev-lead's sweep answers with one fix-ci pass, bounded by its
-  ejection count (§6.2). The response waits for the sweep's cron. Documentation only.
+  ejection count (§6.2). The sweep's cron triggers the response but does not bound its
+  time. Documentation only.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
@@ -433,8 +434,8 @@ So the queue is delivered one repo at a time:
     fix-ci received `duplicate-decl-gate` alone.
   - **Latency.** Every sweep in the trials was dispatched by hand, because the 2-hour
     cron fired late or not at all. So the trial does not show the cron path. In
-    production the response waits for the next 2-hour slot, and longer when the cron
-    fires late.
+    production the cron is the normal trigger, not a deadline: a slot can fire late or
+    not at all, and no sweep runs while `AGENTS_PAUSED` is `true`.
   - The full log is in `.github-private` `docs/initiatives/merge-queue-trials.md`
     ([combsmith/.github-private#3148](https://github.com/combsmith/.github-private/pull/3148),
     which also removes the hook).
