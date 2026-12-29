@@ -1122,10 +1122,13 @@ _bodies() { grep '^{' "$CALLS"; }
 # on 2026-12-16 bmad-bgreat-suite, ContentTwin and markets had default setup
 # off, their named stubs merged (bmad-bgreat-suite#553, ContentTwin#546,
 # markets#579) and their default-branch runs reported `CodeQL / CodeQL` (#1769).
+# prettypleaseprint is listed from its stub PR (prettypleaseprint#2), which
+# reported `CodeQL / CodeQL` on 2026-12-28 with default setup off: the documented
+# order lists the repo and applies the rulesets before that PR merges.
 @test "CODEQL_REUSABLE_RULESET_REPOS: pinned to the repos confirmed to report CodeQL / CodeQL" {
   run bash -c 'source "$1"; printf "%s\n" "${CODEQL_REUSABLE_RULESET_REPOS[@]}" | LC_ALL=C sort | paste -sd,' _ "$SCRIPT_DIR/scripts/lib/codeql-advanced.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "ContentTwin,TalkTerm,bmad-bgreat-suite,broodly,broodminder-data,cloudalbumsync,empower-personal-dashboard,incubator,ledgercomb,markets,organizerbot,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
+  [ "$output" = "ContentTwin,TalkTerm,bmad-bgreat-suite,broodly,broodminder-data,cloudalbumsync,empower-personal-dashboard,incubator,ledgercomb,markets,organizerbot,prettypleaseprint,repo-template,worldchest" ] || { echo "unexpected list: $output"; return 1; }
 }
 
 @test "codeql_reusable_ruleset: listed repos only, bare or org-qualified" {

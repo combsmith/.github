@@ -847,6 +847,7 @@ row here:
 | `spendcomb` | security-extended suite, cut over at creation from `repo-template` (#1701) | org stub |
 | `cloudalbumsync` | security-extended suite, needs the first-party `actions/unpinned-tag` exception; created from `repo-template` (#1701) | org stub |
 | `ledgercomb` | security-extended suite, needs the first-party `actions/unpinned-tag` exception; created from `repo-template` (#1701) | org stub |
+| `prettypleaseprint` | security-extended suite, needs the first-party `actions/unpinned-tag` exception; a public fork, cut over when its gates were added (prettypleaseprint#2) | org stub |
 
 **Cutover order matters.** Default setup must be **disabled** on a listed repo
 (`gh api -X PATCH repos/combsmith/<repo>/code-scanning/default-setup -f state=not-configured`).
