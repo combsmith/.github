@@ -76,6 +76,9 @@
 #                      the sweep deploys the stub; also in
 #                      CODEQL_REUSABLE_RULESET_REPOS (#1769). The `*-ghsa-*` advisory
 #                      forks and the `software-factory*` repos are out of scope.
+#   prettypleaseprint
+#                    — public fork, cut over when it joined the org; its stub PR is
+#                      prettypleaseprint#2.
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -93,6 +96,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "spendcomb"
   "cloudalbumsync"
   "ledgercomb"
+  "prettypleaseprint"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
@@ -138,6 +142,9 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 #                      named stubs were merged (bmad-bgreat-suite#553,
 #                      ContentTwin#546, markets#579) and their default-branch
 #                      runs reported `CodeQL / CodeQL`.
+#   prettypleaseprint — on 2026-12-28 default setup was `not-configured` and its
+#                      stub PR (prettypleaseprint#2) reported `CodeQL / CodeQL`.
+#                      Listed before that PR merges, which is the order above.
 CODEQL_REUSABLE_RULESET_REPOS=(
   "broodminder-data"
   "worldchest"
@@ -152,6 +159,7 @@ CODEQL_REUSABLE_RULESET_REPOS=(
   "markets"
   "cloudalbumsync"
   "ledgercomb"
+  "prettypleaseprint"
 )
 
 # The ruleset name those repos get, in place of code-quality. Read by the
