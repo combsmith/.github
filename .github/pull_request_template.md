@@ -2,7 +2,7 @@
 <!--
 Title: `area: plain verb phrase (#issue)`, at most 72 characters, one change.
 In combsmith/.github and combsmith/.github-private, keep the type: `feat(area): plain verb phrase (#issue)`.
-Breaking change? Only the title's `!` marks one here: `area!: …` or `feat(area)!: …`. (Once #1573 lands, body `BREAKING CHANGE:` lines will be ignored by release tooling.)
+Breaking change? Mark only with the title's `!`: `area!: …` or `feat(area)!: …`. (Once #1573 lands, body `BREAKING CHANGE:` lines will be ignored by release tooling.)
 This body is intended to become the squash commit's message once this repo uses `PR_BODY`; until then, check the separate message before merging.
 This text becomes permanent public history: no secrets, tokens or raw logs. Security findings: count only.
 Rules: docs/initiatives/pull-request-and-commit-prose-adr.md in combsmith/.github.
