@@ -411,7 +411,7 @@ So the queue is delivered one repo at a time:
 - **T5: PASS (2026-12-29, on the second rerun).** All PR and issue numbers in this
   entry are in `.github-private`.
   - **Earlier attempts.** The first run (#3056) ejected correctly, but dev-lead ignored
-    the removal: it took `RemovedFromMergeQueueEvent.beforeCommit`, which is the
+    the removal: it mistook `RemovedFromMergeQueueEvent.beforeCommit`, which is the
     merge-group commit, for the PR head (#3072). #3074 fixed that. The first rerun
     (#3139) was invalidated, not failed: a deliberate rollback of `dev-lead/v139-ring0`
     took the fix away before the sweep ran (it moved the tag back to `97ee7567`, which
@@ -430,8 +430,8 @@ So the queue is delivered one repo at a time:
     re-enqueued the PR at the same head.
   - **Side effect.** An ejected group's still-running CodeQL run fails afterwards,
     because the `gh-readonly-queue/…` ref it uploads to is deleted. The group shows
-    that failure, but dev-lead keeps only the checks that completed by the removal, so
-    fix-ci received `duplicate-decl-gate` alone.
+    that failure, but dev-lead keeps only the checks that completed before the removal,
+    so fix-ci received `duplicate-decl-gate` alone.
   - **Latency.** Every sweep in the trials was dispatched by hand, because the 2-hour
     cron fired late or not at all. So the trial does not show the cron path. In
     production the cron is the normal trigger, not a deadline: a slot can fire late or
