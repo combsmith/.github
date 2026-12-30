@@ -29,6 +29,11 @@ behind PRs. The epic's goal is to cap how many automation PRs are open at once.
 > conflicting PRs, so a merge no longer re-stales the other open PRs or fans CI out onto
 > them. The cap is unaffected: it bounds the standing queue of open automation PRs,
 > which the merge queue does not. Until the flip, this section stands as written.
+>
+> **Update (2026-12-30):** the strict flip ran. All three strict rulesets are `false`
+> org-wide, so auto-rebase no longer updates a clean behind PR anywhere. The queue is
+> live on ring 0 (`.github-private`, `.github`) only; elsewhere a merge goes in without
+> a test against the latest `main` (merge-queue ADR §9). The cap is unchanged.
 
 The planner's working assumption was that GitHub ships a first-party
 "pull request limits" feature (analogous to Dependabot's per-ecosystem cap) and

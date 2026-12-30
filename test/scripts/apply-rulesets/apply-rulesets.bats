@@ -1544,8 +1544,20 @@ _sibling_setup() {
       check_response_timeout_minutes: 60}')" ]
 }
 
-@test "merge-queue.json: pilot targeting is .github-private only" {
-  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private"],"exclude":[]}' ]
+@test "merge-queue.json: ring 0 targets .github-private and .github (widened 2026-12-30)" {
+  # Ring 0's second repo (merge-queue ADR §6.1 step 3); repo ruleset 30858381 is live
+  # on .github. A further widening edits this list and this test together.
+  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private",".github"],"exclude":[]}' ]
+}
+
+@test "strict flip: strict is off in all three strict rulesets (applied 2026-12-30)" {
+  # merge-queue ADR §3.2 / §6.1 step 4: the three flip together, or the one still
+  # strict keeps every repo it targets strict (most restrictive wins). Rollback
+  # (ADR §8) restores true in all three and edits this test with them.
+  local f
+  for f in code-quality code-quality-codeql-reusable duplicate-decl-gate; do
+    [ "$(jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]' "$RULESETS_DIR/$f.json")" = '[false]' ]
+  done
 }
 
 @test "merge-queue.json: include is a literal ring list (no patterns, no ~ALL, no exclude)" {
