@@ -37,7 +37,7 @@ The area replaces a type such as `feat:`, which tells a reader less. One excepti
 Conventional Commits types keeps the type, as `feat(area): plain verb phrase (#issue)`, and marks a breaking change
 `feat(area)!:`. Today that is this repo and `.github-private`. Their canary autocut (`scripts/canary-rollout.sh`) reads
 `feat:` at the start of the squash subject for a minor bump, and `!:` there for a major one. Only the title's `!` marks
-a breaking change: `BREAKING CHANGE:` lines in the body are not read by the release tooling; a check prevents them (#1573).
+a breaking change: `BREAKING CHANGE:` lines in the body are not read by the release tooling; a check flags a body that has one without the title's `!` (#1573).
 
 ### Pull request bodies
 
