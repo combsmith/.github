@@ -63,7 +63,8 @@ This org enforces branch protection via **classic branch protection rules** and 
 | **Allow deletions** | No |
 
 The strict flip and the merge queue are the target state of the [merge-queue ADR](../initiatives/merge-queue-adr.md) (2026-12-27).
-The strict flip ran on 2026-12-30, ahead of the fleet rollout, by the Maintainer's decision, so branches need not be up to date.
+The strict flip ran on 2026-12-30, ahead of the fleet rollout, by the Maintainer's decision, so the org rulesets no longer require branches to be up to date.
+A repo-level ruleset (`repo-required-checks`, or a repo copy of `code-quality`) keeps strict until the weekly self-heal re-applies it (ADR §6.1 step 4).
 Where the queue is live, it tests each PR against the latest `main`, and every required check must report on `merge_group`.
 
 ### Required Status Checks by Repo

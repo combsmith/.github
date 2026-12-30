@@ -898,6 +898,18 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   [ "$(jq -c .conditions <<< "$body")" = '{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}' ]
 }
 
+@test "apply --repo: the add-on takes strict from code-quality.json (off since the 2026-12-30 flip)" {
+  # The weekly apply-repo-settings self-heal runs this path, so the strict flip
+  # reaches each repo-required-checks ruleset on its next run (merge-queue ADR §6.1 step 4).
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED="$_mut"
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = \
+    "$(jq -c '[.rules[] | select(.type == "required_status_checks")][0].parameters.strict_required_status_checks_policy' "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = false ]
+}
+
 @test "apply --repo: the add-on PUTs by id when it already exists" {
   _stub_gh
   export DECLARED="$_mut"
@@ -1743,4 +1755,12 @@ _mq_copy() {
   run bash "$APPLY" --repo combsmith/.github-private merge-queue
   [ "$status" -eq 0 ]
   _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
+}
+
+@test "apply --repo merge-queue: allowed for .github, ring 0's second repo (2026-12-30)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/.github merge-queue
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "merge-queue") | has("conditions") and (.conditions | has("repository_name") | not)' >/dev/null
 }

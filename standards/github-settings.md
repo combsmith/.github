@@ -487,7 +487,9 @@ ecosystems in each check.
 > `code-quality-codeql-reusable` and `duplicate-decl-gate`, while the queue was live only
 > on ring 0. On a repo with no queue, two PRs that are each green against an older `main`
 > can merge untested together, and the audit reports `strict-off-without-merge-queue`
-> there until the queue arrives (ADR §6.1 step 4, §7, §9). Repo-level rulesets keep
+> there until the queue arrives (ADR §6.1 step 4, §7, §9). The weekly self-heal brings the
+> repo-level rulesets (`repo-required-checks`, repo copies of `code-quality`) to strict
+> off on its first run on a channel that holds this JSON (ADR §6.1 step 4). Until then they keep
 > their own strict until they are re-applied.
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.

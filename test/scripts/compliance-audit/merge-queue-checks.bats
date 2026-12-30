@@ -119,6 +119,13 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   [ "$(checks "$output")" = "strict-off-without-merge-queue" ]
   [ "$(sev "$output" strict-off-without-merge-queue)" = "error" ]
   [ "$(jq -r '.[0].category' <<< "$output")" = "rulesets" ]
+  # Since the strict flip (2026-12-30) the org JSON has strict false, so re-applying
+  # code-quality is no remedy: the detail names the queue widening and the ADR §8
+  # rollback instead.
+  local d; d="$(detail "$output" strict-off-without-merge-queue)"
+  [[ "$d" == *"apply-rulesets.sh --repo combsmith/demo-repo merge-queue"* ]]
+  [[ "$d" == *"§8"* ]]
+  [[ "$d" != *"--org code-quality"* ]]
 }
 
 @test "strict on one rule and off on another -> strict is on (most restrictive wins)" {
@@ -140,6 +147,10 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   # The org apply leaves repo-required-checks (strict copied from code-quality)
   # untouched: the detail must name the per-repository applier (ADR §6.1 step 4).
   [[ "$(detail "$output" strict-enabled-with-merge-queue)" == *"repo-required-checks"* ]]
+  # After the flip the org rulesets are already off: the detail points at the
+  # repo-level applier, not at a future org apply.
+  [[ "$(detail "$output" strict-enabled-with-merge-queue)" == *"apply-rulesets.sh --repo combsmith/demo-repo"* ]]
+  [[ "$(detail "$output" strict-enabled-with-merge-queue)" != *"once the queue is live on every repo"* ]]
 }
 
 @test "queue live and strict off -> no strict finding" {

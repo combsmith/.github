@@ -1635,10 +1635,11 @@ the flip, only where the base requires a queue: strict rules that cannot be read
 decided as strict-off (a clean PR is skipped with a warning, a conflicting one is still
 attempted), and mergeability still unknown after the polls in `lib/gate-facts.sh`
 **skips and warns** instead of updating. With no evidence of a queue the gate still
-fails safe to updating. Since 2026-12-30 strict is `false` in all three org rulesets, so the
-gate skips clean behind PRs on every repo they target, queue or not. A repo
-whose repo-level rulesets still hold strict keeps being updated until they are re-applied
-(ADR §6.1 step 4). Outside the queue's rings nothing tests a PR against the latest `main`
+fails safe to updating. Since 2026-12-30 strict is `false` in all three org rulesets. So where
+the gate reads strict as off, it skips clean behind PRs, queue or not. A PR is still updated
+where a repo-level ruleset or classic protection still holds strict. It is also updated
+where the classic-protection read fails (strict unknown) and there is no evidence of a
+queue. Repo-level rulesets converge at the weekly self-heal (ADR §6.1 step 4). Outside the queue's rings nothing tests a PR against the latest `main`
 before it merges (ADR §9).
 
 **Eligibility:** Which behind PRs to update is selectable via a tunable

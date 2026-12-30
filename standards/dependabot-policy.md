@@ -350,9 +350,9 @@ Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README
 
 **Under a merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow was built on `strict: true`. Since the strict flip
-(2026-12-30) `strict` is `false` in all three org rulesets, so where no queue is live the
-direct-merge fallback above can merge a behind PR that no run has tested against the
-latest `main` (ADR §9). On a base branch that requires a merge
+(2026-12-30) `strict` is `false` in all three org rulesets. Where no queue is live,
+nothing tests a Dependabot PR against the latest `main` before the direct merge: the
+merge-readiness check above reads the PR head only (ADR §4.3, §9). On a base branch that requires a merge
 queue (GraphQL `isMergeQueueEnabled` is `true`, which covers a ruleset,
 classic-protection or hand-managed queue; ADR §4.4; the repo-level `merge-queue` ruleset is live from ADR §6.1 step 2 on the ring-0 repo
 and later steps elsewhere, whether or not strict is still on) a merge queue tests each
