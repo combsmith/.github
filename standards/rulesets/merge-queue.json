@@ -10,7 +10,7 @@
   ],
   "conditions": {
     "repository_name": {
-      "include": [".github-private"],
+      "include": [".github-private", ".github"],
       "exclude": []
     },
     "ref_name": {

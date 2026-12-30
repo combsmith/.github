@@ -1600,8 +1600,8 @@ On each run the workflow:
    The `merge` method is used (never `rebase`) so the PR's own commits keep their SHAs.
    It does not keep approvals: `pr-quality.json` sets `dismiss_stale_reviews_on_push`
    and `require_last_push_approval` to `true`, so any update push can dismiss an
-   approval. Under the merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
-   §4.4, after the strict flip), clean behind PRs are not updated, so they no longer
+   approval. Since the strict flip (2026-12-30, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+   §4.4, §6.1 step 4), clean behind PRs are not updated, so they no longer
    churn approvals. Conflicting PRs are still attempted.
 3. On `workflows` permission error: posts an idempotent comment (sentinel `<!-- auto-rebase-blocked -->`) asking the author to rebase manually.
 4. On merge conflict (422): deletes any prior sentinel and posts a fresh comment
@@ -1624,10 +1624,10 @@ true; that signal is consulted only on those two paths.
 The pure decision lives in `.github/scripts/auto-rebase/lib/update-gate.sh`;
 facts are gathered by `lib/gate-facts.sh`.
 
-**Under a merge queue (target state, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
-§4.4, 2026-12-27).** From the strict flip (ADR §6.1, step 4) the queue, not this
-workflow, tests each PR against the latest `main`, so keeping PRs up to date is no
-longer this workflow's purpose. It stays as the **conflict notifier**: with strict off
+**Under a merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
+§4.4, 2026-12-27; strict flip applied 2026-12-30).** Since the strict flip (ADR §6.1,
+step 4) the queue, not this workflow, tests each PR against the latest `main` where it
+is live, so keeping PRs up to date is no longer this workflow's purpose. It stays as the **conflict notifier**: with strict off
 the gate skips a behind PR that merges cleanly and still attempts a conflicting one, so
 the `<!-- auto-rebase-conflict -->` notice and the `claude-rebase` path keep firing. It
 is also the rollback path (ADR §8), so it is not retired. The fail-safe changes before
@@ -1635,9 +1635,13 @@ the flip, only where the base requires a queue: strict rules that cannot be read
 decided as strict-off (a clean PR is skipped with a warning, a conflicting one is still
 attempted), and mergeability still unknown after the polls in `lib/gate-facts.sh`
 **skips and warns** instead of updating. With no evidence of a queue the gate still
-fails safe to updating. Until the flip, branches must be up to date and the behaviour above stands
-(ADR §4.4: a skip for clean behind PRs on queued bases before the flip is conditional
-on ring-0 trial T2).
+fails safe to updating. Since 2026-12-30 strict is `false` in all three org rulesets. So where
+the gate reads strict as off, it skips clean behind PRs, queue or not. A PR is still updated
+where a repo-level ruleset or classic protection still holds strict. It is also updated
+where strict cannot be read (the rules or the classic-protection read fails) and there is
+no evidence of a queue. Repo-level rulesets converge at the weekly self-heal (ADR §6.1 step 4). On a branch whose
+effective strict is off and that has no queue, nothing tests a PR against the latest `main`
+before it merges (ADR §9).
 
 **Eligibility:** Which behind PRs to update is selectable via a tunable
 `eligibility` input:

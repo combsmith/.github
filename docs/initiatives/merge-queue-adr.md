@@ -3,8 +3,11 @@
 - **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
-  trials T2, T3 and T5 (§6.2).** Nothing beyond the `.github-private` pilot is applied
-  until each of them passes and its result is appended here. T1 failed; its question (can
+  trial T3 (§6.2); T5 passed.** T2 also gated it until the strict flip of 2026-12-30 took
+  away its premise for queued repos (see that update). Apart from that flip, nothing
+  beyond ring 0 is applied until T3 passes and its result is appended here. Ring 0 is `.github-private` and, from
+  2026-12-30, `.github`. By the Maintainer's decision of 2026-12-30, strict is already
+  off org-wide (see the 2026-12-30 update). T1 failed; its question (can
   the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5). T4
   failed too; the Maintainer accepted it with a fallback (§4.1, §4.3). T5 passed
   (2026-12-29, §6.2).
@@ -27,6 +30,33 @@
   approval standing, and dev-lead's sweep answers with one fix-ci pass, bounded by its
   ejection count (§6.2). The sweep's cron triggers the response but does not bound its
   time. Documentation only.
+- **Update 2026-12-30 (Maintainer decisions: strict off org-wide, queue on `.github`):**
+  two steps ran ahead of the order in §6.1, by the Maintainer's decision, and this
+  record now carries them as the configuration of record (§6.1 steps 3 and 4).
+  - **Strict is off org-wide.** One `apply-rulesets.sh --org` run set
+    `strict_required_status_checks_policy` to `false` in `code-quality` (29082434),
+    `code-quality-codeql-reusable` (29604228) and `duplicate-decl-gate` (29082436).
+    That was the only field that changed: the live bodies read before and after the
+    apply differ in that field alone, in each of the three. The queue is live only on `.github-private`
+    and `.github`, so §2 item 2's precondition does not hold on the other repos
+    those rulesets target. There, unless a repo-level ruleset still holds strict (§6.1
+    step 4), two PRs that are each green against an older `main` can merge untested
+    together until the queue reaches them (§9).
+  - **The queue covers `.github`,** ring 0's second repo: `include` is
+    `[".github-private", ".github"]`, and repo ruleset `merge-queue` (30858381) is
+    active there with the §3.1 parameters. T3 runs on `.github`'s next Dependabot PR,
+    with no App bypass (§6.2).
+  - The rollback is in §8. T3 is still pending, so fleet rollout past ring 0 stays
+    gated on it. T2 asked whether a behind PR can enqueue while strict is still `true`
+    (steps 2–3 before the flip). On a queued repo whose effective strict is off, that
+    question no longer arises, and both ring-0 repos are such repos. So T2 no longer
+    gates the rollout, provided a repo joins only once its effective strict reads off
+    (§6.1 step 3). Its result is not recorded in §6.2.
+  - auto-rebase is enabled on `.github`. With strict off and the queue live there, its
+    gate skips a clean behind PR and still attempts a conflicting one (§4.4). It does not
+    push update commits to queued PRs as long as nothing on `.github` reports strict
+    `true`. On 2026-12-30 both `required_status_checks` rules on `.github`'s `main` read
+    `false`, and the branch has no classic protection. On `.github-private` it stays disabled.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
@@ -73,7 +103,7 @@ does nothing for real pushes to a PR (§9).
 
 | Fact | Where it is recorded |
 |---|---|
-| `strict_required_status_checks_policy: true` is set in **three** rulesets | [`standards/rulesets/code-quality.json`](../../standards/rulesets/code-quality.json), [`code-quality-codeql-reusable.json`](../../standards/rulesets/code-quality-codeql-reusable.json), [`duplicate-decl-gate.json`](../../standards/rulesets/duplicate-decl-gate.json). Rules add up and the most restrictive one wins ([org-rulesets ADR §3.3](org-rulesets-adr.md#33-how-org-and-repo-rulesets-combine)), so turning off one leaves strict on |
+| `strict_required_status_checks_policy: true` was set in **three** rulesets (all `false` since 2026-12-30, §3.2) | [`standards/rulesets/code-quality.json`](../../standards/rulesets/code-quality.json), [`code-quality-codeql-reusable.json`](../../standards/rulesets/code-quality-codeql-reusable.json), [`duplicate-decl-gate.json`](../../standards/rulesets/duplicate-decl-gate.json). Rules add up and the most restrictive one wins ([org-rulesets ADR §3.3](org-rulesets-adr.md#33-how-org-and-repo-rulesets-combine)), so turning off one leaves strict on |
 | No `merge_queue` rule was live on either meta-repo when this ADR was written | `GET repos/combsmith/{.github,.github-private}/rules/branches/main` on 2026-12-27: `required_status_checks` (twice, both strict), `code_scanning`, `workflows`, `deletion`, `non_fast_forward`, `pull_request`. Every ruleset is org-sourced: `code-quality`, `duplicate-decl-gate`, `instruction-hygiene`, `pr-quality`, `release-channel-tags`. Since ring 0 (§6.1, step 2) `.github-private` has the repo-level `merge-queue` ruleset |
 | `.github-private` ran a queue from 2026-10-09 | [`scripts/lib/codeql-advanced.sh`](../../scripts/lib/codeql-advanced.sh) (the `CODEQL_ADVANCED_EXCEPTIONS` comment) and the "Cut-over repos" table of [`ci-standards.md` §2](../../standards/ci-standards.md#2-codeql-analysis-org-reusable-workflow). Its `merge_group` runs span 2026-10-11 to 2026-11-06 and none since. **No record says why it stopped** (§9) |
 | The auto-rebase update gate already skips a behind PR when strict is off | [`ci-standards.md` §8, "Update gate (#1272)"](../../standards/ci-standards.md#8-auto-rebase-auto-rebaseyml) and `.github/scripts/auto-rebase/lib/update-gate.sh`. It still attempts a conflicting PR so the conflict notice fires, and fails safe to updating when the rules are unreadable |
@@ -113,6 +143,8 @@ does nothing for real pushes to a PR (§9).
    other `.github` initiatives use "Proposed". The maintainer asked for
    "Recommended": it is the pattern's standing, and the T2, T3 and T5 trials (T1 and T4
    failed, §5 and §6.2; T5 passed, §6.2) are the preconditions for fleet rollout.
+   (Update 2026-12-30: T3 alone remains. T2 no longer gates after the strict flip, see
+   the update at the top.)
 
 No record is superseded. The records amended are listed in §10.
 
@@ -134,7 +166,7 @@ it covers (§5), listed with the repo-level rulesets the applier manages in
 |---|---|
 | `target` | `branch`; `ref_name.include: ["~DEFAULT_BRANCH"]` |
 | `enforcement` | `active`. On Team, `evaluate` gives no signal ([org-rulesets ADR §4](org-rulesets-adr.md#4-plan-facts-relevant-to-the-migration); [`standards/rulesets/README.md` § Instruction-hygiene ruleset](../../standards/rulesets/README.md#instruction-hygiene-ruleset-1736), #1765) |
-| `conditions.repository_name` | The ring list. Starts as `include: [".github-private"]` for the pilot, then widens by editing `include` (§6). The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
+| `conditions.repository_name` | The ring list. Started as `include: [".github-private"]` for the pilot. It widens by editing `include` (§6); since 2026-12-30 it is `[".github-private", ".github"]`. The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
 | `bypass_actors` | `OrganizationAdmin` only. **No** Dependabot App bypass (§4.3), unless T3 fails |
 
 | `merge_queue` parameter | Value | Basis |
@@ -154,6 +186,10 @@ it covers (§5), listed with the repo-level rulesets the applier manages in
 `apply-rulesets.sh --org` run, at step 4 of §6. Changing one or two changes nothing on
 a repo the third still targets (§1.2), and changing all three before the queue is live
 lets untested combinations merge.
+
+**Applied 2026-12-30.** All three went to `false` in one org apply, by the Maintainer's
+decision. The queue was then live only on ring 0 (see the 2026-12-30 update at the
+top, and §6.1 step 4).
 
 ### 3.3 Required checks that must report on `merge_group`
 
@@ -303,7 +339,9 @@ Changes:
   warns. Its pre-queue path stands only when `isMergeQueueEnabled` is `false`.
 - **Between step 2 and the flip** the queue is live while strict is still `true`, and an
   update commit to a queued PR withdraws its approval or is refused (409, decision
-  0085). Whether the gate must also skip a clean behind PR on a queued base in that
+  0085). (Update 2026-12-30: this window closed with the strict flip, and the gate skips a
+  clean behind PR wherever strict reads off. The rest of this bullet is the pre-flip
+  record.) Whether the gate must also skip a clean behind PR on a queued base in that
   window depends on T2 (§6.2). If T2 passes, the gate gains that skip before step 3 and
   this section is amended. If T2 fails, a behind PR must still be updated to merge, and
   the rollout order is revisited. Until T2 has run, ring-0 auto-rebase is disabled
@@ -363,29 +401,60 @@ So the queue is delivered one repo at a time:
    repo ruleset `merge-queue`, id 30659310, active; `rules/branches/main` shows
    `merge_queue` with the §3.1 parameters. Disable ring-0 auto-rebase at least until T2 has run:
    otherwise it updates the behind trial PR and spoils T2 (§4.4). Beyond T2, keep it
-   disabled for the interim if the other trials need it (§9).
+   disabled for the interim if the other trials need it (§9). (Update 2026-12-30: T2's
+   window closed with the strict flip; auto-rebase stays disabled on `.github-private`
+   and is enabled on `.github`, see the 2026-12-30 update.)
 3. **`.github`, then the other rings,** by widening `include` and then applying the repo
    ruleset to each added repo (`apply-rulesets.sh --repo <owner/repo> merge-queue`, §5).
    A repo joins only once every check it requires reports on `merge_group` (§3.3).
+   From 2026-12-30 it also joins only once its effective strict reads `false`
+   (`rules/branches/<default>`, and classic protection if any). A repo whose repo-level
+   ruleset still holds strict waits for its self-heal (step 4). Otherwise its
+   auto-rebase gate reads strict `true` and updates queued PRs, which is T2's premise.
+   **`.github` joined on 2026-12-30** as ring 0's second repo, by the Maintainer's
+   decision: `include` widened to `[".github-private", ".github"]`, and
+   `apply-rulesets.sh --repo combsmith/.github merge-queue` created repo ruleset
+   `merge-queue`, id 30858381, active. All six required callers in `.github` trigger
+   on `merge_group`. T3 moves to `.github` (§6.2).
 4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
    queue is live on every repo they target. The org apply does not touch the repo-level
    `repo-required-checks` ruleset, which copies strict from `code-quality` when the
    per-repository applier runs (`scripts/apply-rulesets.sh`). Run that applier on every
    repo with declared checks after the org apply, and verify that each live
    `repo-required-checks` ruleset has strict `false`.
+   **Applied 2026-12-30, ahead of step 3, by the Maintainer's decision.** The org apply
+   turned strict off in `code-quality` (29082434), `code-quality-codeql-reusable`
+   (29604228) and `duplicate-decl-gate` (29082436). The queue was live only on
+   `.github-private` and `.github`. Repo-level rulesets keep their own strict until
+   they are re-applied. On 2026-12-30, `repo-required-checks` was still strict on
+   `prettypleaseprint`, `empower-personal-dashboard` and `spendcomb`, and so were the
+   repo-level `code-quality` copies on `cloudalbumsync` and `ledgercomb`. No separate
+   step is needed for them. The weekly `apply-repo-settings` self-heal runs
+   `apply-rulesets.sh <repo>`
+   (`.github/workflows/apply-repo-settings-reusable.yml`), and that call PUTs a
+   repo-level `code-quality` copy from the file. It also builds `repo-required-checks`
+   with strict copied from the code-quality file the applier picked (`addon_payload`;
+   `code-quality-codeql-reusable.json` for a repo in `CODEQL_REUSABLE_RULESET_REPOS`).
+   Both files hold `false`. So strict goes off on
+   those five at their first self-heal run on a `apply-repo-settings` channel that
+   contains this record's JSON. `.github` uses its local copy, so it converges on its
+   first run after merge. A new repo bootstrapped from then on starts with strict off.
+   None of the five has a queue, so each one then reports `strict-off-without-merge-queue` (§7).
 
 ### 6.2 Trials (ring 0)
 
 | # | Trial | Pass means |
 |---|---|---|
 | T1 | The org rulesets API accepts a `merge_queue` rule on Team | `POST /orgs/combsmith/rulesets` returns 201 and the stored rule keeps `type: merge_queue`; the rule shows on `.github-private` through `rules/branches/main` |
-| T2 | A behind PR can enqueue while strict is still true | Steps 2–3 run before the flip, so this must hold. On pass, add the §4.4 clean-behind skip for queued bases to the auto-rebase gate before step 3 |
+| T2 | A behind PR can enqueue while strict is still true | No longer gates the rollout since the 2026-12-30 strict flip (the update at the top). Before it: steps 2–3 run before the flip, so this must hold. On pass, add the §4.4 clean-behind skip for queued bases to the auto-rebase gate before step 3 |
 | T3 | How the Dependabot App behaves under the queue | Its enqueue works without bypass, or its direct merge with bypass is recorded |
 | T4 | dev-lead's squash subject and body survive the queue | The commit on `main` carries them |
 | T5 | A failed group ejects and dev-lead responds | The PR is ejected with its approval standing and dev-lead's fix flow picks it up within its retry bound |
 
 **Results.**
 
+- **T3: pending.** On 2026-12-30 it moved to `.github`, with no App bypass, and runs on
+  that repo's next Dependabot PR. `.github-private` had no Dependabot update pending.
 - **T1: FAIL (2026-12-27).** `POST /orgs/combsmith/rulesets` with `merge-queue.json`
   returned **422** `Invalid property /rules/0: data matches no possible input`. The org
   is on the **Team** plan. `.github-private` is public, so the private-repo plan limit
@@ -463,6 +532,16 @@ targets the repo. The first two skip when `merge-queue.json` is absent; it is on
 since #1841, which also added `merge-queue` to `SANCTIONED_RULESETS`. Before this, the
 audit did not compare strict.
 
+Since the strict flip (2026-12-30, §6.1 step 4) `strict-off-without-merge-queue` reports
+an error on every audited repo that has strict off and no live queue. That is every repo
+outside ring 0 except those whose repo-level rulesets still hold strict (§6.1 step 4).
+The error is correct: it marks the repos where untested combinations can merge. It
+clears as the queue widens. Its remedy now names the widening (§5) and, for the whole
+fleet, the rollback (§8), since re-applying `code-quality` no longer restores strict.
+`strict-enabled-with-merge-queue` stays a warning. After the flip it fires only on a
+ring-0 repo whose repo-level ruleset has not yet been re-applied, and the self-heal
+clears that (§6.1 step 4).
+
 Planned after T4 ([#1855](https://github.com/combsmith/.github/issues/1855)): an error
 where a repo has the body squash message, a live queue and the Dependabot lanes but no
 Dependabot body rewrite (§4.3).
@@ -484,6 +563,22 @@ Dependabot body rewrite (§4.3).
 
 The update gate then resumes updating behind PRs, because auto-rebase was kept.
 
+For the 2026-12-30 apply, the operator saved the pre-flip bodies of the three org
+rulesets outside the repository, and they can be PUT back. The canonical pre-flip
+source is these three JSONs at `91fc968` (strict `true`). Rollback sets strict `true`
+in them through a PR, then runs
+`apply-rulesets.sh --org code-quality code-quality-codeql-reusable duplicate-decl-gate`.
+Re-applying does not set strict back to `true` on the repo-level rulesets the
+self-heal has already converged (§6.1 step 4). Where an org ruleset covers the repo
+this does not matter, because any strict rule wins. A repo-level `code-quality` copy on
+a repo no org ruleset covers stays off until its self-heal runs on an
+`apply-repo-settings` channel that contains the rollback PR. So, from a checkout that
+contains the rollback JSON, run `apply-rulesets.sh --repo <owner/repo>` on those repos
+as part of the rollback. They are the repos `strict-off-without-merge-queue` (§7) still
+reports after the org apply. `.github`'s queue is removed with
+`gh api -X DELETE repos/combsmith/.github/rulesets/30858381`, together with a PR that
+removes `.github` from `include`.
+
 ---
 
 ## 9. Risks and open questions
@@ -492,6 +587,16 @@ The update gate then resumes updating behind PRs, because auto-rebase was kept.
 - **Plan limits.** A queue on a private repo needed Enterprise. Every fleet repo is
   public today.
 - **The Dependabot bypass** (§4.3, T3).
+- **Strict off before the queue is fleet-wide (2026-12-30).** On a repo with no queue
+  whose effective strict is off, two PRs that are each green against an older `main` can merge untested together. This
+  lasts until the queue reaches each repo (§6.1 step 3) or strict is restored (§8).
+  `dependabot-rebase`'s direct merge is a separate case (§4.3). The App merges under
+  its `bypass_mode: always` on the strict rulesets, and its gate checks the PR head, not
+  the combination with the current `main`. Whether that bypass also skipped strict
+  before the flip is not settled. `dependabot-policy.md` says bypass skips the
+  required-check rule, of which strict is a parameter, and also says a strict repo
+  makes the fallback fail. So this record does not claim that restoring strict closes
+  that path. The main Dependabot path still calls `update-branch` on a behind PR.
 - **Tokens.** Each per-repo `merge-queue` apply needs a token with
   `administration:write` on the repo. The strict flip (§6.1, step 4) is an org apply and
   needs an `admin:org` token, as in

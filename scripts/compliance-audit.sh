@@ -1434,8 +1434,9 @@ check_code_scanning_rule() {
 #
 #   strict-off-without-merge-queue   error    every repo: strict off, no queue
 #   strict-enabled-with-merge-queue  warning  every repo: strict still on where
-#                                             the queue is live (expected between
-#                                             §6.1 steps 2 and 4 only)
+#                                             the queue is live (after the flip of
+#                                             2026-12-30, only a repo-level ruleset
+#                                             not yet re-applied)
 #   merge-queue-rule-missing         warning  merge-queue.json targets the repo,
 #                                             no live rule (the per-repo apply is a
 #                                             gated, Maintainer-approved step; raise
@@ -1477,11 +1478,11 @@ check_merge_queue() {
 
   if [[ "$strict" = "false" && "$queue" != "true" ]]; then
     add_finding "$repo" "rulesets" "strict-off-without-merge-queue" "error" \
-      "No required-status-checks ruleset on \`$default_branch\` requires branches to be up to date (\`strict_required_status_checks_policy\` is false on every one) and no merge queue is live, so two pull requests that each passed alone can merge untested together. Restore strict (\`scripts/apply-rulesets.sh --org code-quality\`) or put the repo under the \`merge-queue\` ruleset first (merge-queue ADR §3.2, §6.1)." \
+      "No required-status-checks ruleset on \`$default_branch\` requires branches to be up to date (\`strict_required_status_checks_policy\` is false on every one) and no merge queue is live, so two pull requests that each passed alone can merge untested together. Strict has been off in the org rulesets since the strict flip (2026-12-30, merge-queue ADR §6.1 step 4), so re-applying \`code-quality\` does not restore it. Put the repo under the queue: add it to \`merge-queue.json\`'s \`include\` (an approved widening), then run \`scripts/apply-rulesets.sh --repo $ORG/$repo merge-queue\` (ADR §5, §6.1 step 3). Restoring strict is the fleet-wide rollback in ADR §8." \
       "$MERGE_QUEUE_STANDARD_REF"
   elif [[ "$strict" = "true" && "$queue" = "true" ]]; then
     add_finding "$repo" "rulesets" "strict-enabled-with-merge-queue" "warning" \
-      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). That is expected only between rollout steps 2 and 4 (merge-queue ADR §6.1); strict comes off fleet-wide in one org apply of \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` once the queue is live on every repo they target. That org apply leaves repo-level rulesets untouched: the \`$ADDON_RULESET\` add-on (strict copied from \`code-quality\`) and any repo-level \`code-quality\` or \`code-quality-codeql-reusable\` copy on a repo no org ruleset covers. Then run \`scripts/apply-rulesets.sh\` on each such repo and verify strict is off on every one." \
+      "A merge queue is live on \`$default_branch\` but a required-status-checks ruleset still requires branches to be up to date (strict). Strict has been off in \`code-quality\`, \`code-quality-codeql-reusable\` and \`duplicate-decl-gate\` since the strict flip (2026-12-30, merge-queue ADR §6.1 step 4), but that org apply left repo-level rulesets untouched: the \`$ADDON_RULESET\` add-on (strict copied from \`code-quality\`) and any repo-level \`code-quality\` or \`code-quality-codeql-reusable\` copy on a repo no org ruleset covers. Run \`scripts/apply-rulesets.sh --repo $ORG/$repo\` (the weekly \`apply-repo-settings\` self-heal does the same) and verify strict is off." \
       "$MERGE_QUEUE_STANDARD_REF"
   fi
 

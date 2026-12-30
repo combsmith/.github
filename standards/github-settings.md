@@ -189,8 +189,8 @@ can therefore add to an org ruleset but never loosen it.
   `merge-queue` ruleset ([`rulesets/merge-queue.json`](rulesets/merge-queue.json)) is
   applied to one repo at a time with `apply-rulesets.sh --repo <owner/repo> merge-queue`,
   and `--org` refuses it. Its `repository_name.include` is the ring list: today
-  `.github-private` only (ring 0, live since 2026-12-27), widened repo by repo
-  (merge-queue ADR §5, §6). The repo mode writes it only to a repo the list names, and
+  ring 0, which is `.github-private` (live since 2026-12-27) and `.github` (repo ruleset
+  30858381, live since 2026-12-30). It widens repo by repo (merge-queue ADR §5, §6). The repo mode writes it only to a repo the list names, and
   `--all` refuses it.
 - **Cutover, verification and rollback** (apply → verify `rules/branches/<default>` →
   delete copies) are in [`rulesets/README.md` § Cutover](rulesets/README.md#cutover-to-org-rulesets-1668).
@@ -472,8 +472,8 @@ ecosystems in each check.
 
 | Setting | Value |
 |---------|-------|
-| **Require branches to be up to date** | Yes (`strict: true`) until the strict flip, then **No** (`strict: false`) |
-| **Merge queue** | The `merge-queue` ruleset (`SQUASH`, `ALLGREEN`), a repo-level ruleset on each repo it covers ([Org rulesets](#org-rulesets)). Live ring by ring from ADR §6.1 step 2 (ring 0 first), while strict is still on; it must be live on every repo the three strict rulesets target before the strict flip (step 4) |
+| **Require branches to be up to date** | **No** (`strict: false`) in all three strict rulesets since the strict flip (2026-12-30) |
+| **Merge queue** | The `merge-queue` ruleset (`SQUASH`, `ALLGREEN`), a repo-level ruleset on each repo it covers ([Org rulesets](#org-rulesets)). Live ring by ring from ADR §6.1 step 2. Today it covers ring 0: `.github-private` and `.github` |
 | **Enforce for admins** | Yes |
 
 > **Target state (2026-12-27, [merge-queue ADR](../docs/initiatives/merge-queue-adr.md)):**
@@ -481,6 +481,17 @@ ecosystems in each check.
 > until the queue is live on every repo `code-quality`, `code-quality-codeql-reusable`
 > and `duplicate-decl-gate` target. It then goes to `false` in all three in one org
 > apply (ADR §6.1, step 4). Fleet rollout is gated on the ring-0 trials T2, T3 and T5 (ADR §6.2); T1 failed, so the queue is applied per repo, and T4 failed with a fallback (ADR §4.1, §4.3).
+>
+> **Update (2026-12-30):** by the Maintainer's decision the strict flip ran ahead of the
+> fleet rollout. One org apply set `strict: false` in `code-quality`,
+> `code-quality-codeql-reusable` and `duplicate-decl-gate`, while the queue was live only
+> on ring 0. On a repo whose effective strict is off and that has no queue, two PRs that
+> are each green against an older `main` can merge untested together. The audit reports
+> `strict-off-without-merge-queue` on such a repo until the queue arrives (ADR §6.1 step 4,
+> §7, §9). A repo-level ruleset (`repo-required-checks`, or a repo copy of
+> `code-quality`) keeps its own strict until the weekly self-heal re-applies it, on its
+> first run on a channel that holds this JSON (ADR §6.1 step 4). Until then that repo
+> stays strict and gets no such finding.
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 

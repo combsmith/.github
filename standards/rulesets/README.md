@@ -58,7 +58,7 @@ onto every repo (#1667, epic #1672). Which repos each one covers is set in the f
 | `code-quality-codeql-reusable` | `include`: the repos in `CODEQL_REUSABLE_RULESET_REPOS`, filled in by the applier (the file has `[]`); not applied while the list is empty |
 | `release-channel-tags`, `duplicate-decl-gate` | `include: [".github", ".github-private"]` |
 | `instruction-hygiene` | `include: ["~ALL"]`, `exclude`: `software-factory`, `software-factory-canary-moved` + `*-ghsa-????-????-????` |
-| `merge-queue` | **Not an org ruleset** (`--org` refuses it; see [Merge-queue ruleset](#merge-queue-ruleset-1836)). Its `include: [".github-private"]` is the ring list the repo mode checks |
+| `merge-queue` | **Not an org ruleset** (`--org` refuses it; see [Merge-queue ruleset](#merge-queue-ruleset-1836)). Its `include: [".github-private", ".github"]` (ring 0; `.github` since 2026-12-30) is the ring list the repo mode checks |
 
 ```bash
 # Preview every org ruleset (no writes), then apply; needs an org owner token (admin:org):

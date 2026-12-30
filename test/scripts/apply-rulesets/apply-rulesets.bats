@@ -898,6 +898,18 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   [ "$(jq -c .conditions <<< "$body")" = '{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}' ]
 }
 
+@test "apply --repo: the add-on takes strict from code-quality.json (off since the 2026-12-30 flip)" {
+  # The weekly apply-repo-settings self-heal runs this path, so the strict flip
+  # reaches each repo-required-checks ruleset on its next run (merge-queue ADR §6.1 step 4).
+  _stub_gh
+  export RULESETS_LIST="$_ORG_OWNED" DECLARED="$_mut"
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = \
+    "$(jq -c '[.rules[] | select(.type == "required_status_checks")][0].parameters.strict_required_status_checks_policy' "$RULESETS_DIR/code-quality.json")" ]
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = false ]
+}
+
 @test "apply --repo: the add-on PUTs by id when it already exists" {
   _stub_gh
   export DECLARED="$_mut"
@@ -907,6 +919,20 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   grep -q 'method PUT repos/combsmith/acme/rulesets/21' "$CALLS"
   ! grep -q 'method POST' "$CALLS"
   [ "$(_put_body | _contexts)" = '[{"context":"mutation (all)","integration_id":15368}]' ]
+}
+
+@test "apply --repo: an existing add-on with live strict true is PUT back with strict false (self-heal convergence)" {
+  # The 2026-12-30 strict flip reaches a live repo-required-checks ruleset through
+  # this PUT (merge-queue ADR §6.1 step 4): no floor keeps a live strict true.
+  _stub_gh
+  export DECLARED="$_mut"
+  RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  RULESET_DETAIL='{"id":21,"name":"repo-required-checks","source_type":"Repository","rules":[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"do_not_enforce_on_create":false,"required_status_checks":[{"context":"mutation (all)","integration_id":15368}]}}]}'
+  export RULESET_DETAIL
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method PUT repos/combsmith/acme/rulesets/21' "$CALLS"
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = false ]
 }
 
 @test "apply --repo: the add-on is deleted once the repo declares nothing" {
@@ -1544,8 +1570,20 @@ _sibling_setup() {
       check_response_timeout_minutes: 60}')" ]
 }
 
-@test "merge-queue.json: pilot targeting is .github-private only" {
-  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private"],"exclude":[]}' ]
+@test "merge-queue.json: ring 0 targets .github-private and .github (widened 2026-12-30)" {
+  # Ring 0's second repo (merge-queue ADR §6.1 step 3); repo ruleset 30858381 is live
+  # on .github. A further widening edits this list and this test together.
+  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private",".github"],"exclude":[]}' ]
+}
+
+@test "strict flip: strict is off in all three strict rulesets (applied 2026-12-30)" {
+  # merge-queue ADR §3.2 / §6.1 step 4: the three flip together, or the one still
+  # strict keeps every repo it targets strict (most restrictive wins). Rollback
+  # (ADR §8) restores true in all three and edits this test with them.
+  local f
+  for f in code-quality code-quality-codeql-reusable duplicate-decl-gate; do
+    [ "$(jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]' "$RULESETS_DIR/$f.json")" = '[false]' ]
+  done
 }
 
 @test "merge-queue.json: include is a literal ring list (no patterns, no ~ALL, no exclude)" {
@@ -1731,4 +1769,12 @@ _mq_copy() {
   run bash "$APPLY" --repo combsmith/.github-private merge-queue
   [ "$status" -eq 0 ]
   _bodies | jq -e 'select(.name == "merge-queue")' >/dev/null
+}
+
+@test "apply --repo merge-queue: allowed for .github, ring 0's second repo (2026-12-30)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  run bash "$APPLY" --repo combsmith/.github merge-queue
+  [ "$status" -eq 0 ]
+  _bodies | jq -e 'select(.name == "merge-queue") | has("conditions") and (.conditions | has("repository_name") | not)' >/dev/null
 }

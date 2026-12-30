@@ -40,6 +40,12 @@ bounds that fan-out cost. See ADR §1 for the measured baseline.
 > each PR against the latest `main`, so a merge no longer re-stales the other open PRs
 > and auto-rebase updates only conflicting ones. The ceiling stays: it bounds how many
 > automation PRs are open, which the queue does not.
+>
+> **Update (2026-12-30):** the strict flip ran. `strict` is `false` in all three org
+> rulesets, and the queue is live on ring 0 (`.github-private`, `.github`). The "Why a cap
+> at all" paragraph describes the state before the flip. On a branch whose effective
+> strict is off and that has no queue, a merge goes in without a test against the latest
+> `main` (merge-queue ADR §9).
 
 **Only non-Dependabot automation counts toward the ceiling.** Dependabot is
 already bounded per-ecosystem by its own `open-pull-requests-limit` (see
