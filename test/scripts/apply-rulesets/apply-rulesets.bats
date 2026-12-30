@@ -921,6 +921,20 @@ _ORG_OWNED='[{"id":11,"name":"pr-quality","source_type":"Organization"},{"id":12
   [ "$(_put_body | _contexts)" = '[{"context":"mutation (all)","integration_id":15368}]' ]
 }
 
+@test "apply --repo: an existing add-on with live strict true is PUT back with strict false (self-heal convergence)" {
+  # The 2026-12-30 strict flip reaches a live repo-required-checks ruleset through
+  # this PUT (merge-queue ADR §6.1 step 4): no floor keeps a live strict true.
+  _stub_gh
+  export DECLARED="$_mut"
+  RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST
+  RULESET_DETAIL='{"id":21,"name":"repo-required-checks","source_type":"Repository","rules":[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"do_not_enforce_on_create":false,"required_status_checks":[{"context":"mutation (all)","integration_id":15368}]}}]}'
+  export RULESET_DETAIL
+  run bash "$APPLY" --repo combsmith/acme code-quality
+  [ "$status" -eq 0 ]
+  grep -q 'method PUT repos/combsmith/acme/rulesets/21' "$CALLS"
+  [ "$(_put_body | jq -c '.rules[0].parameters.strict_required_status_checks_policy')" = false ]
+}
+
 @test "apply --repo: the add-on is deleted once the repo declares nothing" {
   _stub_gh
   RULESETS_LIST="$(jq -c '. + [{"id":21,"name":"repo-required-checks","source_type":"Repository"}]' <<< "$_ORG_OWNED")"; export RULESETS_LIST

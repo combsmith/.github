@@ -485,12 +485,13 @@ ecosystems in each check.
 > **Update (2026-12-30):** by the Maintainer's decision the strict flip ran ahead of the
 > fleet rollout. One org apply set `strict: false` in `code-quality`,
 > `code-quality-codeql-reusable` and `duplicate-decl-gate`, while the queue was live only
-> on ring 0. On a repo with no queue, two PRs that are each green against an older `main`
-> can merge untested together, and the audit reports `strict-off-without-merge-queue`
-> there until the queue arrives (ADR §6.1 step 4, §7, §9). The weekly self-heal brings the
-> repo-level rulesets (`repo-required-checks`, repo copies of `code-quality`) to strict
-> off on its first run on a channel that holds this JSON (ADR §6.1 step 4). Until then they keep
-> their own strict until they are re-applied.
+> on ring 0. On a repo whose effective strict is off and that has no queue, two PRs that
+> are each green against an older `main` can merge untested together. The audit reports
+> `strict-off-without-merge-queue` on such a repo until the queue arrives (ADR §6.1 step 4,
+> §7, §9). A repo-level ruleset (`repo-required-checks`, or a repo copy of
+> `code-quality`) keeps its own strict until the weekly self-heal re-applies it, on its
+> first run on a channel that holds this JSON (ADR §6.1 step 4). Until then that repo
+> stays strict and gets no such finding.
 
 See [CI Standards](ci-standards.md) for workflow templates and patterns.
 

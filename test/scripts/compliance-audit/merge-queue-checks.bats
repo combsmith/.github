@@ -107,7 +107,7 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
 
 # --- strict, independent of merge-queue.json ---------------------------------
 
-@test "no merge-queue.json, strict on, no queue -> nothing (today's fleet)" {
+@test "no merge-queue.json, strict on, no queue -> nothing (the pre-flip fleet)" {
   run _run "[$RSC_STRICT]"
   [ "$status" -eq 0 ]
   [ "$(jq length <<< "$output")" -eq 0 ]

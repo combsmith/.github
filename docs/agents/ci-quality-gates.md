@@ -53,7 +53,7 @@ This org enforces branch protection via **classic branch protection rules** and 
 | Setting | Value |
 |---------|-------|
 | **Required status checks** | Repo-specific (see table below) |
-| **Require branches to be up to date** | `strict: false` (the strict flip, 2026-12-30) |
+| **Require branches to be up to date** | `strict: false` in the org rulesets (the strict flip, 2026-12-30) |
 | **Merge queue** | The `merge-queue` ruleset, repo-level on each repo (org rulesets cannot carry `merge_queue` on Team). Live on ring 0 (`.github-private`, `.github`), widened ring by ring (ADR §6.1 step 3) |
 | **Require approving reviews** | 1 |
 | **Dismiss stale reviews** | No |
