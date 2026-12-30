@@ -3,9 +3,9 @@
 - **Status:** Recommended. This is the maintainer's decision of 2026-12-27: adopt GitHub
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
-  trials T3 and T5 (§6.2).** T2 also gated it until the strict flip of 2026-12-30 took
-  away its premise (see that update). Nothing beyond ring 0 is applied until each of them
-  passes and its result is appended here. Ring 0 is `.github-private` and, from
+  trial T3 (§6.2); T5 passed.** T2 also gated it until the strict flip of 2026-12-30 took
+  away its premise for queued repos (see that update). Apart from that flip, nothing
+  beyond ring 0 is applied until T3 passes and its result is appended here. Ring 0 is `.github-private` and, from
   2026-12-30, `.github`. By the Maintainer's decision of 2026-12-30, strict is already
   off org-wide (see the 2026-12-30 update). T1 failed; its question (can
   the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5). T4
@@ -48,8 +48,10 @@
     with no App bypass (§6.2).
   - The rollback is in §8. T3 is still pending, so fleet rollout past ring 0 stays
     gated on it. T2 asked whether a behind PR can enqueue while strict is still `true`
-    (steps 2–3 before the flip). With strict off everywhere that question no longer
-    arises, so T2 no longer gates the rollout. Its result is not recorded in §6.2.
+    (steps 2–3 before the flip). On a queued repo whose effective strict is off, that
+    question no longer arises, and both ring-0 repos are such repos. So T2 no longer
+    gates the rollout, provided a repo joins only once its effective strict reads off
+    (§6.1 step 3). Its result is not recorded in §6.2.
   - auto-rebase is enabled on `.github`. With strict off and the queue live there, its
     gate skips a clean behind PR and still attempts a conflicting one (§4.4). It does not
     push update commits to queued PRs as long as nothing on `.github` reports strict
@@ -141,6 +143,8 @@ does nothing for real pushes to a PR (§9).
    other `.github` initiatives use "Proposed". The maintainer asked for
    "Recommended": it is the pattern's standing, and the T2, T3 and T5 trials (T1 and T4
    failed, §5 and §6.2; T5 passed, §6.2) are the preconditions for fleet rollout.
+   (Update 2026-12-30: T3 alone remains. T2 no longer gates after the strict flip, see
+   the update at the top.)
 
 No record is superseded. The records amended are listed in §10.
 
@@ -403,6 +407,10 @@ So the queue is delivered one repo at a time:
 3. **`.github`, then the other rings,** by widening `include` and then applying the repo
    ruleset to each added repo (`apply-rulesets.sh --repo <owner/repo> merge-queue`, §5).
    A repo joins only once every check it requires reports on `merge_group` (§3.3).
+   From 2026-12-30 it also joins only once its effective strict reads `false`
+   (`rules/branches/<default>`, and classic protection if any). A repo whose repo-level
+   ruleset still holds strict waits for its self-heal (step 4). Otherwise its
+   auto-rebase gate reads strict `true` and updates queued PRs, which is T2's premise.
    **`.github` joined on 2026-12-30** as ring 0's second repo, by the Maintainer's
    decision: `include` widened to `[".github-private", ".github"]`, and
    `apply-rulesets.sh --repo combsmith/.github merge-queue` created repo ruleset
@@ -564,8 +572,10 @@ Re-applying does not set strict back to `true` on the repo-level rulesets the
 self-heal has already converged (§6.1 step 4). Where an org ruleset covers the repo
 this does not matter, because any strict rule wins. A repo-level `code-quality` copy on
 a repo no org ruleset covers stays off until its self-heal runs on an
-`apply-repo-settings` channel that contains the rollback PR. So run
-`apply-rulesets.sh --repo <owner/repo>` on those repos as part of the rollback. `.github`'s queue is removed with
+`apply-repo-settings` channel that contains the rollback PR. So, from a checkout that
+contains the rollback JSON, run `apply-rulesets.sh --repo <owner/repo>` on those repos
+as part of the rollback. They are the repos `strict-off-without-merge-queue` (§7) still
+reports after the org apply. `.github`'s queue is removed with
 `gh api -X DELETE repos/combsmith/.github/rulesets/30858381`, together with a PR that
 removes `.github` from `include`.
 
