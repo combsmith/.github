@@ -37,7 +37,7 @@ The area replaces a type such as `feat:`, which tells a reader less. One excepti
 Conventional Commits types keeps the type, as `feat(area): plain verb phrase (#issue)`, and marks a breaking change
 `feat(area)!:`. Today that is this repo and `.github-private`. Their canary autocut (`scripts/canary-rollout.sh`) reads
 `feat:` at the start of the squash subject for a minor bump, and `!:` there for a major one. Only the title's `!` marks
-a breaking change: `BREAKING CHANGE:` lines in the body are not read by the release tooling (#1571).
+a breaking change: `BREAKING CHANGE:` lines in the body are not read by the release tooling; a check prevents them (#1573).
 
 ### Pull request bodies
 
@@ -132,7 +132,7 @@ names its own four headings, so software-factory keeps "Record and protected edi
   itself is step 6, and step 7 is the end state:
   1. The records: this amendment, trial T4 in the merge-queue ADR and the `.github-private` trial log, and the
      Dependabot guard in `standards/dependabot-policy.md`.
-  2. The body marker check (#1571) has a caller stub in `standards/workflows/` and is a required check on the repo
+  2. The body marker check (#1573) has a caller stub in `standards/workflows/` and is a required check on the repo
      before it is listed ([#1851](https://github.com/combsmith/.github/issues/1851)); the audit flags a body-message
      repo without it ([#1855](https://github.com/combsmith/.github/issues/1855)).
   3. A title and body shape check runs on `pull_request` and `merge_group`, with a rule for text a third-party App
