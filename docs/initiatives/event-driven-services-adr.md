@@ -25,7 +25,8 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 2. **Every service store allows a transactional outbox,** even where no event is published yet. Adding events later must
    not need a new database.
 3. **Portable core.** Domain code sees Postgres-backed ports and a publisher port. Cloud services are adapters.
-4. **Models live in git,** in our own slice format, beside the code they describe.
+4. **Models live in git, in a language of our own.** It is a declarative DSL in YAML with a JSON Schema and a validator. It
+   says what the service does, never how. The standard lists what it must do; the schema is a later change.
 5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
 
 ## Consequences
@@ -34,6 +35,7 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 - Repos that hold no service are out of scope. software-factory keeps its own rule that state is derived and never stored.
 - broodly and markets were designed before this. Their architectures need a revision before their backends are built:
   broodly names Google Cloud as its sole host, and markets publishes after its write with no outbox.
+- We own a language: its schema, validator, versions and documentation need upkeep. The pilot tests whether it earns that.
 - We do not copy the [Eventmodelers build kits](https://github.com/Nebulit-GmbH/Eventmodelers-Build-Kits). Their licence
   is CC BY-NC 4.0, which is non-commercial.
 - We do not build an event store product, a schema registry or a code generator.

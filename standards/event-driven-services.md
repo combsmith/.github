@@ -21,8 +21,10 @@ Decide per bounded context and record the answer in the architecture document.
 
 ## Rules for every service
 
-1. A service that publishes events MUST commit a state change and an outbox row in one transaction. Postgres is the default.
-2. The outbox table is added when the first event is published, not before.
+1. The system of record MUST be able to commit a state change and an outbox row in one transaction, even if the service
+   publishes no events yet. Postgres is the default.
+2. The outbox table is added when the first event is published, not before. From then on, a state change that publishes an
+   event MUST commit with its outbox row in one transaction.
 3. Domain and application code MUST NOT import a cloud SDK. Brokers, object storage, identity and schedulers sit behind
    ports, with one adapter for each provider.
 4. Tests MUST be able to run the domain and application layers with in-process adapters.
@@ -45,9 +47,75 @@ Model before writing stories, in this order:
 | Automation | Events → read model → processor → command |
 | Translation | External input → command or event |
 
-Slice files live in the repo that builds them, under `_bmad-output/planning-artifacts/event-model/<context>/`. Each file
-holds the slice's name, type, commands, events, read models, screens, processors and cases. One slice is one story, and
-its cases are the story's acceptance criteria.
+One slice is one story, and its cases are the story's acceptance criteria. The model is written in the language below.
+
+## The event model language
+
+The event model needs a domain-specific language (DSL): a small, declarative vocabulary in YAML, with a schema and a
+validator. Prose and diagrams cannot be checked, so agents fill the gaps by guessing. A checked model gives people, the
+modeling skill, story writing and tests one source to read.
+
+**Status:** required, not built yet ([#1877](https://github.com/combsmith/.github/issues/1877)). The requirements below
+are settled in review of this standard; the exact field names are settled with the schema.
+
+### What the language must do
+
+1. **Say what, not how.** It declares contexts, aggregates, events, commands, read models, screens, processors, slices and
+   cases. It holds no expressions, conditions, loops, code, cloud names or table names. A business rule is written as cases.
+2. **Define each thing once.** The context file declares the events and aggregates that slices share. Slices refer to them
+   by name.
+3. **Carry a version.** Every file names the language version it uses. A breaking change to the language is a new major
+   version and follows [breaking changes](../docs/agents/breaking-changes.md).
+4. **Use our names.** Commands, events and queries follow the naming rules in [`cqrs.md`](../docs/agents/cqrs.md).
+5. **Stay plain YAML.** YAML 1.2, with no anchors, aliases, merge keys, custom tags or duplicate keys, so that a file means
+   the same to every parser and reads cleanly in a diff.
+6. **Hold no real data.** Cases use invented values, never personal data or secrets.
+
+Files live in the repo that builds the service, under `_bmad-output/planning-artifacts/event-model/<context>/`:
+`context.yaml` for the shared definitions, and `slices/<slice>.yaml` for each slice.
+
+This example shows the intended shape. It is not the schema.
+
+```yaml
+language: "1.0"
+slice: check-in-vendor
+type: state-change
+command:
+  name: CheckInVendor
+  fields:
+    vendor_id: { type: id }
+    market_id: { type: id }
+emits: [VendorCheckedIn]
+cases:
+  - name: vendor checks in on market day
+    given:
+      - event: VendorAssigned
+        with: { vendor_id: vendor-1, market_id: market-1 }
+    when: { vendor_id: vendor-1, market_id: market-1 }
+    then:
+      - event: VendorCheckedIn
+        with: { vendor_id: vendor-1, market_id: market-1 }
+  - name: a vendor who is not assigned is refused
+    given: []
+    when: { vendor_id: vendor-2, market_id: market-1 }
+    then: { rejected: VendorNotAssigned }
+```
+
+### How it is validated
+
+| Layer | Checks | Done by |
+|---|---|---|
+| Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; each state change has an accepted case and, where it can refuse, a refused one | Validator script |
+
+- The schema and the validator live together in this repo and are released together with
+  [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
+- The validator is a pure script with tests, one valid and one invalid example for each rule.
+- It reports every problem with its file, location and rule, and exits non-zero. It never repairs a file or skips one it
+  cannot read.
+- Validation MUST pass before stories are written from a model, and again whenever the model changes. It becomes a required
+  CI check only after the pilot passes.
+- The language does not generate code. Agents write the slice from the model, and the cases become its tests.
 
 ## Build: vertical slices
 
@@ -63,14 +131,15 @@ The reference is one append-only Postgres table for each context, behind an even
 
 - **Order and concurrency:** `sequence_number` is the event's position in its aggregate's stream. A unique constraint on
   aggregate and sequence number makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
-- **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table stays append-only. A relay MUST NOT rely only on "position
-  greater than the last one seen": transactions can commit out of order, and such a relay skips events.
+- **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table
+  stays append-only. A relay MUST NOT rely only on "position greater than the last one seen": transactions can commit out
+  of order, and such a relay skips events.
 - **Delivery:** publishing is at least once, so consumers MUST be idempotent.
 - **Boundaries:** other contexts receive published events, never reads of the event table. Published events are a contract.
 - **Versions:** an event carries `schema_version`; a missing value means 1. Adding an optional field raises it; any
   other change is a new event type. Old events are never rewritten: convert them to the current shape when reading.
-- **Replay:** projections MUST rebuild from the stored events. Processors that send messages or call other systems MUST NOT
-  run during a rebuild.
+- **Replay:** projections MUST rebuild from the stored events. Processors that issue commands, send messages or call
+  other systems MUST NOT run during a rebuild.
 - **Personal data:** keep it out of events and refer to it by id, or encrypt it with a key for each person and delete the
   key to erase it. Choose before the first event is stored.
 - **Snapshots:** add them only after measuring a slow load.
