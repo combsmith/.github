@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Set
 
 from .expr import Checker, Scope
 from .findings import Src
-from .model import BOOL, ID, SECTIONS, FieldT, Fields, Model, Type, equatable, show
+from .model import BOOL, ID, SECTIONS, FieldT, Fields, Model, equatable, show
 from .values import Dec, parse_date, parse_instant
 
 _WORD = re.compile(r"[A-Z][a-z0-9]*")
@@ -50,14 +50,38 @@ def parse_bound(base: str, raw: object):
 
 
 def pattern_problem(pattern: str) -> Optional[str]:
-    """Patterns are a plain subset of regular expressions, matched against the whole text."""
-    if "(?" in pattern or re.search(r"\\[0-9A-Za-z]", re.sub(r"\\[dws]", "", pattern)):
-        return "a pattern may use classes, groups, alternation, repetition and \\d \\w \\s only"
+    """Patterns are a small subset of regular expressions, matched against the whole text.
+
+    A pattern is a sequence of characters and character classes, each with an
+    optional repetition. Groups, alternation, lookaround and back-references
+    are left out, so matching cannot take exponential time.
+    """
+    if re.search(r"\\[0-9A-Za-z]", re.sub(r"\\[dws]", "", pattern)):
+        return "a pattern may use the escapes \\d, \\w and \\s only"
     try:
         re.compile(pattern)
     except re.error as error:
         return "not a valid pattern: %s" % error.msg
+    if _has_group_or_alternation(pattern):
+        return "a pattern is characters and classes with repetition; groups and alternation are not allowed"
     return None
+
+
+def _has_group_or_alternation(pattern: str) -> bool:
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            index += 1
+        elif char == "[":
+            index += 2 if pattern[index + 1] == "^" else 1
+            index += 1 if pattern[index] == "]" else 0
+            while pattern[index] != "]":
+                index += 2 if pattern[index] == "\\" else 1
+        elif char in "()|":
+            return True
+        index += 1
+    return False
 
 
 class Declarations:

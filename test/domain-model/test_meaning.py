@@ -57,8 +57,10 @@ def test_a_rejection_cannot_take_the_name_of_a_declared_thing(findings_for):
 
 # Value types.
 
-@pytest.mark.parametrize("pattern,ok", [("[a-z]+", True), (r"\d{3}-\w+\s?", True), ("(a|b)*c", True),
-                                        ("(?=a)b", False), (r"(a)\1", False), ("[a-", False), (r"\bword", False)])
+@pytest.mark.parametrize("pattern,ok", [("[a-z]+", True), (r"\d{3}-\w+\s?", True), (r"[A-Z]{2}\.[0-9]*x?", True),
+                                        (r"[()|]+", True), (r"[^\]()]{1,3}", True), (r"[]()]", True), (r"\(\|\)", True),
+                                        ("(a|b)*c", False), ("(a+)+", False), ("a|b", False), ("(?=a)b", False),
+                                        (r"(a)\1", False), ("[a-", False), (r"\bword", False)])
 def test_patterns_are_a_plain_subset(pattern, ok):
     assert (pattern_problem(pattern) is None) is ok
 
@@ -70,7 +72,8 @@ def test_patterns_are_a_plain_subset(pattern, ok):
     ('    min: "0.00"\n', '    min: "0.001"\n', "'0.001' has more digits than the scale allows"),
     ('    max: "900.00"\n', '    max: "-1.00"\n', "max is below min; no value can meet both"),
     ('    pattern: "[a-z ]+"\n', '    pattern: "[a-z"\n', "not a valid pattern: unterminated character set"),
-    ('    pattern: "[a-z ]+"\n', '    pattern: "(?i)[a-z ]+"\n', "a pattern may use classes, groups, alternation, repetition and \\d \\w \\s only"),
+    ('    pattern: "[a-z ]+"\n', '    pattern: "(?i)[a-z ]+"\n', "a pattern is characters and classes with repetition; groups and alternation are not allowed"),
+    ('    pattern: "[a-z ]+"\n', '    pattern: "[a-z ]+\\\\b"\n', "a pattern may use the escapes \\d, \\w and \\s only"),
 ])
 def test_value_constraints(old, new, message, findings_for):
     assert findings_for(edited((old, new))) == [("value/constraint", message)]

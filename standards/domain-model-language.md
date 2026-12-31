@@ -1,0 +1,567 @@
+# Domain Model Language
+
+A small language, written in YAML, that defines a bounded context so that a program can check it: its types, aggregates,
+state machines, commands, events, read models, policies, slices and example cases. It is the language that the
+event-driven services standard ([#1878](https://github.com/combsmith/.github/pull/1878)) asks for
+([#1877](https://github.com/combsmith/.github/issues/1877)).
+Decision record: [`domain-model-language-adr.md`](../docs/initiatives/domain-model-language-adr.md).
+
+- **Version:** 1.0. Every file names the version it is written in.
+- **Schema:** [`domain-model/v1/domain-model.schema.json`](domain-model/v1/domain-model.schema.json) (JSON Schema, draft 2020-12).
+- **Validator:** [`scripts/validate-domain-model.py`](../scripts/validate-domain-model.py).
+- **Samples:** [`domain-model/examples/`](domain-model/examples/): a lending library, split into files, and a parcel locker, in one file.
+- **Status:** built and tested here. No other repo is required to run it yet.
+
+Three rules shape everything below.
+
+1. **The language is generic.** It has no word from any business. The two samples share the schema and the validator
+   and nothing else, and a test fails if a name from a sample appears in either.
+2. **Nothing is defined in prose.** Free text is allowed in `description` fields only. A description never changes a
+   result: a test removes and rewrites every one and compares the output. A rule can only be written as a typed
+   expression, so a rule given as text is a structure error.
+3. **Validation is deterministic.** The same files give the same output, byte for byte. The validator reads no clock,
+   network, locale, environment variable or random source, and uses no floating point.
+
+## Running the validator
+
+```bash
+pip install --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt
+python3 scripts/validate-domain-model.py PATH [PATH ...]      # --format json for machines
+python3 scripts/validate-domain-model.py --list-rules
+```
+
+`PATH` is one model: a single file, or a folder that holds one context document and its slice documents under
+`slices/`. In a product repo that folder is `_bmad-output/planning-artifacts/event-model/<context>/`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Every model is valid |
+| 1 | A model is invalid. Every problem is printed as `file:line:column: rule-id: message (at /path/in/file)` |
+| 2 | Usage error, or a path that cannot be read. No verdict is given |
+| 70 | A fault in the validator itself. The traceback is printed and no verdict is given |
+
+The validator never repairs a file and never skips one. Problems are sorted by file, then position. Layers run in
+order: strict YAML, then structure, then names and types, then rules, then cases. A layer runs only when the one before
+it found nothing, so fix what is reported and run it again.
+
+## Strict YAML
+
+A file is one YAML document in UTF-8. These are rejected, because parsers disagree on them or because they hide what a
+diff shows:
+
+- duplicate keys, anchors, aliases, merge keys, explicit tags, and more than one document in a file
+- null and empty values, and keys that are not strings
+- floating-point numbers: write a decimal as a quoted string, `"12.50"`
+- plain scalars that YAML 1.1 and YAML 1.2 read differently: `yes`, `no`, `on`, `off`, `y`, `n`, `0o17`, `0x1F`,
+  `1_000`, `12:30`, and unquoted dates. Quote them.
+
+Only three kinds of scalar exist: strings, the booleans `true` and `false`, and decimal integers. No key of the language
+is one of the ambiguous words; that is why a transition names its `event`, not what it happens `on`.
+
+## Documents
+
+A **context document** holds the shared definitions. Every section is optional.
+
+```yaml
+language: "1.0"
+context: lending-library        # kebab-case
+description: free text          # allowed on every definition; never checked
+enums: {}
+values: {}
+entities: {}
+aggregates: {}
+events: {}
+commands: {}
+read_models: {}
+queries: {}
+policies: {}
+externals: {}
+translations: {}
+slices: {}                      # slices may be inline, or one file each
+```
+
+A **slice document** holds one slice and names its context:
+
+```yaml
+language: "1.0"
+context: lending-library
+slice: return-copy
+type: state-change
+command: ReturnCopy
+cases: []
+```
+
+Names of types, aggregates, events, commands, read models, queries, policies, externals, translations and rejections
+are `PascalCase` and share one namespace. Fields and enum members are `snake_case`. Contexts, slices, cases,
+invariants and preconditions are `kebab-case`. A field that the schema does not define is an error.
+
+## Types
+
+| Type | Written in case data as | Notes |
+|---|---|---|
+| `bool` | `true`, `false` | |
+| `int` | `42` | Whole numbers of any size |
+| `decimal` | `"12.50"` | Exact. Never a float |
+| `text` | `"any text"` | |
+| `date` | `"2026-03-16"` | A calendar date, with no time zone |
+| `instant` | `"2026-03-16T09:00:00Z"` | A moment in UTC, to the second |
+| `id` | `loan-1` | An opaque identifier. It can only be compared for equality |
+| an enum | `overdue` | One of the declared members |
+| a value type or entity | a mapping of its fields | |
+
+A field is `{ type: T }`, with `optional: true` or `list: true` when it may be absent or holds several. There is no
+"now": a date or instant is always a field of a command, an event or an external input.
+
+```yaml
+enums:
+  CopyCondition:
+    values: [good, scuffed, damaged]
+
+values:
+  Fee:                          # a constrained scalar
+    base: decimal               # int, decimal, text, date or instant
+    scale: 2                    # decimal: at most this many decimal places (required)
+    min: "0.00"                 # int, decimal, date, instant: min, max
+    max: "500.00"
+  Isbn:
+    base: text
+    pattern: "[0-9]{13}"        # text: min_length, max_length, pattern (must match the whole text)
+  LoanPeriod:                   # a record
+    fields:
+      starts_on: { type: date }
+      due_on: { type: date }
+    invariants:
+      - name: due-date-is-after-the-start
+        rule: { lt: [{ ref: self.starts_on }, { ref: self.due_on }] }
+
+entities:
+  Renewal:                      # a record with an identity; unique within a list
+    identity: renewal_id
+    fields:
+      renewal_id: { type: id }
+      renewed_on: { type: date }
+      due_on: { type: date }
+```
+
+A pattern is a sequence of characters and character classes, each with an optional repetition, and may use `\d`,
+`\w` and `\s` (ASCII). Groups, alternation, lookaround and back-references are rejected, so matching stays fast.
+
+## Rules
+
+A rule is a mapping with exactly one key, the operator. Operands are rules too. There are no strings to parse, no
+functions, no loops and no recursion, so every rule has a type that is known before any data exists, evaluation always
+ends, and nothing a rule does can change anything. Operands of one operator must have the same type: there is no
+implicit conversion, and `to_decimal` is the only explicit one.
+
+| Operator | Form | Result |
+|---|---|---|
+| Literals | `{ bool: true }`, `{ int: 3 }`, `{ decimal: "0.25" }`, `{ text: "a" }`, `{ date: "2026-01-31" }`, `{ instant: "2026-01-31T00:00:00Z" }`, `{ enum: CopyCondition.good }` | That type |
+| `ref` | `{ ref: state.period.due_on }` | The field's type |
+| `and`, `or` | `{ and: [a, b, ...] }` | bool |
+| `not` | `{ not: a }` | bool |
+| `implies` | `{ implies: [a, b] }` | bool |
+| `eq`, `ne` | `{ eq: [a, b] }`: any scalar or enum | bool |
+| `lt`, `lte`, `gt`, `gte` | `{ lt: [a, b] }`: int, decimal, date or instant | bool |
+| `add`, `mul` | `{ add: [a, b, ...] }`: int or decimal | Same type |
+| `sub`, `neg` | `{ sub: [a, b] }`, `{ neg: a }` | Same type |
+| `to_decimal` | `{ to_decimal: an_int }` | decimal |
+| `add_days` | `{ add_days: [a_date, an_int] }` | date |
+| `days_between` | `{ days_between: [from_date, to_date] }` | int |
+| `length` | `{ length: a_text }` | int |
+| `count` | `{ count: a_list }` | int |
+| `contains` | `{ contains: [a_list, item] }` | bool |
+| `one_of` | `{ one_of: { value: a, of: [b, c] } }` | bool |
+| `all`, `any` | `{ all: { in: a_list, as: name, holds: a_bool } }` | bool |
+| `sum` | `{ sum: { in: a_list, as: name, of: a_number } }` | int or decimal |
+| `present` | `{ present: an_optional }` | bool |
+| `or_else` | `{ or_else: [an_optional, fallback] }` | The inner type |
+| `unwrap` | `{ unwrap: { of: an_optional, as: name, then: a, else: b } }` | Type of `then` and `else` |
+| `if` | `{ if: { cond: a_bool, then: a, else: b } }` | Type of `then` and `else` |
+| `match` | `{ match: { value: an_enum, cases: { member: a, ... } } }` | Type of the cases |
+| `record` | `{ record: { type: LoanPeriod, fields: { starts_on: a, due_on: b } } }` | That record type |
+
+There is no division, so decimal arithmetic is exact at any size. A `match` must name every member of its enum, and
+only members: there is no default branch. An optional value can only be used through `present`, `or_else` or `unwrap`.
+A name bound with `as` must not hide a name already in scope.
+
+What a rule may refer to depends on where it is written:
+
+| Where | In scope |
+|---|---|
+| Invariant of a value type or entity | `self` |
+| Invariant of an aggregate | `state` |
+| Transition guard, event change | `state` (before the event), `event`. A creating event has no `state` |
+| Command precondition, `emits` | `command`, `state` (before the command). A creating command has no `state` |
+| Projection | `event`; an `update` also has `row` |
+| Query `where` | `row`, `parameters` |
+| Policy | `event`; with `reads`, also `row` |
+| Translation | `external` |
+
+## Aggregates and state machines
+
+```yaml
+aggregates:
+  Loan:
+    identity: loan_id                 # a required state field of type id
+    state:
+      loan_id: { type: id }
+      stage: { type: LoanStage }
+      period: { type: LoanPeriod }
+      renewals: { type: Renewal, list: true }
+      fee_charged: { type: Fee }
+    invariants:
+      - name: at-most-two-renewals
+        rule: { lte: [{ count: { ref: state.renewals } }, { int: 2 }] }
+    lifecycle:
+      field: stage                    # a required state field of an enum type; its members are the states
+      initial: on_loan
+      terminal: [closed, written_off]
+      transitions:
+        - { from: on_loan, to: on_loan, event: LoanRenewed }
+        - from: on_loan
+          to: closed
+          event: CopyReturned
+          guard: { eq: [{ ref: event.fee }, { decimal: "0.00" }] }
+        - from: on_loan
+          to: fee_due
+          event: CopyReturned
+          guard: { gt: [{ ref: event.fee }, { decimal: "0.00" }] }
+    refusals:                         # the rejections the aggregate itself gives
+      absent: LoanNotFound            # the command needs an instance and there is none
+      present: LoanAlreadyExists      # the command creates an instance that exists
+      transition: LoanStageForbidsThis  # no transition allows the event in this state
+```
+
+- An event marked `creates: true` puts a new instance in the `initial` state. It triggers no transition.
+- Every other event must trigger at least one transition, so the states that allow it are written down. An event that
+  keeps the state is a transition from a state to itself.
+- Only a transition changes the lifecycle field. Only a creating event sets the identity.
+- Exactly one transition may fire for a state and an event. Two transitions for the same pair each need a guard.
+
+## Events and commands
+
+An event says which aggregate it belongs to, what it carries and what it changes. A change is one of `set` with `to`,
+`clear` (an optional field), `append` with `item` (a list), or `remove` with `as` and `where` (a list).
+
+```yaml
+events:
+  LoanRenewed:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }           # every event and command carries the aggregate's identity field
+      renewal: { type: Renewal }
+    changes:
+      - { append: renewals, item: { ref: event.renewal } }
+      - set: period
+        to:
+          record:
+            type: LoanPeriod
+            fields:
+              starts_on: { ref: state.period.starts_on }
+              due_on: { ref: event.renewal.due_on }
+```
+
+A command names its aggregate, its fields, its preconditions and the events it emits. Every field of an emitted event
+is given a value by a rule over the command and the state, so every event field has a source.
+
+```yaml
+commands:
+  RenewLoan:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      renewal_id: { type: id }
+      renewed_on: { type: date }
+      extra_days: { type: LoanDays }
+    requires:
+      - name: fewer-than-two-renewals-so-far
+        rule: { lt: [{ count: { ref: state.renewals } }, { int: 2 }] }
+        rejection: RenewalLimitReached
+    emits:
+      - event: LoanRenewed            # an emit may carry `when`, a bool rule
+        with:
+          loan_id: { ref: command.loan_id }
+          renewal:
+            record:
+              type: Renewal
+              fields:
+                renewal_id: { ref: command.renewal_id }
+                renewed_on: { ref: command.renewed_on }
+                due_on: { add_days: [{ ref: state.period.due_on }, { ref: command.extra_days }] }
+```
+
+**How a command is decided.** The steps are fixed, so the outcome is a function of the history and the command:
+
+1. A creating command on an instance that exists is rejected with `refusals.present`. Any other command on an
+   instance that does not exist is rejected with `refusals.absent`.
+2. Preconditions are checked in the order written. The first one that is false rejects with its `rejection`.
+3. Each `emits` entry whose `when` is true, or absent, builds its event from the command and the state before the
+   command, then applies it. If no transition allows an event, the whole command is rejected with
+   `refusals.transition` and nothing is emitted.
+4. After each event, every constraint and invariant must hold. A break here is not a rejection: it is a fault in the
+   model, reported as `case/invariant-violated`. Declare the precondition that prevents it.
+
+Names follow [`cqrs.md`](../docs/agents/cqrs.md): a command is an imperative verb and a noun (`ReturnCopy`), an event
+a noun and a past-tense verb (`CopyReturned`), a query starts with `Get`, `List`, `Search` or `Count`.
+
+## Read models, queries, policies and translations
+
+```yaml
+read_models:
+  OpenLoans:
+    key: loan_id                      # a required scalar field; the key expression gives its value
+    fields:
+      loan_id: { type: id }
+      due_on: { type: date }
+      is_overdue: { type: bool }
+    projections:
+      - event: CopyLent
+        action: insert                # sets every required field; the row must be new
+        key: { ref: event.loan_id }
+        set:
+          due_on: { ref: event.period.due_on }
+          is_overdue: { bool: false }
+      - event: LoanMarkedOverdue
+        action: update                # the row must exist; may read `row`
+        key: { ref: event.loan_id }
+        set:
+          is_overdue: { bool: true }
+      - { event: CopyReturned, action: delete, key: { ref: event.loan_id } }
+
+queries:
+  CountOverdueLoans:
+    read_model: OpenLoans
+    where: { ref: row.is_overdue }
+
+policies:
+  SuspendBorrowerOfWrittenOffLoan:    # event -> read model -> command
+    event: LoanWrittenOff
+    reads: { read_model: LoanBorrowers, key: { ref: event.loan_id } }   # optional; no row, no command
+    issues: SuspendMembership         # `when`, a bool rule, is optional
+    with:
+      member_id: { ref: row.member_id }
+      suspended_on: { ref: event.written_off_on }
+
+externals:
+  DropBoxScan:                        # input from outside the context
+    fields:
+      loan_id: { type: id }
+      scanned_on: { type: date }
+      looks_damaged: { type: bool }
+
+translations:
+  RecordDropBoxReturn:
+    from: DropBoxScan
+    issues: ReturnCopy
+    with:
+      loan_id: { ref: external.loan_id }
+      returned_on: { ref: external.scanned_on }
+      condition:
+        if:
+          cond: { ref: external.looks_damaged }
+          then: { enum: CopyCondition.damaged }
+          else: { enum: CopyCondition.good }
+```
+
+Every field has a source: a state field is set by an event, an event field by the command that emits it, a read model
+field by a projection, and a command field by the person who issues it, a policy or a translation. An event that no
+command emits is an error.
+
+## Slices and cases
+
+A slice is one story. Its cases are examples that the validator runs against the rules above. A case never defines a
+rule: it states an outcome, and it fails when the rules give a different one.
+
+| Slice `type` | Names | A case has | `then` |
+|---|---|---|---|
+| `state-change` | `command` | `given` events (optional), `when` the command's fields | `rejected: Name`, or `events` and optionally the whole `state` |
+| `state-view` | `read_model` | `given` events | `rows`, all of them |
+| `automation` | `policy` | `given` events (optional), `when` one event | `commands`, possibly empty |
+| `translation` | `translation` | `when` the external input's fields | `commands` |
+
+```yaml
+language: "1.0"
+context: lending-library
+slice: mark-loan-overdue
+type: state-change
+description: The date is an input. Nothing here reads a clock.
+command: MarkLoanOverdue
+cases:
+  - name: a-loan-is-overdue-the-day-after-it-was-due
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, as_of: "2026-03-17" }
+    then:
+      events:
+        - event: LoanMarkedOverdue
+          with: { loan_id: loan-1, as_of: "2026-03-17" }
+  - name: a-loan-is-not-overdue-on-its-due-date
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, as_of: "2026-03-16" }
+    then:
+      rejected: LoanNotYetDue
+```
+
+- Case data is checked against the declared types, constraints and invariants. Use invented values, never personal
+  data or secrets.
+- The `given` events must be a history the rules allow, for every aggregate instance they mention.
+- Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case
+  and a case for each rejection its command declares.
+
+## What is checked
+
+Each row is a rule id and what must hold. `--list-rules` prints the same list, and each rule has a valid and an invalid
+fixture under [`test/domain-model/fixtures/rules/`](../test/domain-model/fixtures/rules/).
+
+### Strict YAML
+
+| Rule | What must hold |
+|---|---|
+| `yaml/syntax` | The file is well-formed YAML. |
+| `yaml/multiple-documents` | A file holds exactly one YAML document. |
+| `yaml/duplicate-key` | A mapping does not repeat a key. |
+| `yaml/anchor` | Anchors are not used. |
+| `yaml/alias` | Aliases are not used. |
+| `yaml/merge-key` | Merge keys are not used. |
+| `yaml/tag` | Explicit tags are not used. |
+| `yaml/non-string-key` | Mapping keys are strings. |
+| `yaml/null` | Null and empty values are not used. |
+| `yaml/float` | Floating-point numbers are not used; a decimal is a quoted string. |
+| `yaml/ambiguous-scalar` | A plain scalar that YAML versions read differently is quoted. |
+
+### Structure (JSON Schema)
+
+| Rule | What must hold |
+|---|---|
+| `language/unsupported` | The file names a language version this validator supports. |
+| `schema/unknown-field` | No field is present that the schema does not define. |
+| `schema/missing-field` | Every required field is present. |
+| `schema/type` | A value has the kind the schema asks for. |
+| `schema/value` | A value has an allowed form. |
+| `schema/name` | A declared name has the form its kind requires. |
+
+### Meaning: names and types
+
+| Rule | What must hold |
+|---|---|
+| `model/context-count` | A model directory holds exactly one context document. |
+| `model/slice-context` | A slice document names the context it belongs to. |
+| `name/duplicate` | A name is declared once. |
+| `name/command-form` | A command is named as an imperative verb and a noun. |
+| `name/event-form` | An event is named as a noun and a past-tense verb. |
+| `name/query-form` | A query name starts with Get, List, Search or Count. |
+| `ref/unresolved` | A reference names something that is declared. |
+| `type/recursive` | A record type does not contain itself. |
+| `value/shape` | A value type is a constrained scalar or a record, not both. |
+| `value/constraint` | A constraint fits its base type and can be met. |
+| `entity/identity` | An entity names a required id field as its identity. |
+
+### Meaning: rules
+
+| Rule | What must hold |
+|---|---|
+| `expr/unknown-root` | A rule refers only to the data in scope where it is written. |
+| `expr/unknown-field` | A rule refers only to fields that exist. |
+| `expr/shadowed-name` | A bound name does not hide a name already in scope. |
+| `expr/literal` | A literal is a real value of its type. |
+| `expr/type` | The operands and the result of a rule have the required types. |
+| `expr/assignment` | A value given to a field has the field's type. |
+| `enum/unknown-member` | An enum member that is used is declared. |
+| `enum/non-exhaustive` | A match on an enum covers every member. |
+
+### Meaning: aggregates and state machines
+
+| Rule | What must hold |
+|---|---|
+| `aggregate/identity` | An aggregate names a required id state field as its identity. |
+| `aggregate/identity-missing` | Its commands and events carry the aggregate's identity field. |
+| `aggregate/no-creating-event` | An aggregate has an event that creates it. |
+| `machine/field` | The lifecycle field is a required state field of an enum type. |
+| `machine/unreachable-state` | Every state can be reached from the initial state. |
+| `machine/dead-end` | A state with no way out is declared terminal. |
+| `machine/terminal-transition` | No transition leaves a terminal state. |
+| `machine/ambiguous-transition` | At most one transition can fire for a state and an event. |
+| `machine/untriggered-event` | Every event that does not create the aggregate triggers a transition. |
+| `machine/creating-trigger` | An event that creates the aggregate does not trigger a transition. |
+| `machine/foreign-trigger` | A transition is triggered by an event of its own aggregate. |
+| `event/creation-incomplete` | A creating event sets every required state field. |
+| `event/sets-lifecycle-field` | Only transitions change the lifecycle field. |
+| `event/changes-identity` | Only a creating event sets the identity field. |
+| `event/duplicate-change` | An event changes a state field at most once. |
+| `event/change-target` | A change fits its target: append and remove need a list, clear an optional. |
+| `command/creation-order` | A creating event is emitted first and always. |
+| `command/foreign-event` | A command emits only events of its own aggregate. |
+
+### Meaning: sources, read models and slices
+
+| Rule | What must hold |
+|---|---|
+| `source/missing-field` | A mapping gives a value to every required field of its target. |
+| `source/unknown-field` | A mapping names only fields of its target. |
+| `source/unsourced-field` | Every state and read model field is set by some event. |
+| `source/unsourced-event` | Every event is emitted by some command. |
+| `read-model/key` | A read model names a required scalar field as its key. |
+| `projection/sets-key` | A projection does not set the key field; the key expression does. |
+| `slice/unsliced-element` | Every command, read model, policy and translation has a slice. |
+| `slice/duplicate-element` | An element has one slice. |
+| `slice/missing-accepted-case` | A state change slice has a case that is accepted. |
+| `slice/rejection-not-covered` | Every rejection a command declares has a case. |
+
+### Meaning: cases, run against the rules
+
+| Rule | What must hold |
+|---|---|
+| `case/duplicate-name` | Case names are unique in a slice. |
+| `case/data` | Case data fits the declared types and constraints. |
+| `case/unknown-rejection` | A case expects only a rejection its command can give. |
+| `case/foreign-event` | A state change case is given only events of the command's aggregate. |
+| `case/given-not-possible` | The given events are a history the rules allow. |
+| `case/ambiguous-transition` | Exactly one transition fires for each event in a case. |
+| `case/invariant-violated` | No step of a case breaks an invariant or a constraint. |
+| `case/projection-conflict` | A projection inserts only new rows and updates or deletes existing ones. |
+| `case/evaluation-error` | Every rule in a case evaluates to a value. |
+| `case/then-mismatch` | The outcome a case expects is the outcome the rules give. |
+
+## What is not checked
+
+The validator proves what the table above says and no more.
+
+- **Invariants hold on the cases, not on every reachable state.** There is no model checking. A command that can
+  break an invariant from a state no case reaches is not found.
+- **Guards are compared, not solved.** Two transitions for one state and event are rejected when one has no guard or
+  both have the same guard. Guards that differ but overlap are found only when a case makes both true.
+- **Cases cover what you write.** The validator asks for one accepted case and one case for each declared rejection.
+  It does not ask for a case on every transition, branch, bound or policy outcome.
+- **Names are checked by shape.** It knows past forms by their ending and a fixed word list. It cannot tell that a
+  word is a verb, so `OrderShipment` passes as a command whatever it means.
+- **Queries are type-checked, not run.** No case evaluates a `where`.
+- **One step at a time.** A policy is checked from event to command. Chains across aggregates, ordering between
+  instances, timing and delivery are not modelled.
+- **One context.** A model cannot refer to another context.
+- **No runtime concerns.** The event envelope (`event_id`, `correlation_id` and the rest in `cqrs.md`), storage,
+  versions of stored events and idempotency are outside the language.
+- **Patterns** are matched by Python's `re` on the subset above. Another engine may differ on an edge case.
+- **Numbers have no size limit.** Overflow in the language a service is written in is not modelled.
+
+## Versions
+
+- `language` is `major.minor`. The validator accepts the versions it knows and rejects every other one.
+- A minor version only adds: a model that was valid stays valid and means the same.
+- Anything else is a new major version, with its own schema folder (`domain-model/v2/`), and follows
+  [breaking changes](../docs/agents/breaking-changes.md). Tightening a check counts as breaking.
+- Rule ids are part of the contract. An id is never reused for a different check.
+- The schema, the validator and this document are released together with the other standards
+  ([standards versioning](standards-versioning.md)). Other repos use them at a pinned release and keep no edited copy.
+
+The language generates no code, and names no cloud, database or framework.

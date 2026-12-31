@@ -1,0 +1,85 @@
+# Tests for the domain model language: its JSON Schema, its validator and its
+# sample domains (standards/domain-model-language.md, #1877).
+#
+# Triggered on any PR (and main push) that touches:
+#   - scripts/domain_model/**, scripts/validate-domain-model.py
+#   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt
+#   - standards/domain-model/** (schema and sample domains)
+#   - test/domain-model/** (tests and rule fixtures)
+#   - .github/workflows/domain-model-tests.yml
+#
+# Gates:
+#   1. samples   - both sample domains validate with the command-line script
+#   2. rule list - every rule id the validator can report is printed
+#   3. pytest    - a valid and an invalid fixture for each rule, the rule
+#                  language, strict YAML, determinism, and the checks that the
+#                  schema and validator hold no sample vocabulary and that
+#                  description text never changes a result
+#
+# This workflow tests the language itself. It is not a required check on any
+# other repository, and it validates no model outside this one.
+
+name: Domain Model Language Tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/domain_model/**'
+      - 'scripts/validate-domain-model.py'
+      - 'scripts/domain-model-requirements.txt'
+      - 'scripts/pytest-requirements.txt'
+      - 'standards/domain-model/**'
+      - 'test/domain-model/**'
+      - '.github/workflows/domain-model-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/domain_model/**'
+      - 'scripts/validate-domain-model.py'
+      - 'scripts/domain-model-requirements.txt'
+      - 'scripts/pytest-requirements.txt'
+      - 'standards/domain-model/**'
+      - 'test/domain-model/**'
+      - '.github/workflows/domain-model-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: domain-model-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Schema, validator and samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install jsonschema and PyYAML
+        run: 'pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt'
+
+      - name: Install pytest
+        run: 'pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/pytest-requirements.txt'
+
+      - name: Validate the sample domains
+        run: |
+          set -euo pipefail
+          python3 scripts/validate-domain-model.py \
+            standards/domain-model/examples/lending-library \
+            standards/domain-model/examples/parcel-locker/context.yaml
+
+      - name: List the rules
+        run: python3 scripts/validate-domain-model.py --list-rules
+
+      - name: Run the tests
+        run: |
+          set -euo pipefail
+          python3 -m pytest test/domain-model -q \
+            --cov=scripts/domain_model --cov-report=term-missing --cov-fail-under=95

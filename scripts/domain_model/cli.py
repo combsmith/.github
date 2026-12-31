@@ -46,9 +46,9 @@ def read_text(path: str) -> str:
         with open(path, "rb") as handle:
             return handle.read().decode("utf-8")
     except OSError as error:
-        raise ReadError("%s: cannot be read: %s" % (_posix(path), error.strerror))
+        raise ReadError("%s: cannot be read: %s" % (_posix(path), error.strerror)) from None
     except UnicodeDecodeError:
-        raise ReadError("%s: is not UTF-8 text" % _posix(path))
+        raise ReadError("%s: is not UTF-8 text" % _posix(path)) from None
 
 
 def _assemble(documents: List[Tuple[str, dict]], target: str, report: Report) -> Optional[Model]:

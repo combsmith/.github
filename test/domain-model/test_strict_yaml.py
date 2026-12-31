@@ -84,3 +84,11 @@ def test_every_problem_in_a_file_is_reported_with_its_position():
 def test_nothing_is_repaired():
     assert load("a: yes\n")[0] is None
     assert load("a: 1\na: 2\n")[0] is None
+
+
+def test_nesting_has_a_bound():
+    deep = "a: " + "[" * 70 + "x" + "]" * 70 + "\n"
+    data, findings = load(deep)
+    assert data is None and [f.rule for f in findings] == ["yaml/syntax"]
+    assert "nesting is deeper than 64 levels" in findings[0].message
+    assert load("a: " + "[" * 60 + "x" + "]" * 60 + "\n")[1] == []

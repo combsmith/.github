@@ -45,6 +45,9 @@ _SHORT_BOOLEANS = ("y", "Y", "n", "N")
 _STR_TAG = "tag:yaml.org,2002:str"
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
+# Far deeper than any model needs; a bound keeps every later step bounded too.
+MAX_DEPTH = 64
+
 _INVALID = object()
 
 
@@ -99,6 +102,9 @@ class _Reader:
             event = next(self._events)
 
     def _node(self, event, path: Path):
+        if len(path) > MAX_DEPTH:
+            self._problem(event, "yaml/syntax", "nesting is deeper than %d levels" % MAX_DEPTH, path)
+            return self._skip(event)
         if isinstance(event, AliasEvent):
             self._problem(event, "yaml/alias", "alias '*%s' is not allowed" % event.anchor, path)
             return _INVALID

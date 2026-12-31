@@ -15,11 +15,6 @@ from .model import (BOOL, DATE, DECIMAL, INSTANT, INT, NUMERIC, ORDERED, TEXT, F
 from .values import Dec, parse_date, parse_instant
 
 Scope = Dict[str, Union[Fields, Type]]
-_COMPARE = {
-    "eq": lambda a, b: a == b, "ne": lambda a, b: a != b,
-    "lt": lambda a, b: a < b, "lte": lambda a, b: a <= b,
-    "gt": lambda a, b: a > b, "gte": lambda a, b: a >= b,
-}
 
 
 class EvalError(Exception):
@@ -426,15 +421,29 @@ class Evaluator:
     def _op_not(self, arg, env):
         return not self.value(arg, env)
 
-    def _compare(name):  # noqa: N805 - builds the six comparison methods
-        def method(self, arg, env):
-            left, right = self._values(arg, env)
-            return _COMPARE[name](left, right)
-        return method
+    def _op_eq(self, arg, env):
+        left, right = self._values(arg, env)
+        return left == right
 
-    _op_eq, _op_ne = _compare("eq"), _compare("ne")
-    _op_lt, _op_lte = _compare("lt"), _compare("lte")
-    _op_gt, _op_gte = _compare("gt"), _compare("gte")
+    def _op_ne(self, arg, env):
+        left, right = self._values(arg, env)
+        return left != right
+
+    def _op_lt(self, arg, env):
+        left, right = self._values(arg, env)
+        return left < right
+
+    def _op_lte(self, arg, env):
+        left, right = self._values(arg, env)
+        return left <= right
+
+    def _op_gt(self, arg, env):
+        left, right = self._values(arg, env)
+        return left > right
+
+    def _op_gte(self, arg, env):
+        left, right = self._values(arg, env)
+        return left >= right
 
     def _op_add(self, arg, env):
         values = self._values(arg, env)
@@ -465,7 +474,7 @@ class Evaluator:
         try:
             return date + datetime.timedelta(days=days)
         except OverflowError:
-            raise EvalError("add_days leaves the range of dates (%s plus %d days)" % (date.isoformat(), days))
+            raise EvalError("add_days leaves the range of dates (%s plus %d days)" % (date.isoformat(), days)) from None
 
     def _op_days_between(self, arg, env):
         start, end = self._values(arg, env)

@@ -241,7 +241,7 @@ class Engine:
             try:
                 streams[(aggregate, identity)] = self.apply(aggregate, streams.get((aggregate, identity)), event, data)
             except Refused as refused:
-                raise Problem("case/given-not-possible", "the given events are not a possible history: %s" % refused)
+                raise Problem("case/given-not-possible", "the given events are not a possible history: %s" % refused) from None
         return streams
 
     # Commands.

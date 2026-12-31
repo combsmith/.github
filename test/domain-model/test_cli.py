@@ -125,3 +125,27 @@ def test_the_validator_never_writes_to_the_model(run_cli, tmp_path):
     run_cli("model.yaml", cwd=tmp_path)
     assert (tmp_path / "model.yaml").read_bytes() == source
     assert [p.name for p in tmp_path.iterdir()] == ["model.yaml"]
+
+
+def test_a_fault_in_the_validator_is_never_reported_as_a_verdict(tmp_path):
+    """Exit 1 means "invalid". A crash must not look like that."""
+    broken = tmp_path / "scripts"
+    (broken / "domain_model").mkdir(parents=True)
+    (broken / "validate-domain-model.py").write_text(VALIDATOR.read_text())
+    (broken / "domain_model" / "__init__.py").write_text("")
+    (broken / "domain_model" / "cli.py").write_text("def main():\n    raise RuntimeError('boom')\n")
+    done = subprocess.run([sys.executable, str(broken / "validate-domain-model.py"), "x.yaml"],
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 70 and done.stdout == ""
+    assert "RuntimeError: boom" in done.stderr and "not a verdict on the model" in done.stderr
+
+
+def test_missing_dependencies_are_a_usage_error(tmp_path):
+    broken = tmp_path / "scripts"
+    (broken / "domain_model").mkdir(parents=True)
+    (broken / "validate-domain-model.py").write_text(VALIDATOR.read_text())
+    (broken / "domain_model" / "__init__.py").write_text("")
+    (broken / "domain_model" / "cli.py").write_text("import a_module_that_is_not_installed\n")
+    done = subprocess.run([sys.executable, str(broken / "validate-domain-model.py"), "x.yaml"],
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 2 and "pip install -r scripts/domain-model-requirements.txt" in done.stderr
