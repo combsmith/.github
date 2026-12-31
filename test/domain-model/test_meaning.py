@@ -318,6 +318,8 @@ def test_other_instances_in_given_do_not_affect_the_command(findings_for):
     ('note: { note_id: n-1, body: "tray two" } }\n        then:', 'note: "tray two" }\n        then:', "a Note is written as a mapping of its fields"),
     ('note: { note_id: n-1, body: "tray two" } }\n        then:', 'note: { note_id: n-1 } }\n        then:', "Note needs the field 'body'"),
     ("            closed_on: \"2026-02-04\"\n  ticket-list:", "            closed_on: \"2026-02-04\"\n            notes: none\n  ticket-list:", "a list is needed here"),
+    ("            closed_on: \"2026-02-04\"\n  ticket-list:", "            closed_on: \"2026-02-04\"\n            notes: [{ note_id: n-1, body: \"one\" }, none]\n  ticket-list:", "a Note is written as a mapping of its fields"),
+    ("            closed_on: \"2026-02-04\"\n  ticket-list:", "            closed_on: \"2026-02-04\"\n            notes: [{ note_id: n-1, body: \"one\" }, { note_id: n-1, body: \"two\" }]\n  ticket-list:", "two Note entities have the identity 'n-1'"),
     ("            - { ticket_id: t-1, label: \"printer jam\", is_closed: true }\n", "            - { ticket_id: t-1, label: \"printer jam\", is_closed: true }\n" * 2, "two expected rows have the same key"),
     ("            - { ticket_id: t-1, label: \"printer jam\", is_closed: true }\n", "            - { ticket_id: t-1, label: \"printer jam\", is_closed: 1 }\n", "1 is not a value of type bool"),
 ])
