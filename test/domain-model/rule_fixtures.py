@@ -169,6 +169,12 @@ rule("machine/creating-trigger", [add_trans("        - { from: open, to: open, e
 rule("machine/foreign-trigger", EXTRA + [add_trans("        - { from: open, to: open, event: QueueCreated }\n")], valid=EXTRA)
 rule("event/creation-incomplete", [("      - { set: urgency, to: { ref: event.urgency } }\n", "")])
 rule("event/sets-lifecycle-field", [(CLOSED_CHANGE, CLOSED_CHANGE + "      - { set: phase, to: { enum: Phase.shut } }\n")])
+rule("event/creation-identity", [
+    ("      ticket_id: { type: id }\n      label: { type: Label }\n      price: { type: Price }\n      urgency: { type: Urgency }\n    changes:", "      ticket_id: { type: id }\n      other_id: { type: id }\n      label: { type: Label }\n      price: { type: Price }\n      urgency: { type: Urgency }\n    changes:"),
+    ("      - { set: ticket_id, to: { ref: event.ticket_id } }\n      - { set: label,", "      - { set: ticket_id, to: { ref: event.other_id } }\n      - { set: label,"),
+    ("      ticket_id: { type: id }\n      label: { type: Label }\n      price: { type: Price }\n      urgency: { type: Urgency }\n    emits:", "      ticket_id: { type: id }\n      other_id: { type: id }\n      label: { type: Label }\n      price: { type: Price }\n      urgency: { type: Urgency }\n    emits:"),
+    ("          ticket_id: { ref: command.ticket_id }\n          label: { ref: command.label }", "          ticket_id: { ref: command.ticket_id }\n          other_id: { ref: command.other_id }\n          label: { ref: command.label }"),
+])
 rule("event/changes-identity", [(CLOSED_CHANGE, CLOSED_CHANGE + "      - { set: ticket_id, to: { ref: event.ticket_id } }\n")])
 rule("event/duplicate-change", [(CLOSED_CHANGE, CLOSED_CHANGE + CLOSED_CHANGE)])
 APPEND = "      - { append: notes, item: { ref: event.note } }\n"

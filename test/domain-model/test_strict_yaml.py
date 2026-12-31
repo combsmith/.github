@@ -24,7 +24,7 @@ def test_plain_data_is_read_as_written():
 
 
 @pytest.mark.parametrize("scalar", [
-    "yes", "Yes", "NO", "no", "on", "Off", "y", "N", "True", "FALSE", "+1", "0x1F", "017", "0o17", "1_000",
+    "yes", "Yes", "NO", "no", "on", "Off", "y", "N", "True", "FALSE", "+1", "0x1F", "017", "0o17", "08", "-09", "007", "1_000",
     "12:30:00", "2026-01-01", "2026-01-01T10:00:00Z", "=",
 ])
 def test_a_plain_scalar_that_parsers_disagree_on_is_reported(scalar):

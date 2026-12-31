@@ -39,7 +39,7 @@ _FLOAT = re.compile(
 )
 _NULLS = ("", "~", "null", "Null", "NULL")
 # Forms that YAML 1.2 reads as a number and YAML 1.1 as a string.
-_YAML12_ONLY_NUMBER = re.compile(r"^0o[0-7]+$")
+_YAML12_ONLY_NUMBER = re.compile(r"^0o[0-7]+$|^[-+]?0[0-9]+$")
 # YAML 1.1 booleans that some 1.1 parsers resolve and others do not.
 _SHORT_BOOLEANS = ("y", "Y", "n", "N")
 _STR_TAG = "tag:yaml.org,2002:str"

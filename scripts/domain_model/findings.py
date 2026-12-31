@@ -67,6 +67,7 @@ RULES: Dict[str, str] = {
     "event/creation-incomplete": "A creating event sets every required state field.",
     "event/sets-lifecycle-field": "Only transitions change the lifecycle field.",
     "event/changes-identity": "Only a creating event sets the identity field.",
+    "event/creation-identity": "A creating event sets the identity from its own identity field.",
     "event/duplicate-change": "An event changes a state field at most once.",
     "event/change-target": "A change fits its target: append and remove need a list, clear an optional.",
     "command/creation-order": "A creating event is emitted first and always.",

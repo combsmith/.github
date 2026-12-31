@@ -54,7 +54,7 @@ diff shows:
 - duplicate keys, anchors, aliases, merge keys, explicit tags, and more than one document in a file
 - null and empty values, and keys that are not strings
 - floating-point numbers: write a decimal as a quoted string, `"12.50"`
-- plain scalars that YAML 1.1 and YAML 1.2 read differently: `yes`, `no`, `on`, `off`, `y`, `n`, `0o17`, `0x1F`,
+- plain scalars that YAML 1.1 and YAML 1.2 read differently: `yes`, `no`, `on`, `off`, `y`, `n`, `0o17`, `08`, `0x1F`,
   `1_000`, `12:30`, and unquoted dates. Quote them.
 
 Only three kinds of scalar exist: strings, the booleans `true` and `false`, and decimal integers. No key of the language
@@ -504,6 +504,7 @@ base model.
 | `event/creation-incomplete` | A creating event sets every required state field. |
 | `event/sets-lifecycle-field` | Only transitions change the lifecycle field. |
 | `event/changes-identity` | Only a creating event sets the identity field. |
+| `event/creation-identity` | A creating event sets the identity from its own identity field. |
 | `event/duplicate-change` | An event changes a state field at most once. |
 | `event/change-target` | A change fits its target: append and remove need a list, clear an optional. |
 | `command/creation-order` | A creating event is emitted first and always. |

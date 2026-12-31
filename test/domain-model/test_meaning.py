@@ -81,6 +81,13 @@ def test_what_is_wrong_with_a_pattern_is_said(pattern, message):
     assert pattern_problem(pattern) == message
 
 
+def test_a_huge_repetition_is_a_pattern_like_any_other():
+    from domain_model import patterns
+    assert pattern_problem("a{4294967296}") is None
+    assert patterns.matches(patterns.parse("a{4294967296}"), "aaa") is False
+    assert patterns.matches(patterns.parse("a{2,4294967296}"), "aaa") is True
+
+
 @pytest.mark.parametrize("pattern,text,ok", [
     ("", "", True), ("", "a", False), ("abc", "abc", True), ("abc", "abcd", False), ("abc", "ab", False),
     ("a*", "", True), ("a*", "aaaa", True), ("a+", "", False), ("a?b", "b", True), ("a?b", "aab", False),

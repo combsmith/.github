@@ -384,6 +384,9 @@ class Rules:
                 continue
             if target == identity and not creates:
                 self.report.add(change_src.at(kind), "event/changes-identity", "'%s' is the identity; it is set once, at creation" % target)
+            if target == identity and creates and change.get("to") != {"ref": "event.%s" % identity}:
+                self.report.add(change_src.at(kind), "event/creation-identity",
+                                "'%s' is the identity; a creating event sets it from its own: { ref: event.%s }" % (target, identity))
             if target in targets:
                 self.report.add(change_src.at(kind), "event/duplicate-change", "'%s' is already changed by this event" % target)
             targets.append(target)
