@@ -421,8 +421,9 @@ cases:
 
 ## What is checked
 
-Each row is a rule id and what must hold. `--list-rules` prints the same list, and each rule has a valid and an invalid
-fixture under [`test/domain-model/fixtures/rules/`](../test/domain-model/fixtures/rules/).
+Each row is a rule id and what must hold. `--list-rules` prints the same list. Each rule has a valid and an invalid
+fixture, defined in [`test/domain-model/rule_fixtures.py`](../test/domain-model/rule_fixtures.py) as a small edit to one
+base model.
 
 ### Strict YAML
 

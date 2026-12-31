@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 
-from conftest import EXAMPLES, FIXTURES, VALIDATOR
+from conftest import EXAMPLES, VALIDATOR
 from domain_model.findings import RULES
 
 VALID = "rules/yaml/syntax/valid.yaml"
@@ -81,8 +81,8 @@ def test_a_slice_document_alone_is_not_a_model(run_cli):
     assert code == 1 and "model/context-count" in out and "holds 0 context documents" in out
 
 
-def test_a_slice_in_two_files_is_a_duplicate(run_cli, tmp_path):
-    source = FIXTURES / "rules" / "model" / "slice-context" / "valid"
+def test_a_slice_in_two_files_is_a_duplicate(run_cli, tmp_path, fixtures):
+    source = fixtures / "rules" / "model" / "slice-context" / "valid"
     (tmp_path / "slices").mkdir()
     (tmp_path / "context.yaml").write_text((source / "context.yaml").read_text())
     for name in ("a.yaml", "b.yml"):
@@ -119,8 +119,8 @@ def test_the_script_runs_as_a_program():
     assert (done.returncode, done.stdout, done.stderr) == (0, "valid: cases run: 7\n", "")
 
 
-def test_the_validator_never_writes_to_the_model(run_cli, tmp_path):
-    source = (FIXTURES / INVALID).read_bytes()
+def test_the_validator_never_writes_to_the_model(run_cli, tmp_path, fixtures):
+    source = (fixtures / INVALID).read_bytes()
     (tmp_path / "model.yaml").write_bytes(source)
     run_cli("model.yaml", cwd=tmp_path)
     assert (tmp_path / "model.yaml").read_bytes() == source

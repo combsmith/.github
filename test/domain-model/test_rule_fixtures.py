@@ -1,16 +1,18 @@
 """Every rule has a fixture that passes and one that fails with that rule.
 
-fixtures/rules/<rule id>/ holds valid.yaml and invalid.yaml (or the folders
-valid/ and invalid/ for rules about several files) and expected.txt, the exact
-output for the invalid one.
+rule_fixtures.py defines them: the base model, fixtures/base.yaml, with a small
+edit for each rule. fixtures/expected/<rule id>.txt is the exact output for the
+invalid one.
 """
+
+import json
+from pathlib import Path
 
 import pytest
 
-from conftest import FIXTURES
+import rule_fixtures
 from domain_model.findings import RULES
 
-RULE_DIR = FIXTURES / "rules"
 # Invalid fixtures that cannot break their rule without breaking another one.
 COMPANIONS = {
     "aggregate/no-creating-event": {"machine/untriggered-event", "event/changes-identity"},
@@ -22,10 +24,7 @@ COMPANIONS = {
 }
 
 
-def _target(rule, kind):
-    folder = RULE_DIR / rule
-    path = folder / (kind + ".yaml")
-    return (path if path.exists() else folder / kind).relative_to(FIXTURES).as_posix()
+_target = rule_fixtures.target
 
 
 def _rules_in(output):
@@ -33,8 +32,9 @@ def _rules_in(output):
 
 
 def test_every_rule_has_fixtures_and_every_fixture_has_a_rule():
-    on_disk = {p.parent.relative_to(RULE_DIR).as_posix() for p in RULE_DIR.rglob("expected.txt")}
-    assert on_disk == set(RULES)
+    expected = Path(rule_fixtures.EXPECTED)
+    assert set(rule_fixtures.names()) == set(RULES)
+    assert {p.relative_to(expected).with_suffix("").as_posix() for p in expected.rglob("*.txt")} == set(RULES)
 
 
 @pytest.mark.parametrize("rule", sorted(RULES))
@@ -48,7 +48,7 @@ def test_valid_fixture_passes(rule, run_cli):
 def test_invalid_fixture_fails_with_its_rule(rule, run_cli):
     code, out, err = run_cli(_target(rule, "invalid"))
     assert (code, err) == (1, "")
-    assert out == (RULE_DIR / rule / "expected.txt").read_text(encoding="utf-8")
+    assert out == Path(rule_fixtures.expected_path(rule)).read_text(encoding="utf-8")
     assert _rules_in(out) - {rule} == COMPANIONS.get(rule, set())
     assert rule in _rules_in(out)
 
@@ -56,8 +56,6 @@ def test_invalid_fixture_fails_with_its_rule(rule, run_cli):
 @pytest.mark.parametrize("rule", sorted(RULES))
 def test_every_finding_has_a_file_a_position_and_a_rule_id(rule, run_cli):
     code, out, _ = run_cli("--format", "json", _target(rule, "invalid"))
-    import json
-
     payload = json.loads(out)
     assert code == 1 and payload["valid"] is False and payload["findings"]
     for finding in payload["findings"]:

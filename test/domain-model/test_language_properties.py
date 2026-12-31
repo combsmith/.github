@@ -9,7 +9,8 @@ import sys
 
 import pytest
 
-from conftest import EXAMPLES, FIXTURES, SCHEMA, SCRIPTS, VALIDATOR
+import rule_fixtures
+from conftest import EXAMPLES, SCHEMA, SCRIPTS, VALIDATOR
 from domain_model import strict_yaml
 from domain_model.cli import check_documents, model_files
 from domain_model.findings import RULES, Report
@@ -17,7 +18,7 @@ from domain_model.model import BUILTINS
 
 SAMPLES = ["lending-library", "parcel-locker/context.yaml"]
 SOURCES = sorted((SCRIPTS / "domain_model").glob("*.py")) + [VALIDATOR, SCHEMA]
-INVALID = sorted(p.relative_to(FIXTURES).as_posix() for p in (FIXTURES / "rules").rglob("invalid*") if "/invalid/" not in p.as_posix())
+INVALID = [rule_fixtures.target(name, "invalid") for name in rule_fixtures.names()]
 # The only places a string is not a name, a typed literal or a reference.
 FREE_TEXT_KEYS = {
     "description": "context for people; never read by a check",
@@ -124,9 +125,9 @@ def _count_descriptions(node):
 
 
 @pytest.mark.parametrize("change", [_strip_descriptions, _rewrite_descriptions])
-@pytest.mark.parametrize("target", [str(EXAMPLES / s) for s in SAMPLES] + [str(FIXTURES / p) for p in INVALID])
-def test_descriptions_never_change_the_result(target, change):
-    documents, report = load(target)
+@pytest.mark.parametrize("target", [str(EXAMPLES / s) for s in SAMPLES] + INVALID)
+def test_descriptions_never_change_the_result(target, change, fixtures):
+    documents, report = load(fixtures / target)
     if len(report):
         pytest.skip("not well-formed YAML; there is no data to change")
     changed = [(file, change(copy.deepcopy(data))) for file, data in documents]
@@ -215,23 +216,23 @@ def test_every_object_in_the_schema_rejects_unknown_fields():
 
 # Deterministic: same input, same bytes, whatever the process environment.
 
-def _run(args, **env):
+def _run(args, cwd, **env):
     environment = dict(os.environ, **env)
-    done = subprocess.run([sys.executable, str(VALIDATOR)] + args, cwd=FIXTURES, env=environment,
+    done = subprocess.run([sys.executable, str(VALIDATOR)] + args, cwd=cwd, env=environment,
                           capture_output=True, check=False)
     return done.returncode, done.stdout, done.stderr
 
 
-def test_output_is_byte_identical_across_hash_seeds_locales_and_time_zones():
+def test_output_is_byte_identical_across_hash_seeds_locales_and_time_zones(fixtures):
     args = ["--format", "json"] + INVALID + [str(EXAMPLES / s) for s in SAMPLES]
-    first = _run(args, PYTHONHASHSEED="0", LC_ALL="C", TZ="UTC")
-    second = _run(args, PYTHONHASHSEED="4242", LC_ALL="tr_TR.UTF-8", LANG="tr_TR.UTF-8", TZ="Pacific/Kiritimati")
+    first = _run(args, fixtures, PYTHONHASHSEED="0", LC_ALL="C", TZ="UTC")
+    second = _run(args, fixtures, PYTHONHASHSEED="4242", LC_ALL="tr_TR.UTF-8", LANG="tr_TR.UTF-8", TZ="Pacific/Kiritimati")
     assert first == second
     assert first[0] == 1 and len(json.loads(first[1])["findings"]) > len(RULES)
 
 
-def test_findings_are_sorted_by_file_then_position():
-    _, out, _ = _run(["--format", "json"] + list(reversed(INVALID)))
+def test_findings_are_sorted_by_file_then_position(fixtures):
+    _, out, _ = _run(["--format", "json"] + list(reversed(INVALID)), fixtures)
     keys = [(f["file"], f["line"], f["column"], f["rule"]) for f in json.loads(out)["findings"]]
     assert keys == sorted(keys)
 
