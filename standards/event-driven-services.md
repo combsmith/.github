@@ -14,14 +14,14 @@ Decide per bounded context and record the answer in the architecture document.
 |---|---|
 | A need for full history, temporal queries or replay | Complex |
 | Two or more of: a workflow with several steps or states, several read models of the same data, events other contexts react to | Complex |
-| None of these, or only one from the second row | Simple |
+| None of the above, or only one from the second row and none from the first | Simple |
 
 - **Complex:** event model, vertical slices and event sourcing, all three.
 - **Simple:** CRUD behind a repository. No event model or event store.
 
 ## Rules for every service
 
-1. The system of record MUST commit a state change and an outbox row in one transaction. Postgres is the default.
+1. A service that publishes events MUST commit a state change and an outbox row in one transaction. Postgres is the default.
 2. The outbox table is added when the first event is published, not before.
 3. Domain and application code MUST NOT import a cloud SDK. Brokers, object storage, identity and schedulers sit behind
    ports, with one adapter for each provider.
@@ -63,7 +63,7 @@ The reference is one append-only Postgres table for each context, behind an even
 
 - **Order and concurrency:** `sequence_number` is the event's position in its aggregate's stream. A unique constraint on
   aggregate and sequence number makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
-- **Outbox:** the event table MAY serve as the outbox. Track publication per event. A relay MUST NOT rely only on "position
+- **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table stays append-only. A relay MUST NOT rely only on "position
   greater than the last one seen": transactions can commit out of order, and such a relay skips events.
 - **Delivery:** publishing is at least once, so consumers MUST be idempotent.
 - **Boundaries:** other contexts receive published events, never reads of the event table. Published events are a contract.
