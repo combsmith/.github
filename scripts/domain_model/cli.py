@@ -1,0 +1,137 @@
+"""Command line: read a model, run every layer, print every finding."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from typing import Dict, List, Optional, Tuple
+
+from . import strict_yaml, structure
+from .cases import CaseRunner
+from .findings import RULES, Finding, Report, Src
+from .model import Model
+from .static import Declarations, Rules
+
+EXIT_VALID, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
+_SUFFIXES = (".yaml", ".yml")
+
+
+class ReadError(Exception):
+    """A path that cannot be read at all. This is not a finding; the run stops."""
+
+
+def _posix(path: str) -> str:
+    return path.replace(os.sep, "/")
+
+
+def model_files(path: str) -> List[str]:
+    """The files of a model: one file, or a directory's documents and its slices/ documents."""
+    if os.path.isfile(path):
+        return [path]
+    if not os.path.isdir(path):
+        raise ReadError("%s: no such file or directory" % _posix(path))
+    files = []
+    for folder in (path, os.path.join(path, "slices")):
+        if os.path.isdir(folder):
+            files += [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(_SUFFIXES)]
+    if not files:
+        raise ReadError("%s: no .yaml files found" % _posix(path))
+    return files
+
+
+def read_text(path: str) -> str:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().decode("utf-8")
+    except OSError as error:
+        raise ReadError("%s: cannot be read: %s" % (_posix(path), error.strerror))
+    except UnicodeDecodeError:
+        raise ReadError("%s: is not UTF-8 text" % _posix(path))
+
+
+def _assemble(documents: List[Tuple[str, dict]], target: str, report: Report) -> Optional[Model]:
+    contexts = [(file, doc) for file, doc in documents if "slice" not in doc]
+    if len(contexts) != 1:
+        file = contexts[1][0] if contexts else documents[0][0]
+        report.add(Src(file, ()), "model/context-count",
+                   "%s holds %d context documents; a model has exactly one" % (_posix(target), len(contexts)))
+        return None
+    context_file, context = contexts[0]
+    slices: Dict[str, Tuple[dict, Src]] = {}
+    for name, body in context.get("slices", {}).items():
+        slices[name] = (body, Src(context_file, ("slices", name)))
+    for file, doc in documents:
+        if "slice" not in doc:
+            continue
+        if doc["context"] != context["context"]:
+            report.add(Src(file, ("context",)), "model/slice-context",
+                       "this slice belongs to '%s'; the context document here is '%s'" % (doc["context"], context["context"]))
+        if doc["slice"] in slices:
+            report.add(Src(file, ("slice",)), "name/duplicate", "slice '%s' is already declared in %s" % (doc["slice"], slices[doc["slice"]][1].file))
+            continue
+        slices[doc["slice"]] = (doc, Src(file, ()))
+    return Model(context_file, context, slices, report)
+
+
+def validate(target: str, report: Report) -> int:
+    """Validate one model. Each layer runs only when the one before it found nothing."""
+    documents = []
+    for path in model_files(target):
+        documents.append((_posix(path), strict_yaml.load(read_text(path), _posix(path), report)))
+    if len(report):
+        return 0
+    for file, document in documents:
+        structure.check(document, file, report)
+    if len(report):
+        return 0
+    model = _assemble(documents, target, report)
+    if model is None or len(report):
+        return 0
+    Declarations(model).run()
+    if len(report):
+        return 0
+    Rules(model).run()
+    if len(report):
+        return 0
+    return CaseRunner(model).run()
+
+
+def _text(findings: List[Finding]) -> str:
+    return "".join("%s:%d:%d: %s: %s (at %s)\n" % (f.file, f.line, f.column, f.rule, f.message, f.path) for f in findings)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="validate-domain-model.py",
+        description="Validate domain models. Exit 0: valid. Exit 1: invalid. Exit 2: usage or read error.")
+    parser.add_argument("paths", nargs="*", metavar="PATH", help="a model: one .yaml file, or a directory with context.yaml and slices/")
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument("--list-rules", action="store_true", help="print every rule id and what it checks")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as stop:
+        return EXIT_VALID if stop.code == 0 else EXIT_USAGE
+    if args.list_rules:
+        sys.stdout.write("".join("%s\t%s\n" % item for item in sorted(RULES.items())))
+        return EXIT_VALID
+    if not args.paths:
+        parser.print_usage(sys.stderr)
+        return EXIT_USAGE
+    report = Report()
+    cases = 0
+    try:
+        for target in args.paths:
+            cases += validate(target, report)
+    except ReadError as error:
+        sys.stderr.write("error: %s\n" % error)
+        return EXIT_USAGE
+    findings = report.findings()
+    if args.format == "json":
+        payload = {"valid": not findings, "cases": cases, "findings": [f._asdict() for f in findings]}
+        sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    else:
+        sys.stdout.write(_text(findings))
+        sys.stdout.write("valid: %d cases hold\n" % cases if not findings else "invalid: %d problems\n" % len(findings))
+    return EXIT_INVALID if findings else EXIT_VALID

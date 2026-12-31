@@ -1,0 +1,31 @@
+language: "1.0"
+context: lending-library
+slice: mark-loan-overdue
+type: state-change
+description: The date is an input. Nothing here reads a clock.
+command: MarkLoanOverdue
+cases:
+  - name: a-loan-is-overdue-the-day-after-it-was-due
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, as_of: "2026-03-17" }
+    then:
+      events:
+        - event: LoanMarkedOverdue
+          with: { loan_id: loan-1, as_of: "2026-03-17" }
+  - name: a-loan-is-not-overdue-on-its-due-date
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, as_of: "2026-03-16" }
+    then:
+      rejected: LoanNotYetDue

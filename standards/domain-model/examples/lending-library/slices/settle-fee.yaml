@@ -1,0 +1,34 @@
+language: "1.0"
+context: lending-library
+slice: settle-fee
+type: state-change
+command: SettleFee
+cases:
+  - name: the-exact-fee-closes-the-loan
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: CopyReturned
+        with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged, fee: "20.00" }
+    when: { loan_id: loan-1, amount: "20.00", settled_on: "2026-03-13" }
+    then:
+      events:
+        - event: FeeSettled
+          with: { loan_id: loan-1, amount: "20.00", settled_on: "2026-03-13" }
+  - name: a-part-payment-is-refused
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: CopyReturned
+        with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged, fee: "20.00" }
+    when: { loan_id: loan-1, amount: "5.00", settled_on: "2026-03-13" }
+    then:
+      rejected: FeeAmountWrong

@@ -1,0 +1,1618 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/combsmith/.github/blob/main/standards/domain-model/v1/domain-model.schema.json",
+  "title": "Domain model language, version 1",
+  "description": "Structure of a context document and of a slice document. Meaning is checked by scripts/validate-domain-model.py. Free text is allowed only in fields named description, and never affects validation.",
+  "type": "object",
+  "if": {
+    "required": [
+      "slice"
+    ]
+  },
+  "then": {
+    "$ref": "#/$defs/sliceDocument"
+  },
+  "else": {
+    "$ref": "#/$defs/contextDocument"
+  },
+  "$defs": {
+    "pascalName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Za-z0-9]*$"
+    },
+    "snakeName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    },
+    "kebabName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "decimalLiteral": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)\\.[0-9]+$"
+    },
+    "dateLiteral": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "instantLiteral": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "expression": {
+      "$comment": "expression",
+      "description": "A rule or a value, written as one operator with its operands. A rule is never a string.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "bool": {
+          "type": "boolean"
+        },
+        "int": {
+          "type": "integer"
+        },
+        "decimal": {
+          "$ref": "#/$defs/decimalLiteral"
+        },
+        "text": {
+          "type": "string"
+        },
+        "date": {
+          "$ref": "#/$defs/dateLiteral"
+        },
+        "instant": {
+          "$ref": "#/$defs/instantLiteral"
+        },
+        "enum": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*\\.[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+        },
+        "and": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2
+        },
+        "or": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2
+        },
+        "not": {
+          "$ref": "#/$defs/expression"
+        },
+        "implies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "eq": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "ne": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lt": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lte": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "gt": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "gte": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "add": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2
+        },
+        "sub": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mul": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2
+        },
+        "neg": {
+          "$ref": "#/$defs/expression"
+        },
+        "to_decimal": {
+          "$ref": "#/$defs/expression"
+        },
+        "add_days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "days_between": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "length": {
+          "$ref": "#/$defs/expression"
+        },
+        "count": {
+          "$ref": "#/$defs/expression"
+        },
+        "contains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "one_of": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/expression"
+            },
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expression"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "value",
+            "of"
+          ]
+        },
+        "all": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "in": {
+              "$ref": "#/$defs/expression"
+            },
+            "as": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "holds": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "in",
+            "as",
+            "holds"
+          ]
+        },
+        "any": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "in": {
+              "$ref": "#/$defs/expression"
+            },
+            "as": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "holds": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "in",
+            "as",
+            "holds"
+          ]
+        },
+        "sum": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "in": {
+              "$ref": "#/$defs/expression"
+            },
+            "as": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "of": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "in",
+            "as",
+            "of"
+          ]
+        },
+        "present": {
+          "$ref": "#/$defs/expression"
+        },
+        "or_else": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "unwrap": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/expression"
+            },
+            "as": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "then": {
+              "$ref": "#/$defs/expression"
+            },
+            "else": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "of",
+            "as",
+            "then",
+            "else"
+          ]
+        },
+        "if": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cond": {
+              "$ref": "#/$defs/expression"
+            },
+            "then": {
+              "$ref": "#/$defs/expression"
+            },
+            "else": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "cond",
+            "then",
+            "else"
+          ]
+        },
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/pascalName"
+            },
+            "fields": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/expression"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "fields"
+          ]
+        },
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/expression"
+            },
+            "cases": {
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/expression"
+              },
+              "minProperties": 1
+            }
+          },
+          "required": [
+            "value",
+            "cases"
+          ]
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "pattern": "^(bool|int|decimal|text|date|instant|id|[A-Z][A-Za-z0-9]*)$"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "list": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "not": {
+        "required": [
+          "optional",
+          "list"
+        ],
+        "properties": {
+          "optional": {
+            "const": true
+          },
+          "list": {
+            "const": true
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/kebabName"
+          },
+          "description": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/$defs/expression"
+          }
+        },
+        "required": [
+          "name",
+          "rule"
+        ]
+      }
+    },
+    "data": {
+      "description": "Example data in a case. Checked against the declared types.",
+      "type": [
+        "string",
+        "integer",
+        "boolean",
+        "object",
+        "array"
+      ],
+      "items": {
+        "$ref": "#/$defs/data"
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/data"
+      }
+    },
+    "record": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/data"
+      }
+    },
+    "eventInstance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "with": {
+          "$ref": "#/$defs/record"
+        }
+      },
+      "required": [
+        "event",
+        "with"
+      ]
+    },
+    "commandInstance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "with": {
+          "$ref": "#/$defs/record"
+        }
+      },
+      "required": [
+        "command",
+        "with"
+      ]
+    },
+    "enum": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/snakeName"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "values"
+      ]
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "base": {
+          "enum": [
+            "int",
+            "decimal",
+            "text",
+            "date",
+            "instant"
+          ]
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18
+        },
+        "min": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "max": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "min_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "invariants": {
+          "$ref": "#/$defs/invariants"
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "invariants": {
+          "$ref": "#/$defs/invariants"
+        }
+      },
+      "required": [
+        "identity",
+        "fields"
+      ]
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "to": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "event": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "guard": {
+          "$ref": "#/$defs/expression"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "event"
+      ]
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "state": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "invariants": {
+          "$ref": "#/$defs/invariants"
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "initial": {
+              "$ref": "#/$defs/snakeName"
+            },
+            "terminal": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/snakeName"
+              },
+              "uniqueItems": true
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/transition"
+              }
+            }
+          },
+          "required": [
+            "field",
+            "initial",
+            "terminal",
+            "transitions"
+          ]
+        },
+        "refusals": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "absent": {
+              "$ref": "#/$defs/pascalName"
+            },
+            "present": {
+              "$ref": "#/$defs/pascalName"
+            },
+            "transition": {
+              "$ref": "#/$defs/pascalName"
+            }
+          },
+          "required": [
+            "absent",
+            "present",
+            "transition"
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "state",
+        "lifecycle",
+        "refusals"
+      ]
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "to": {
+          "$ref": "#/$defs/expression"
+        },
+        "clear": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "append": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "item": {
+          "$ref": "#/$defs/expression"
+        },
+        "remove": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "as": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "where": {
+          "$ref": "#/$defs/expression"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "required": [
+            "clear"
+          ]
+        },
+        {
+          "required": [
+            "append"
+          ]
+        },
+        {
+          "required": [
+            "remove"
+          ]
+        }
+      ],
+      "dependentRequired": {
+        "set": [
+          "to"
+        ],
+        "to": [
+          "set"
+        ],
+        "append": [
+          "item"
+        ],
+        "item": [
+          "append"
+        ],
+        "remove": [
+          "as",
+          "where"
+        ],
+        "as": [
+          "remove"
+        ],
+        "where": [
+          "remove"
+        ]
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "aggregate": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "creates": {
+          "type": "boolean"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        }
+      },
+      "required": [
+        "aggregate",
+        "fields",
+        "changes"
+      ]
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "aggregate": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/kebabName"
+              },
+              "description": {
+                "type": "string"
+              },
+              "rule": {
+                "$ref": "#/$defs/expression"
+              },
+              "rejection": {
+                "$ref": "#/$defs/pascalName"
+              }
+            },
+            "required": [
+              "name",
+              "rule",
+              "rejection"
+            ]
+          }
+        },
+        "emits": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "$ref": "#/$defs/pascalName"
+              },
+              "when": {
+                "$ref": "#/$defs/expression"
+              },
+              "with": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/expression"
+                }
+              }
+            },
+            "required": [
+              "event",
+              "with"
+            ]
+          }
+        }
+      },
+      "required": [
+        "aggregate",
+        "fields",
+        "emits"
+      ]
+    },
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "action": {
+          "enum": [
+            "insert",
+            "update",
+            "delete"
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/expression"
+        },
+        "set": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          }
+        }
+      },
+      "required": [
+        "event",
+        "action",
+        "key"
+      ],
+      "if": {
+        "properties": {
+          "action": {
+            "const": "delete"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "set": false
+        }
+      },
+      "else": {
+        "required": [
+          "set"
+        ]
+      }
+    },
+    "readModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        },
+        "projections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/projection"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "fields",
+        "projections"
+      ]
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "read_model": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "where": {
+          "$ref": "#/$defs/expression"
+        }
+      },
+      "required": [
+        "read_model"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "reads": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "read_model": {
+              "$ref": "#/$defs/pascalName"
+            },
+            "key": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "required": [
+            "read_model",
+            "key"
+          ]
+        },
+        "when": {
+          "$ref": "#/$defs/expression"
+        },
+        "issues": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "with": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          }
+        }
+      },
+      "required": [
+        "event",
+        "issues",
+        "with"
+      ]
+    },
+    "external": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/field"
+          },
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "fields"
+      ]
+    },
+    "translation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "issues": {
+          "$ref": "#/$defs/pascalName"
+        },
+        "with": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          }
+        }
+      },
+      "required": [
+        "from",
+        "issues",
+        "with"
+      ]
+    },
+    "stateChangeCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "description": {
+          "type": "string"
+        },
+        "given": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/eventInstance"
+          }
+        },
+        "when": {
+          "$ref": "#/$defs/record"
+        },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rejected": {
+              "$ref": "#/$defs/pascalName"
+            },
+            "events": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/eventInstance"
+              }
+            },
+            "state": {
+              "$ref": "#/$defs/record"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "rejected"
+              ]
+            },
+            {
+              "required": [
+                "events"
+              ]
+            }
+          ],
+          "dependentRequired": {
+            "state": [
+              "events"
+            ]
+          }
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "then"
+      ]
+    },
+    "stateViewCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "description": {
+          "type": "string"
+        },
+        "given": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/eventInstance"
+          }
+        },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/record"
+              }
+            }
+          },
+          "required": [
+            "rows"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "given",
+        "then"
+      ]
+    },
+    "automationCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "description": {
+          "type": "string"
+        },
+        "given": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/eventInstance"
+          }
+        },
+        "when": {
+          "$ref": "#/$defs/eventInstance"
+        },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/commandInstance"
+              }
+            }
+          },
+          "required": [
+            "commands"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "then"
+      ]
+    },
+    "translationCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "description": {
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/record"
+        },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/commandInstance"
+              }
+            }
+          },
+          "required": [
+            "commands"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "then"
+      ]
+    },
+    "sliceBody": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "state-change",
+            "state-view",
+            "automation",
+            "translation"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "state-change"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "command",
+              "cases"
+            ],
+            "properties": {
+              "command": {
+                "$ref": "#/$defs/pascalName"
+              },
+              "cases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/stateChangeCase"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "state-view"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "read_model",
+              "cases"
+            ],
+            "properties": {
+              "read_model": {
+                "$ref": "#/$defs/pascalName"
+              },
+              "cases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/stateViewCase"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "automation"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "policy",
+              "cases"
+            ],
+            "properties": {
+              "policy": {
+                "$ref": "#/$defs/pascalName"
+              },
+              "cases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/automationCase"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "translation"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "translation",
+              "cases"
+            ],
+            "properties": {
+              "translation": {
+                "$ref": "#/$defs/pascalName"
+              },
+              "cases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/translationCase"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "slice": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sliceBody"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "sliceDocument": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/sliceBody"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "language",
+        "context",
+        "slice"
+      ],
+      "properties": {
+        "language": {
+          "description": "The language version the file is written in.",
+          "enum": [
+            "1.0"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "slice": {
+          "$ref": "#/$defs/kebabName"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "contextDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "description": "The language version the file is written in.",
+          "enum": [
+            "1.0"
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/kebabName"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enums": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/enum"
+          }
+        },
+        "values": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "entities": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/entity"
+          }
+        },
+        "aggregates": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/aggregate"
+          }
+        },
+        "events": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "commands": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        "read_models": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/readModel"
+          }
+        },
+        "queries": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/query"
+          }
+        },
+        "policies": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/policy"
+          }
+        },
+        "externals": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/external"
+          }
+        },
+        "translations": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Za-z0-9]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/translation"
+          }
+        },
+        "slices": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/slice"
+          }
+        }
+      },
+      "required": [
+        "language",
+        "context"
+      ]
+    }
+  }
+}

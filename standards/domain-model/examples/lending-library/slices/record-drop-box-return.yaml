@@ -1,0 +1,18 @@
+language: "1.0"
+context: lending-library
+slice: record-drop-box-return
+type: translation
+translation: RecordDropBoxReturn
+cases:
+  - name: a-clean-scan-is-a-good-return
+    when: { loan_id: loan-1, scanned_on: "2026-03-12", looks_damaged: false }
+    then:
+      commands:
+        - command: ReturnCopy
+          with: { loan_id: loan-1, returned_on: "2026-03-12", condition: good }
+  - name: a-flagged-scan-is-a-damaged-return
+    when: { loan_id: loan-1, scanned_on: "2026-03-12", looks_damaged: true }
+    then:
+      commands:
+        - command: ReturnCopy
+          with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged }

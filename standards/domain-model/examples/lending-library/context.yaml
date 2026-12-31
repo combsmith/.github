@@ -1,0 +1,437 @@
+language: "1.0"
+context: lending-library
+description: >-
+  A sample model. A library lends copies of books to its members, charges a fee
+  for late or damaged returns, and suspends a member whose loan is written off.
+
+enums:
+  LoanStage:
+    description: Where a loan is in its life.
+    values: [on_loan, overdue, fee_due, closed, written_off]
+  CopyCondition:
+    description: The state of a copy when it comes back.
+    values: [good, worn, damaged]
+  MemberStanding:
+    values: [active, suspended]
+
+values:
+  Isbn:
+    description: A 13-digit book number.
+    base: text
+    pattern: "[0-9]{13}"
+  Fee:
+    description: An amount of money in the library's one currency.
+    base: decimal
+    scale: 2
+    min: "0.00"
+    max: "500.00"
+  LoanDays:
+    base: int
+    min: 1
+    max: 60
+  LoanPeriod:
+    description: The days a copy may be kept.
+    fields:
+      starts_on: { type: date }
+      due_on: { type: date }
+    invariants:
+      - name: due-date-is-after-the-start
+        rule: { lt: [{ ref: self.starts_on }, { ref: self.due_on }] }
+
+entities:
+  Renewal:
+    description: One extension of a loan.
+    identity: renewal_id
+    fields:
+      renewal_id: { type: id }
+      renewed_on: { type: date }
+      due_on: { type: date }
+
+aggregates:
+  Loan:
+    description: One copy lent to one member.
+    identity: loan_id
+    state:
+      loan_id: { type: id }
+      member_id: { type: id }
+      isbn: { type: Isbn }
+      stage: { type: LoanStage }
+      period: { type: LoanPeriod }
+      renewals: { type: Renewal, list: true }
+      returned_on: { type: date, optional: true }
+      fee_charged: { type: Fee }
+      settled_on: { type: date, optional: true }
+    invariants:
+      - name: at-most-two-renewals
+        rule: { lte: [{ count: { ref: state.renewals } }, { int: 2 }] }
+      - name: a-returned-copy-has-a-return-date
+        rule:
+          implies:
+            - one_of:
+                value: { ref: state.stage }
+                of: [{ enum: LoanStage.fee_due }, { enum: LoanStage.closed }]
+            - { present: { ref: state.returned_on } }
+      - name: every-renewal-ends-after-the-loan-starts
+        rule:
+          all:
+            in: { ref: state.renewals }
+            as: renewal
+            holds: { gt: [{ ref: renewal.due_on }, { ref: state.period.starts_on }] }
+    lifecycle:
+      field: stage
+      initial: on_loan
+      terminal: [closed, written_off]
+      transitions:
+        - { from: on_loan, to: on_loan, event: LoanRenewed }
+        - from: on_loan
+          to: overdue
+          event: LoanMarkedOverdue
+          guard: { gt: [{ ref: event.as_of }, { ref: state.period.due_on }] }
+        - description: A return with nothing to pay closes the loan.
+          from: on_loan
+          to: closed
+          event: CopyReturned
+          guard: { eq: [{ ref: event.fee }, { decimal: "0.00" }] }
+        - from: on_loan
+          to: fee_due
+          event: CopyReturned
+          guard: { gt: [{ ref: event.fee }, { decimal: "0.00" }] }
+        - from: overdue
+          to: closed
+          event: CopyReturned
+          guard: { eq: [{ ref: event.fee }, { decimal: "0.00" }] }
+        - from: overdue
+          to: fee_due
+          event: CopyReturned
+          guard: { gt: [{ ref: event.fee }, { decimal: "0.00" }] }
+        - { from: overdue, to: written_off, event: LoanWrittenOff }
+        - { from: fee_due, to: closed, event: FeeSettled }
+    refusals:
+      absent: LoanNotFound
+      present: LoanAlreadyExists
+      transition: LoanStageForbidsThis
+
+  Membership:
+    identity: member_id
+    state:
+      member_id: { type: id }
+      joined_on: { type: date }
+      standing: { type: MemberStanding }
+      suspended_on: { type: date, optional: true }
+    lifecycle:
+      field: standing
+      initial: active
+      terminal: [suspended]
+      transitions:
+        - { from: active, to: suspended, event: MembershipSuspended }
+    refusals:
+      absent: MemberNotFound
+      present: MemberAlreadyExists
+      transition: MemberAlreadySuspended
+
+events:
+  CopyLent:
+    aggregate: Loan
+    creates: true
+    fields:
+      loan_id: { type: id }
+      member_id: { type: id }
+      isbn: { type: Isbn }
+      period: { type: LoanPeriod }
+    changes:
+      - { set: loan_id, to: { ref: event.loan_id } }
+      - { set: member_id, to: { ref: event.member_id } }
+      - { set: isbn, to: { ref: event.isbn } }
+      - { set: period, to: { ref: event.period } }
+      - { set: fee_charged, to: { decimal: "0.00" } }
+  LoanRenewed:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      renewal: { type: Renewal }
+    changes:
+      - { append: renewals, item: { ref: event.renewal } }
+      - set: period
+        to:
+          record:
+            type: LoanPeriod
+            fields:
+              starts_on: { ref: state.period.starts_on }
+              due_on: { ref: event.renewal.due_on }
+  LoanMarkedOverdue:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      as_of: { type: date }
+    changes: []
+  CopyReturned:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      returned_on: { type: date }
+      condition: { type: CopyCondition }
+      fee: { type: Fee }
+    changes:
+      - { set: returned_on, to: { ref: event.returned_on } }
+      - { set: fee_charged, to: { ref: event.fee } }
+  FeeSettled:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      amount: { type: Fee }
+      settled_on: { type: date }
+    changes:
+      - { set: settled_on, to: { ref: event.settled_on } }
+  LoanWrittenOff:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      written_off_on: { type: date }
+    changes: []
+  MembershipOpened:
+    aggregate: Membership
+    creates: true
+    fields:
+      member_id: { type: id }
+      joined_on: { type: date }
+    changes:
+      - { set: member_id, to: { ref: event.member_id } }
+      - { set: joined_on, to: { ref: event.joined_on } }
+  MembershipSuspended:
+    aggregate: Membership
+    fields:
+      member_id: { type: id }
+      suspended_on: { type: date }
+    changes:
+      - { set: suspended_on, to: { ref: event.suspended_on } }
+
+commands:
+  LendCopy:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      member_id: { type: id }
+      isbn: { type: Isbn }
+      lent_on: { type: date }
+      loan_days: { type: LoanDays }
+    emits:
+      - event: CopyLent
+        with:
+          loan_id: { ref: command.loan_id }
+          member_id: { ref: command.member_id }
+          isbn: { ref: command.isbn }
+          period:
+            record:
+              type: LoanPeriod
+              fields:
+                starts_on: { ref: command.lent_on }
+                due_on: { add_days: [{ ref: command.lent_on }, { ref: command.loan_days }] }
+  RenewLoan:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      renewal_id: { type: id }
+      renewed_on: { type: date }
+      extra_days: { type: LoanDays }
+    requires:
+      - name: fewer-than-two-renewals-so-far
+        rule: { lt: [{ count: { ref: state.renewals } }, { int: 2 }] }
+        rejection: RenewalLimitReached
+      - name: the-loan-is-not-yet-due
+        rule: { lte: [{ ref: command.renewed_on }, { ref: state.period.due_on }] }
+        rejection: LoanAlreadyDue
+    emits:
+      - event: LoanRenewed
+        with:
+          loan_id: { ref: command.loan_id }
+          renewal:
+            record:
+              type: Renewal
+              fields:
+                renewal_id: { ref: command.renewal_id }
+                renewed_on: { ref: command.renewed_on }
+                due_on: { add_days: [{ ref: state.period.due_on }, { ref: command.extra_days }] }
+  MarkLoanOverdue:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      as_of: { type: date }
+    requires:
+      - name: the-due-date-has-passed
+        rule: { gt: [{ ref: command.as_of }, { ref: state.period.due_on }] }
+        rejection: LoanNotYetDue
+    emits:
+      - event: LoanMarkedOverdue
+        with:
+          loan_id: { ref: command.loan_id }
+          as_of: { ref: command.as_of }
+  ReturnCopy:
+    description: >-
+      The fee is a charge for the copy's condition plus 0.25 for each day late.
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      returned_on: { type: date }
+      condition: { type: CopyCondition }
+    requires:
+      - name: the-return-is-not-before-the-loan-started
+        rule: { gte: [{ ref: command.returned_on }, { ref: state.period.starts_on }] }
+        rejection: ReturnBeforeLoanStarted
+    emits:
+      - event: CopyReturned
+        with:
+          loan_id: { ref: command.loan_id }
+          returned_on: { ref: command.returned_on }
+          condition: { ref: command.condition }
+          fee:
+            add:
+              - match:
+                  value: { ref: command.condition }
+                  cases:
+                    good: { decimal: "0.00" }
+                    worn: { decimal: "1.50" }
+                    damaged: { decimal: "20.00" }
+              - if:
+                  cond: { gt: [{ ref: command.returned_on }, { ref: state.period.due_on }] }
+                  then:
+                    mul:
+                      - { decimal: "0.25" }
+                      - to_decimal: { days_between: [{ ref: state.period.due_on }, { ref: command.returned_on }] }
+                  else: { decimal: "0.00" }
+  SettleFee:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      amount: { type: Fee }
+      settled_on: { type: date }
+    requires:
+      - name: the-amount-is-the-fee-charged
+        rule: { eq: [{ ref: command.amount }, { ref: state.fee_charged }] }
+        rejection: FeeAmountWrong
+    emits:
+      - event: FeeSettled
+        with:
+          loan_id: { ref: command.loan_id }
+          amount: { ref: command.amount }
+          settled_on: { ref: command.settled_on }
+  WriteOffLoan:
+    aggregate: Loan
+    fields:
+      loan_id: { type: id }
+      written_off_on: { type: date }
+    emits:
+      - event: LoanWrittenOff
+        with:
+          loan_id: { ref: command.loan_id }
+          written_off_on: { ref: command.written_off_on }
+  OpenMembership:
+    aggregate: Membership
+    fields:
+      member_id: { type: id }
+      joined_on: { type: date }
+    emits:
+      - event: MembershipOpened
+        with:
+          member_id: { ref: command.member_id }
+          joined_on: { ref: command.joined_on }
+  SuspendMembership:
+    aggregate: Membership
+    fields:
+      member_id: { type: id }
+      suspended_on: { type: date }
+    requires:
+      - name: the-suspension-is-not-before-joining
+        rule: { gte: [{ ref: command.suspended_on }, { ref: state.joined_on }] }
+        rejection: SuspensionBeforeJoining
+    emits:
+      - event: MembershipSuspended
+        with:
+          member_id: { ref: command.member_id }
+          suspended_on: { ref: command.suspended_on }
+
+read_models:
+  OpenLoans:
+    description: Loans whose copy has not come back.
+    key: loan_id
+    fields:
+      loan_id: { type: id }
+      member_id: { type: id }
+      isbn: { type: Isbn }
+      due_on: { type: date }
+      is_overdue: { type: bool }
+    projections:
+      - event: CopyLent
+        action: insert
+        key: { ref: event.loan_id }
+        set:
+          member_id: { ref: event.member_id }
+          isbn: { ref: event.isbn }
+          due_on: { ref: event.period.due_on }
+          is_overdue: { bool: false }
+      - event: LoanRenewed
+        action: update
+        key: { ref: event.loan_id }
+        set:
+          due_on: { ref: event.renewal.due_on }
+      - event: LoanMarkedOverdue
+        action: update
+        key: { ref: event.loan_id }
+        set:
+          is_overdue: { bool: true }
+      - { event: CopyReturned, action: delete, key: { ref: event.loan_id } }
+      - { event: LoanWrittenOff, action: delete, key: { ref: event.loan_id } }
+  LoanBorrowers:
+    description: Who borrowed each loan. Rows are never removed.
+    key: loan_id
+    fields:
+      loan_id: { type: id }
+      member_id: { type: id }
+    projections:
+      - event: CopyLent
+        action: insert
+        key: { ref: event.loan_id }
+        set:
+          member_id: { ref: event.member_id }
+
+queries:
+  ListOpenLoansOfMember:
+    read_model: OpenLoans
+    parameters:
+      member_id: { type: id }
+    where: { eq: [{ ref: row.member_id }, { ref: parameters.member_id }] }
+  CountOverdueLoans:
+    read_model: OpenLoans
+    where: { ref: row.is_overdue }
+
+policies:
+  SuspendBorrowerOfWrittenOffLoan:
+    description: A member whose loan is written off may not borrow again.
+    event: LoanWrittenOff
+    reads:
+      read_model: LoanBorrowers
+      key: { ref: event.loan_id }
+    issues: SuspendMembership
+    with:
+      member_id: { ref: row.member_id }
+      suspended_on: { ref: event.written_off_on }
+
+externals:
+  DropBoxScan:
+    description: A reading from the scanner in the return box.
+    fields:
+      loan_id: { type: id }
+      scanned_on: { type: date }
+      looks_damaged: { type: bool }
+
+translations:
+  RecordDropBoxReturn:
+    from: DropBoxScan
+    issues: ReturnCopy
+    with:
+      loan_id: { ref: external.loan_id }
+      returned_on: { ref: external.scanned_on }
+      condition:
+        if:
+          cond: { ref: external.looks_damaged }
+          then: { enum: CopyCondition.damaged }
+          else: { enum: CopyCondition.good }

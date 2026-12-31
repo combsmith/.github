@@ -1,0 +1,74 @@
+language: "1.0"
+context: lending-library
+slice: return-copy
+type: state-change
+command: ReturnCopy
+cases:
+  - name: a-good-copy-returned-on-time-closes-the-loan
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, returned_on: "2026-03-12", condition: good }
+    then:
+      events:
+        - event: CopyReturned
+          with: { loan_id: loan-1, returned_on: "2026-03-12", condition: good, fee: "0.00" }
+      state:
+        loan_id: loan-1
+        member_id: member-1
+        isbn: "9780000000019"
+        stage: closed
+        period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+        returned_on: "2026-03-12"
+        fee_charged: "0.00"
+  - name: a-worn-copy-four-days-late-costs-two-fifty
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: LoanMarkedOverdue
+        with: { loan_id: loan-1, as_of: "2026-03-17" }
+    when: { loan_id: loan-1, returned_on: "2026-03-20", condition: worn }
+    then:
+      events:
+        - event: CopyReturned
+          with: { loan_id: loan-1, returned_on: "2026-03-20", condition: worn, fee: "2.50" }
+      state:
+        loan_id: loan-1
+        member_id: member-1
+        isbn: "9780000000019"
+        stage: fee_due
+        period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+        returned_on: "2026-03-20"
+        fee_charged: "2.50"
+  - name: a-return-dated-before-the-loan-is-refused
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, returned_on: "2026-03-01", condition: good }
+    then:
+      rejected: ReturnBeforeLoanStarted
+  - name: a-copy-is-returned-once
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: CopyReturned
+        with: { loan_id: loan-1, returned_on: "2026-03-12", condition: good, fee: "0.00" }
+    when: { loan_id: loan-1, returned_on: "2026-03-13", condition: good }
+    then:
+      rejected: LoanStageForbidsThis

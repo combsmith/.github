@@ -1,0 +1,23 @@
+language: "1.0"
+context: lending-library
+slice: suspend-borrower-of-written-off-loan
+type: automation
+policy: SuspendBorrowerOfWrittenOffLoan
+cases:
+  - name: the-borrower-of-a-written-off-loan-is-suspended
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: LoanMarkedOverdue
+        with: { loan_id: loan-1, as_of: "2026-03-17" }
+    when:
+      event: LoanWrittenOff
+      with: { loan_id: loan-1, written_off_on: "2026-06-01" }
+    then:
+      commands:
+        - command: SuspendMembership
+          with: { member_id: member-1, suspended_on: "2026-06-01" }

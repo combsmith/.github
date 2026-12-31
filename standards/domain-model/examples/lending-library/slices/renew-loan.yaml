@@ -1,0 +1,64 @@
+language: "1.0"
+context: lending-library
+slice: renew-loan
+type: state-change
+command: RenewLoan
+cases:
+  - name: a-loan-is-renewed-before-it-is-due
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
+    then:
+      events:
+        - event: LoanRenewed
+          with:
+            loan_id: loan-1
+            renewal: { renewal_id: renewal-1, renewed_on: "2026-03-10", due_on: "2026-03-23" }
+      state:
+        loan_id: loan-1
+        member_id: member-1
+        isbn: "9780000000019"
+        stage: on_loan
+        period: { starts_on: "2026-03-02", due_on: "2026-03-23" }
+        renewals:
+          - { renewal_id: renewal-1, renewed_on: "2026-03-10", due_on: "2026-03-23" }
+        fee_charged: "0.00"
+  - name: a-third-renewal-is-refused
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: LoanRenewed
+        with:
+          loan_id: loan-1
+          renewal: { renewal_id: renewal-1, renewed_on: "2026-03-10", due_on: "2026-03-23" }
+      - event: LoanRenewed
+        with:
+          loan_id: loan-1
+          renewal: { renewal_id: renewal-2, renewed_on: "2026-03-20", due_on: "2026-03-30" }
+    when: { loan_id: loan-1, renewal_id: renewal-3, renewed_on: "2026-03-25", extra_days: 7 }
+    then:
+      rejected: RenewalLimitReached
+  - name: a-loan-past-its-due-date-is-not-renewed
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-17", extra_days: 7 }
+    then:
+      rejected: LoanAlreadyDue
+  - name: an-unknown-loan-is-not-renewed
+    when: { loan_id: loan-9, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
+    then:
+      rejected: LoanNotFound
