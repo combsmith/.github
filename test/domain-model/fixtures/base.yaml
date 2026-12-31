@@ -267,6 +267,15 @@ slices:
           commands:
             - command: CloseTicket
               with: { ticket_id: t-1, closed_on: "2026-02-03" }
+      - name: any-other-note-closes-nothing
+        given:
+          - event: TicketOpened
+            with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        when:
+          event: NoteAdded
+          with: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }
+        then:
+          commands: []
   file-mail-as-note:
     type: translation
     translation: FileMailAsNote

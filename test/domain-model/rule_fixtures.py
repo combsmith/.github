@@ -158,6 +158,7 @@ rule("aggregate/identity-missing", [
     ("  NoteAdded:\n    aggregate: Ticket\n    fields:\n      ticket_id: { type: id }", "  NoteAdded:\n    aggregate: Ticket\n    fields:\n      ticket: { type: id }"),
     ("      - event: NoteAdded\n        with:\n          ticket_id: { ref: command.ticket_id }", "      - event: NoteAdded\n        with:\n          ticket: { ref: command.ticket_id }"),
     ("      ticket_id: { ref: event.ticket_id }\n      closed_on: { ref: event.added_on }", "      ticket_id: { ref: event.ticket }\n      closed_on: { ref: event.added_on }")])
+rule("aggregate/transition-refusal", [("      transition: TicketIsShut\n", "")])
 rule("aggregate/no-creating-event", [("    creates: true\n", "")])
 rule("machine/field", [("field: phase", "field: label")])
 rule("machine/unreachable-state", [("values: [open, shut]", "values: [open, shut, parked]")])
@@ -199,9 +200,26 @@ rule("case/unknown-rejection", [("rejected: NoteIsEmpty", "rejected: TicketGone"
 rule("case/foreign-event", EXTRA + [(OPEN_GIVEN + '        when: { ticket_id: t-1, closed_on', OPEN_GIVEN + "          - event: QueueCreated\n            with: { queue_id: q-1 }\n" + '        when: { ticket_id: t-1, closed_on')], valid=EXTRA)
 TC_GIVEN = '          - event: TicketClosed\n            with: { ticket_id: t-1, closed_on: "2026-02-04" }\n'
 rule("case/given-not-possible", [(TC_GIVEN, TC_GIVEN + TC_GIVEN)])
+BY_PRICE = GUARDED('{ lt: [{ ref: state.price }, { decimal: "100.00" }] }', '{ gte: [{ ref: state.price }, { decimal: "100.00" }] }')
+CLOSE_END = '            closed_on: "2026-02-04"\n  ticket-list:\n'
+# A second ticket, dear enough for the second of the two guarded transitions.
+DEAR_CASE = (CLOSE_END, """            closed_on: "2026-02-04"
+      - name: a-dear-ticket-is-closed
+        given:
+          - event: TicketOpened
+            with: { ticket_id: t-2, label: "new desk", price: "150.00", urgency: low }
+        when: { ticket_id: t-2, closed_on: "2026-02-05" }
+        then:
+          events:
+            - event: TicketClosed
+              with: { ticket_id: t-2, closed_on: "2026-02-05" }
+  ticket-list:
+""")
 rule("case/ambiguous-transition",
      [GUARDED('{ gte: [{ ref: state.price }, { decimal: "0.00" }] }', '{ lte: [{ ref: state.price }, { decimal: "900.00" }] }')],
-     valid=[GUARDED('{ lt: [{ ref: state.price }, { decimal: "100.00" }] }', '{ gte: [{ ref: state.price }, { decimal: "100.00" }] }')])
+     valid=[BY_PRICE, DEAR_CASE])
+rule("case/transition-not-covered", [BY_PRICE], valid=[BY_PRICE, DEAR_CASE])
+rule("case/policy-outcome-not-covered", "CUT:nothing")
 rule("case/invariant-violated", [('        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '        when: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }'),
                                  ('              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '              with: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }')])
 PROJ = "      - event: TicketClosed\n        action: update\n"
@@ -222,6 +240,8 @@ def build(name, edits, invalid=False):
         return NO_TL
     if edits == "CUT:accepted":
         return cut(BASE, "      - name: a-note-is-added\n", "      - name: an-empty-note-is-refused\n")
+    if edits == "CUT:nothing":
+        return cut(BASE, "      - name: any-other-note-closes-nothing\n", "  file-mail-as-note:\n")
     if edits == "CUT:refused":
         return cut(BASE, "      - name: an-empty-note-is-refused\n", "  close-ticket:\n")
     text = edit(BASE, edits)
