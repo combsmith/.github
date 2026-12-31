@@ -1,0 +1,48 @@
+# ADR: Complex services use event modeling, vertical slices and event sourcing together
+
+- **Status:** Proposed. The direction is the Maintainer's decision of 2026-12-31; merging this record accepts the detail.
+- **Date:** 2026-12-31
+- **Issue:** [#1877](https://github.com/combsmith/.github/issues/1877)
+- **Standard:** [`standards/event-driven-services.md`](../../standards/event-driven-services.md)
+
+**Verdict:** a complex bounded context is designed with an event model, built as vertical slices and stored as events.
+A simple one stays CRUD. Every service, simple or complex, uses a store that allows a transactional outbox.
+
+## Context
+
+Our standards name commands and events, but say nothing about how to find them, how to cut code around them, or how to
+store them. Event sourcing was allowed only for audit, temporal query or replay needs. No rule said whether a service
+may depend on one cloud.
+
+Martin Dilger argues that the three techniques
+[pay off only together](https://eventmodelers.ai/docs/blog/triplet-architecture/). That is a practitioner's view with
+no measurements behind it. The Solution Architect advised keeping event sourcing opt-in and piloting first. The
+Maintainer chose the full bundle for complex work, on experience with it in complex systems.
+
+## Decision
+
+1. **Complex contexts use all three.** The standard says what counts as complex. The choice is made per bounded context.
+2. **Every service store allows a transactional outbox,** even where no event is published yet. Adding events later must
+   not need a new database.
+3. **Portable core.** Domain code sees Postgres-backed ports and a publisher port. Cloud services are adapters.
+4. **Models live in git,** in our own slice format, beside the code they describe.
+5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
+
+## Consequences
+
+- Complex contexts pay for event versioning, projections, read delay and a plan for erasing personal data.
+- Repos that hold no service are out of scope. software-factory keeps its own rule that state is derived and never stored.
+- broodly and markets were designed before this. Their architectures need a revision before their backends are built:
+  broodly names Google Cloud as its sole host, and markets publishes after its write with no outbox.
+- We do not copy the [Eventmodelers build kits](https://github.com/Nebulit-GmbH/Eventmodelers-Build-Kits). Their licence
+  is CC BY-NC 4.0, which is non-commercial.
+- We do not build an event store product, a schema registry or a code generator.
+
+## Pilot
+
+The proposed pilot is vendor check-in and checkout in markets. The Maintainer confirms it before it starts.
+
+- **Passes if** each story maps to one slice, the slice's given/when/then cases are its acceptance tests, killing the
+  service between write and publish loses no event, and every projection rebuilds from the stored events.
+- **Fails if** a slice needs edits to another slice to ship, or planning takes longer without fewer review rounds. A
+  failure reopens this record.

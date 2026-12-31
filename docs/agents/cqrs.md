@@ -1,6 +1,7 @@
 # CQRS — Command Query Responsibility Segregation
 
 > Moved from [`AGENTS.md`](../../AGENTS.md) → *CQRS — Command Query Responsibility Segregation* word for word (#1737).
+> Amended 2026-12-31 to agree with [Event-Driven Services](../../standards/event-driven-services.md).
 > Read this when adding commands, queries, events, projections or GraphQL mutations, or deciding whether to use CQRS.
 
 CQRS separates read and write models to allow independent optimization of each. These rules define when and how to apply CQRS across the organization.
@@ -8,7 +9,8 @@ CQRS is a **per-use-case decision**, not an architectural mandate — some opera
 
 **CQRS is not Event Sourcing.** CQRS only requires separate read and write models. Event Sourcing (persisting state as a sequence of events
 rather than current state) is an orthogonal pattern that pairs well with CQRS but is NOT required. Do not conflate them.
-Apply Event Sourcing only when there is an explicit requirement for full audit trails, temporal queries, or event replay — not as a default.
+Event Sourcing is the default for complex bounded contexts and is not used for simple ones.
+[Event-Driven Services](../../standards/event-driven-services.md) defines both, and how to store events.
 
 ## When to Apply
 
@@ -64,11 +66,14 @@ Strategies: idempotency key from client, natural idempotency ("set X" not "appen
 ## Domain Events
 
 - Events MUST be immutable. Once published, an event's schema and data MUST NOT change. To evolve, publish new event types and deprecate old ones.
+One exception: an optional field may be added by raising `schema_version`.
 - Events SHOULD carry enough data for consumers to process them without querying back to the source ("fat" events over "thin" events).
 - Every event MUST include: `event_id` (unique), `event_type`, `aggregate_id`, `aggregate_type`, `timestamp`,
 `version`/`sequence_number`, `payload`, `metadata` (`correlation_id`, `causation_id`, `user_id`).
-The `correlation_id` and `causation_id` in event metadata use the same field names and semantics defined in the Structured Logging section —
+The `correlation_id` and `causation_id` in event metadata use the same field names and semantics defined in [Structured Logging](structured-logging.md) —
 propagate them from the request/command context that triggered the event.
+`sequence_number` is the event's position in its aggregate's stream; `version` is an older name for the same field. The version of the event's shape is
+`schema_version`, and a missing value means 1.
 - Event handlers (projectors, reactors, sagas) MUST be idempotent. Use `sequence_number` or `event_id` to detect and skip already-processed events.
 - **Outbox pattern:** When a command handler writes to the database AND publishes events, use the transactional outbox pattern —
 write events to an outbox table in the same transaction as the aggregate, then publish from the outbox asynchronously.
@@ -84,7 +89,7 @@ This prevents dual-write problems.
 
 - **Mutations map to commands.** Each mutation field corresponds to a single command. The mutation name matches the command name.
 - **Queries map to read models.** Each query field reads from the query side. Never route a GraphQL query through a command handler.
-- **Subscriptions map to domain events** or projection change streams. Use event-driven push, not database polling.
+- **Subscriptions map to domain events** or projection change streams. Use event-driven push, not database polling. (An outbox relay may poll its own table.)
 - Use GraphQL union types or typed error fields for command validation and domain errors. Do NOT rely solely on the `errors` array for business-logic errors.
 
 ## Agentic Directives
@@ -103,5 +108,5 @@ This prevents dual-write problems.
 - **Commands:** Test handlers in isolation with in-memory repositories. Verify correct events are produced, state changes are persisted, and invariants are enforced. Include idempotency tests.
 - **Queries:** Test against a pre-populated read store. Seed known data, assert query results.
 - **Event handlers:** Feed events and assert side effects. Test idempotency (same event twice = same result). Test ordering if handler depends on sequence.
-- **Projections:** Test that a projection can be rebuilt from scratch by replaying all events.
+- **Projections:** In an event-sourced context, test that a projection can be rebuilt from scratch by replaying all events. Elsewhere, test that it can be rebuilt from the write model.
 - **Integration:** Send a command, wait for projection update (with polling/timeout, NOT arbitrary sleep), then query and assert.

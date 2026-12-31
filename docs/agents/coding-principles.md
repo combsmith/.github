@@ -67,6 +67,7 @@
 
 ## Code Organization
 
+- **Slice complex services vertically.** [Event-Driven Services](../../standards/event-driven-services.md) says when, and what slices may share. Layering still holds inside a slice.
 - **Co-locate related code.** Tests live next to the code they test. Types live near the code that uses them. Avoid scattering related files across distant directories.
 - **No barrel files** unless the project explicitly requires them. Re-export files (`index.ts`, `__init__.py`) add indirection and circular dependency risk.
 - **Consistent file naming.** Follow the repository's documented naming convention for source files, test files, components, and modules.
