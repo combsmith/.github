@@ -118,8 +118,11 @@ cases:
 - The validator is a pure script with tests, one valid and one invalid example for each rule.
 - It reports every problem with its file, location and rule, and exits non-zero. It never repairs a file or skips one it
   cannot read.
-- Validation MUST pass before stories are written from a model, and again whenever the model changes. It becomes a required
-  CI check only after the pilot passes.
+- Once the validator is released, validation MUST pass before stories are written from a model, and again whenever the
+  model changes. It becomes a required CI check only after the pilot passes.
+- Until the validator is released, including during the pilot, a reviewer checks the model by hand before stories are
+  written: every name resolves, every event field has a source, and every slice has accepted and refused cases. The review
+  is recorded on the model's pull request.
 - The language does not generate code. Agents write the slice from the model, and the cases become its tests.
 
 ## Build: vertical slices

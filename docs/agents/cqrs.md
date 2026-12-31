@@ -74,8 +74,9 @@ The `correlation_id` and `causation_id` in event metadata use the same field nam
 propagate them from the request/command context that triggered the event.
 `sequence_number` is the event's position in its aggregate's stream; `version` is an older name for the same field. The version of the event's shape is
 `schema_version`, and a missing value means 1.
-- Event handlers (projectors, reactors, sagas) MUST be idempotent. Use `event_id`, or `aggregate_id` with `sequence_number`, to detect and skip already-processed events.
-`sequence_number` alone repeats across aggregates.
+- Event handlers (projectors, reactors, sagas) MUST be idempotent. Use `event_id`, or `aggregate_type` with `aggregate_id` and `sequence_number` (add the source context when
+`aggregate_type` can repeat across contexts), to detect and skip already-processed events.
+`sequence_number` alone repeats across aggregates, and `aggregate_id` alone may repeat across contexts.
 - **Outbox pattern:** When a command handler writes to the database AND publishes events, use the transactional outbox pattern —
 write events to an outbox table in the same transaction as the aggregate, then publish from the outbox asynchronously.
 This prevents dual-write problems.
