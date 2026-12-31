@@ -126,8 +126,9 @@ def _count_descriptions(node):
 
 @pytest.mark.parametrize("change", [_strip_descriptions, _rewrite_descriptions])
 @pytest.mark.parametrize("target", [str(EXAMPLES / s) for s in SAMPLES] + INVALID)
-def test_descriptions_never_change_the_result(target, change, fixtures):
-    documents, report = load(fixtures / target)
+def test_descriptions_never_change_the_result(target, change, fixtures, monkeypatch):
+    monkeypatch.chdir(fixtures)
+    documents, report = load(target)
     if len(report):
         pytest.skip("not well-formed YAML; there is no data to change")
     changed = [(file, change(copy.deepcopy(data))) for file, data in documents]

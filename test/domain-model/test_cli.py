@@ -51,6 +51,30 @@ def test_exit_2_for_a_folder_with_no_model(run_cli, tmp_path):
     assert run_cli(".", cwd=tmp_path) == (2, "", "error: .: no .yaml files found\n")
 
 
+def test_exit_2_for_a_path_outside_the_working_directory(run_cli, tmp_path):
+    (tmp_path / "inside").mkdir()
+    (tmp_path / "model.yaml").write_text("language: \"1.0\"\n")
+    outside = "error: ../model.yaml: is outside the working directory\n"
+    assert run_cli("../model.yaml", cwd=tmp_path / "inside") == (2, "", outside)
+    absolute = str(tmp_path / "model.yaml")
+    assert run_cli(absolute, cwd=tmp_path / "inside") == (2, "", "error: %s: is outside the working directory\n" % absolute)
+
+
+def test_exit_2_for_a_link_that_leads_out_of_the_working_directory(run_cli, tmp_path):
+    (tmp_path / "inside").mkdir()
+    (tmp_path / "model.yaml").write_text("language: \"1.0\"\n")
+    (tmp_path / "inside" / "link.yaml").symlink_to(tmp_path / "model.yaml")
+    (tmp_path / "inside" / "linked").symlink_to(tmp_path)
+    assert run_cli("link.yaml", cwd=tmp_path / "inside") == (2, "", "error: link.yaml: is outside the working directory\n")
+    assert run_cli("linked", cwd=tmp_path / "inside") == (2, "", "error: linked: is outside the working directory\n")
+    assert run_cli(".", cwd=tmp_path / "inside") == (2, "", "error: ./link.yaml: is outside the working directory\n")
+
+
+def test_an_absolute_path_inside_the_working_directory_is_read(run_cli, fixtures):
+    code, out, err = run_cli(str(fixtures / "rules" / "yaml" / "syntax" / "valid.yaml"))
+    assert (code, err) == (0, "") and out.startswith("valid: ")
+
+
 def test_exit_2_for_a_file_that_is_not_utf8(run_cli, tmp_path):
     (tmp_path / "model.yaml").write_bytes(b"context: caf\xe9\n")
     assert run_cli("model.yaml", cwd=tmp_path) == (2, "", "error: model.yaml: is not UTF-8 text\n")

@@ -16,6 +16,8 @@ from .static import Declarations, Rules
 
 EXIT_VALID, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 _SUFFIXES = (".yaml", ".yml")
+# The checkout that holds this script, so that its own examples can be validated from anywhere.
+_CHECKOUT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir))
 
 
 class ReadError(Exception):
@@ -26,16 +28,52 @@ def _posix(path: str) -> str:
     return path.replace(os.sep, "/")
 
 
+def _roots() -> List[str]:
+    """The folders a model may be read from: the working directory and this checkout."""
+    roots = [os.path.realpath(os.getcwd()), _CHECKOUT]
+    return [root for root in roots if os.path.dirname(root) != root]  # a filesystem root would allow everything
+
+
+def _listed(root: str, relative: str, shown: str) -> str:
+    """``root``/``relative``, built from directory listings only and never from the argument's own text."""
+    current = root
+    if relative == os.curdir:
+        return current
+    for part in relative.split(os.sep):
+        with os.scandir(current) as entries:
+            found = next((entry.path for entry in entries if entry.name == part), None)
+        if found is None:
+            raise ReadError("%s: no such file or directory" % _posix(shown))
+        current = found
+    return current
+
+
+def confined(path: str) -> str:
+    """The real location of ``path``, which must lie inside the working directory or this checkout.
+
+    The validator reads only what the caller could already read, but it is run by automation with
+    paths taken from a pull request, so it refuses ``..``, absolute paths and links that lead out.
+    """
+    real = os.path.realpath(path)
+    for root in _roots():
+        try:
+            inside = os.path.commonpath([root, real]) == root
+        except ValueError:  # Windows: another drive
+            inside = False
+        if inside:
+            return _listed(root, os.path.relpath(real, root), path)
+    raise ReadError("%s: is outside the working directory" % _posix(path))
+
+
 def model_files(path: str) -> List[str]:
     """The files of a model: one file, or a directory's documents and its slices/ documents."""
-    if os.path.isfile(path):
+    real = confined(path)
+    if os.path.isfile(real):
         return [path]
-    if not os.path.isdir(path):
-        raise ReadError("%s: no such file or directory" % _posix(path))
     files = []
-    for folder in (path, os.path.join(path, "slices")):
+    for shown, folder in ((path, real), (os.path.join(path, "slices"), os.path.join(real, "slices"))):
         if os.path.isdir(folder):
-            files += [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(_SUFFIXES)]
+            files += [os.path.join(shown, name) for name in sorted(os.listdir(folder)) if name.endswith(_SUFFIXES)]
     if not files:
         raise ReadError("%s: no .yaml files found" % _posix(path))
     return files
@@ -43,7 +81,7 @@ def model_files(path: str) -> List[str]:
 
 def read_text(path: str) -> str:
     try:
-        with open(path, "rb") as handle:
+        with open(confined(path), "rb") as handle:
             return handle.read().decode("utf-8")
     except OSError as error:
         raise ReadError("%s: cannot be read: %s" % (_posix(path), error.strerror)) from None

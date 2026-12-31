@@ -31,7 +31,9 @@ python3 scripts/validate-domain-model.py --list-rules
 ```
 
 `PATH` is one model: a single file, or a folder that holds one context document and its slice documents under
-`slices/`. In a product repo that folder is `_bmad-output/planning-artifacts/event-model/<context>/`.
+`slices/`. In a product repo that folder is `_bmad-output/planning-artifacts/event-model/<context>/`. A path must lie
+inside the working directory (or the checkout that holds the validator): `..`, an absolute path or a link that leads
+out of it is refused with exit code 2.
 
 | Exit code | Meaning |
 |---|---|
