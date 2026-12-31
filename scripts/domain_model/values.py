@@ -6,8 +6,8 @@ import datetime
 import re
 from typing import Optional
 
-_DECIMAL = re.compile(r"^(-?)(0|[1-9][0-9]*)\.([0-9]+)$")
-_INSTANT = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$")
+_DECIMAL = re.compile(r"^(-?)(0|[1-9][0-9]*)\.([0-9]+)\Z")
+_INSTANT = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z\Z")
 
 
 class Dec:
@@ -77,7 +77,7 @@ class Dec:
 
 
 def parse_date(text: object) -> Optional[datetime.date]:
-    if not isinstance(text, str) or not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", text):
+    if not isinstance(text, str) or not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", text):
         return None
     try:
         return datetime.date(int(text[0:4]), int(text[5:7]), int(text[8:10]))

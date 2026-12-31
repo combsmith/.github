@@ -47,6 +47,7 @@ def test_dates_are_real_calendar_dates(text, ok):
 @pytest.mark.parametrize("text,ok", [("2026-02-28T23:59:59Z", True), ("2026-02-28T24:00:00Z", False),
                                      ("2026-02-28T23:60:00Z", False), ("2026-02-28T23:59:60Z", False),
                                      ("2026-02-30T00:00:00Z", False), ("2026-02-28T23:59:59+01:00", False),
-                                     ("2026-02-28 23:59:59Z", False), (None, False)])
+                                     ("2026-02-28 23:59:59Z", False), ("2026-02-28T23:59:59Z\n", False),
+                                     (None, False)])
 def test_instants_are_utc_and_real(text, ok):
     assert parse_instant(text) == (text if ok else None)

@@ -25,6 +25,8 @@ IRREGULAR_PAST = frozenset((
 # Words that end in "ed" and are not past forms.
 NOT_PAST = frozenset(("Bed", "Bleed", "Breed", "Creed", "Deed", "Embed", "Exceed", "Feed", "Greed", "Heed", "Hundred",
                       "Need", "Proceed", "Red", "Reed", "Seed", "Speed", "Succeed", "Weed"))
+# Past forms spelled like the imperative: "SetPrice" is a command, "PriceSet" an event.
+IMPERATIVE_TOO = frozenset(("Put", "Read", "Run", "Set", "Shut", "Split"))
 _CONSTRAINTS = {
     "int": ("min", "max"),
     "decimal": ("scale", "min", "max"),
@@ -118,7 +120,7 @@ class Declarations:
             return "a command is an imperative verb and a noun, at least two words"
         if words[0] in QUERY_PREFIXES:
             return "a command does not start with %s; that names a query" % words[0]
-        if is_past(words[0]) or is_past(words[-1]):
+        if (is_past(words[0]) and words[0] not in IMPERATIVE_TOO) or is_past(words[-1]):
             return "a command is imperative; a past-tense name is an event"
         return None
 

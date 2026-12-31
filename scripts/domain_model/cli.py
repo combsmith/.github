@@ -149,6 +149,8 @@ def _text(findings: List[Finding]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys, "set_int_max_str_digits"):
+        sys.set_int_max_str_digits(0)  # integers have no size limit in the language
     parser = argparse.ArgumentParser(
         prog="validate-domain-model.py",
         description="Validate domain models. Exit 0: valid. Exit 1: invalid. Exit 2: usage or read error.")

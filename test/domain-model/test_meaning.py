@@ -33,7 +33,9 @@ def test_past_forms(word, past):
 
 @pytest.mark.parametrize("name,ok", [("CloseTicket", True), ("CheckInGuest", True), ("ArchiveClosedTicket", True),
                                      ("Close", False), ("TicketClosed", False), ("ClosedTicket", False),
-                                     ("GetTicket", False), ("ListTickets", False), ("SentMail", False)])
+                                     ("GetTicket", False), ("ListTickets", False), ("SentMail", False),
+                                     ("SetPrice", True), ("RunJob", True), ("PutItem", True), ("SplitOrder", True),
+                                     ("PriceSet", False)])
 def test_command_names(name, ok):
     assert (Declarations._command_form(name) is None) is ok
 
