@@ -145,8 +145,10 @@ entities:
       due_on: { type: date }
 ```
 
-A pattern is a sequence of characters and character classes, each with an optional repetition, and may use `\d`,
-`\w` and `\s` (ASCII). Groups, alternation, lookaround and back-references are rejected, so matching stays fast.
+A pattern is a sequence of characters and character classes, each with an optional repetition (`*`, `+`, `?`, `{m}`,
+`{m,}`, `{m,n}`), and may use `.`, `\d`, `\w` and `\s` (ASCII). Write `\` before any other special character to mean
+the character itself. Groups, alternation, anchors, lookaround and back-references are rejected. The validator matches
+a pattern itself, in time that grows with the length of the pattern times the length of the text, whatever the pattern.
 
 ## Rules
 
@@ -264,7 +266,8 @@ events:
 ```
 
 A command names its aggregate, its fields, its preconditions and the events it emits. Every field of an emitted event
-is given a value by a rule over the command and the state, so every event field has a source.
+is given a value by a rule over the command and the state, so every event field has a source. The identity of an
+emitted event is always the command's own: `{ ref: command.<identity> }`.
 
 ```yaml
 commands:
@@ -376,7 +379,7 @@ rule: it states an outcome, and it fails when the rules give a different one.
 
 | Slice `type` | Names | A case has | `then` |
 |---|---|---|---|
-| `state-change` | `command` | `given` events (optional), `when` the command's fields | `rejected: Name`, or `events` and optionally the whole `state` |
+| `state-change` | `command` | `given` events (optional), `when` the command's fields | `rejected: Name`, or `events` (empty when every `when` is false) and optionally the whole `state` |
 | `state-view` | `read_model` | `given` events | `rows`, all of them |
 | `automation` | `policy` | `given` events (optional), `when` one event | `commands`, possibly empty |
 | `translation` | `translation` | `when` the external input's fields | `commands` |
@@ -505,6 +508,7 @@ base model.
 | `event/change-target` | A change fits its target: append and remove need a list, clear an optional. |
 | `command/creation-order` | A creating event is emitted first and always. |
 | `command/foreign-event` | A command emits only events of its own aggregate. |
+| `command/event-identity` | An emitted event carries the identity its command names. |
 
 ### Meaning: sources, read models and slices
 
@@ -554,7 +558,8 @@ The validator proves what the table above says and no more.
 - **One context.** A model cannot refer to another context.
 - **No runtime concerns.** The event envelope (`event_id`, `correlation_id` and the rest in `cqrs.md`), storage,
   versions of stored events and idempotency are outside the language.
-- **Patterns** are matched by Python's `re` on the subset above. Another engine may differ on an edge case.
+- **Patterns** are matched by the validator's own matcher on the subset above. Another engine may differ on an edge
+  case, such as what `\w` or `.` accepts.
 - **Numbers have no size limit.** Overflow in the language a service is written in is not modelled.
 
 ## Versions

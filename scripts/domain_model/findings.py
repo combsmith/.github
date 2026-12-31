@@ -71,6 +71,7 @@ RULES: Dict[str, str] = {
     "event/change-target": "A change fits its target: append and remove need a list, clear an optional.",
     "command/creation-order": "A creating event is emitted first and always.",
     "command/foreign-event": "A command emits only events of its own aggregate.",
+    "command/event-identity": "An emitted event carries the identity its command names.",
     # Sources.
     "source/missing-field": "A mapping gives a value to every required field of its target.",
     "source/unknown-field": "A mapping names only fields of its target.",

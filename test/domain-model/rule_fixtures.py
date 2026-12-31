@@ -175,6 +175,7 @@ APPEND = "      - { append: notes, item: { ref: event.note } }\n"
 rule("event/change-target", [(APPEND, APPEND + "      - { clear: label }\n")], valid=[(APPEND, APPEND + "      - { clear: closed_on }\n")])
 rule("command/creation-order", [("      - event: TicketOpened\n        with:\n          ticket_id: { ref: command.ticket_id }", "      - event: TicketOpened\n        when: { bool: true }\n        with:\n          ticket_id: { ref: command.ticket_id }")])
 rule("command/foreign-event", EXTRA + [("          closed_on: { ref: command.closed_on }\n", "          closed_on: { ref: command.closed_on }\n      - event: QueueCreated\n        with:\n          queue_id: { ref: command.ticket_id }\n")], valid=EXTRA)
+rule("command/event-identity", [("          ticket_id: { ref: command.ticket_id }\n          added_on: { ref: command.added_on }", "          ticket_id: { ref: command.note.note_id }\n          added_on: { ref: command.added_on }")])
 rule("source/missing-field", [("      closed_on: { ref: event.added_on }\n", "")])
 rule("source/unknown-field", [("      closed_on: { ref: event.added_on }\n", "      closed_on: { ref: event.added_on }\n      colour: { text: \"red\" }\n")])
 rule("source/unsourced-field", [("      closed_on: { type: date, optional: true }\n", "      closed_on: { type: date, optional: true }\n      owner: { type: text, optional: true }\n")])

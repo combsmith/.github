@@ -91,7 +91,7 @@ requires us to avoid.
 
 ## Consequences
 
-- We own a language: about 2,400 lines of Python, a schema and 74 rules, each with a valid and an invalid fixture.
+- We own a language: about 2,600 lines of Python, a schema and 75 rules, each with a valid and an invalid fixture.
 - `standards/event-driven-services.md` ([#1878](https://github.com/combsmith/.github/pull/1878)) still says "no expressions, conditions" and shows a different example.
   That file is not changed here; it needs a follow-up once both changes are merged.
 - The validator is not a required check anywhere. A product repo adopts it in the pilot.

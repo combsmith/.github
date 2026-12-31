@@ -6,6 +6,7 @@ import json
 import re
 from typing import Dict, List, Optional, Set
 
+from . import patterns
 from .expr import Checker, Scope
 from .findings import Src
 from .model import BOOL, ID, SECTIONS, FieldT, Fields, Model, equatable, show
@@ -50,38 +51,12 @@ def parse_bound(base: str, raw: object):
 
 
 def pattern_problem(pattern: str) -> Optional[str]:
-    """Patterns are a small subset of regular expressions, matched against the whole text.
-
-    A pattern is a sequence of characters and character classes, each with an
-    optional repetition. Groups, alternation, lookaround and back-references
-    are left out, so matching cannot take exponential time.
-    """
-    if re.search(r"\\[0-9A-Za-z]", re.sub(r"\\[dws]", "", pattern)):
-        return "a pattern may use the escapes \\d, \\w and \\s only"
+    """Why ``pattern`` is not a pattern of the subset in patterns.py, or None when it is one."""
     try:
-        re.compile(pattern)
-    except re.error as error:
-        return "not a valid pattern: %s" % error.msg
-    if _has_group_or_alternation(pattern):
-        return "a pattern is characters and classes with repetition; groups and alternation are not allowed"
+        patterns.parse(pattern)
+    except patterns.PatternError as error:
+        return str(error)
     return None
-
-
-def _has_group_or_alternation(pattern: str) -> bool:
-    index = 0
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\":
-            index += 1
-        elif char == "[":
-            index += 2 if pattern[index + 1] == "^" else 1
-            index += 1 if pattern[index] == "]" else 0
-            while pattern[index] != "]":
-                index += 2 if pattern[index] == "\\" else 1
-        elif char in "()|":
-            return True
-        index += 1
-    return False
 
 
 class Declarations:
@@ -471,6 +446,11 @@ class Rules:
         if decl.get("creates") and (index > 0 or "when" in emit):
             self.report.add(src.at("event"), "command/creation-order",
                             "'%s' creates the aggregate; it is emitted first and always" % event)
+        identity = self.model.section("aggregates")[aggregate]["identity"]
+        if identity in emit["with"] and emit["with"][identity] != {"ref": "command.%s" % identity}:
+            self.report.add(src.at("with", identity), "command/event-identity",
+                            "'%s' is the identity of %s; an emitted event takes it from the command: { ref: command.%s }"
+                            % (identity, aggregate, identity))
         if "when" in emit:
             self.checker.expect(emit["when"], src.at("when"), scope, BOOL, "when")
         self._mapping(emit["with"], src.at("with"), self.model.fields("events", event), scope, "event " + event)

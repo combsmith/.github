@@ -65,6 +65,48 @@ def test_patterns_are_a_plain_subset(pattern, ok):
     assert (pattern_problem(pattern) is None) is ok
 
 
+@pytest.mark.parametrize("pattern,message", [
+    ("ab\\", "not a valid pattern: it ends with a lone backslash"),
+    ("^ab$", "not a valid pattern: the whole text always has to match, so ^ and $ are not used"),
+    ("*a", "not a valid pattern: nothing to repeat"),
+    ("a]", "not a valid pattern: write \\] for the character itself"),
+    ("a{2", "not a valid pattern: a repetition is written {m}, {m,} or {m,n}"),
+    ("a{3,2}", "not a valid pattern: a repetition {m,n} needs m to be at most n"),
+    ("a+?", "not a valid pattern: one repetition for each item"),
+    ("a{2}{3}", "not a valid pattern: one repetition for each item"),
+    ("[z-a]", "not a valid pattern: bad character range z-a"),
+    ("[a\\b]", "a pattern may use the escapes \\d, \\w and \\s only"),
+])
+def test_what_is_wrong_with_a_pattern_is_said(pattern, message):
+    assert pattern_problem(pattern) == message
+
+
+@pytest.mark.parametrize("pattern,text,ok", [
+    ("", "", True), ("", "a", False), ("abc", "abc", True), ("abc", "abcd", False), ("abc", "ab", False),
+    ("a*", "", True), ("a*", "aaaa", True), ("a+", "", False), ("a?b", "b", True), ("a?b", "aab", False),
+    ("a{2}", "aa", True), ("a{2}", "aaa", False), ("a{2,}", "aaaaa", True), ("a{2,}", "a", False),
+    ("a{1,3}b", "aaab", True), ("a{1,3}b", "aaaab", False), ("a{0}b", "b", True),
+    ("[0-9]{13}", "9780306406157", True), ("[0-9]{13}", "97803064061", False), ("[^a-c]+", "xyz", True), ("[^a-c]+", "xbz", False),
+    (r"\d+-\w+\s?", "12-ab_c ", True), (r"\d+", "\u0663", False), (r"\w", "\u00e9", False), (".", "x", True), (".", "\n", False),
+    (r"\.\*", ".*", True), (r"\.\*", "ab", False), ("[]x]+", "]x]", True), (r"[\]\\]+", "]\\", True),
+    ("a*a*a*b", "aaab", True), ("a*ab", "aaab", True), (".*b.*", "aabaa", True), (".*b.*", "aaaa", False),
+    ("x*[a-z]{2}x*", "xx", True), ("a?a?a?aaa", "aaa", True), ("a?a?a?aaa", "aa", False),
+])
+def test_matching_a_pattern(pattern, text, ok):
+    import re
+
+    from domain_model import patterns
+    assert patterns.matches(patterns.parse(pattern), text) is ok
+    assert (re.fullmatch(pattern, text, re.ASCII) is not None) is ok  # the same answer as the usual engine
+
+
+def test_matching_never_backtracks():
+    from domain_model import patterns
+    items = patterns.parse("a*" * 40 + "b" + "[a-z]*" * 40 + "c")
+    assert patterns.matches(items, "a" * 5000) is False  # the usual engine would not finish
+    assert patterns.matches(items, "a" * 5000 + "b" + "q" * 5000 + "c") is True
+
+
 @pytest.mark.parametrize("old,new,message", [
     ("    min_length: 1\n", "    min_length: 1\n    min: 1\n", "'min' does not apply to base text"),
     ("    scale: 2\n", "", "a decimal value type states its scale"),
@@ -222,6 +264,13 @@ def test_an_emit_with_a_false_condition_emits_nothing(findings_for):
     conditional = "      - event: NoteAdded\n        when: { ne: [{ ref: command.note.body }, { text: \"tray two\" }] }\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
     found = findings_for(edited((emit, conditional)))
     assert rules(found) == ["case/then-mismatch"] and "the rules give []" in found[0][1]
+
+
+def test_a_case_can_expect_an_accepted_command_that_emits_nothing(findings_for):
+    emit = "      - event: NoteAdded\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
+    conditional = "      - event: NoteAdded\n        when: { ne: [{ ref: command.note.body }, { text: \"tray two\" }] }\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
+    expected = "          events:\n            - event: NoteAdded\n              with: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray two\" } }\n      - name: an-empty-note"
+    assert findings_for(edited((emit, conditional), (expected, "          events: []\n      - name: an-empty-note"))) == []
 
 
 def test_preconditions_are_checked_in_order_and_the_first_failure_is_the_rejection(findings_for):

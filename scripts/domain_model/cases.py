@@ -7,9 +7,9 @@ outcome it expects. A case that expects anything else fails.
 from __future__ import annotations
 
 import json
-import re
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from . import patterns
 from .expr import EvalError, Evaluator
 from .findings import Src
 from .model import FieldT, Fields, Model, Type, show
@@ -157,7 +157,7 @@ class Engine:
         if base == "text":
             if len(value) < decl.get("min_length", 0) or len(value) > decl.get("max_length", len(value)):
                 problems.append("%s breaks the length limits of %s" % (shown, name))
-            if "pattern" in decl and not re.fullmatch(decl["pattern"], value, re.ASCII):
+            if "pattern" in decl and not patterns.matches(patterns.parse(decl["pattern"]), value):
                 problems.append("%s does not match the pattern of %s" % (shown, name))
         return problems
 
