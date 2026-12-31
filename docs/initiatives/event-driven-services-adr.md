@@ -26,7 +26,7 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
    not need a new database.
 3. **Portable core.** Domain code sees Postgres-backed ports and a publisher port. Cloud services are adapters.
 4. **Models live in git, in a language of our own.** It is a declarative DSL in YAML with a JSON Schema and a validator. It
-   says what the service does, never how. The standard lists what it must do; the schema is a later change.
+   says what the service does, never how. Rules are formal and checked by script, never prose, and no domain is built in. The standard lists what it must do; the schema is a later change.
 5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
 
 ## Consequences

@@ -61,20 +61,25 @@ are settled in review of this standard; the exact field names are settled with t
 ### What the language must do
 
 1. **Say what, not how.** It declares contexts, aggregates, events, commands, read models, screens, processors, slices and
-   cases. It holds no expressions, conditions, loops, code, cloud names or table names. A business rule is written as cases.
-2. **Define each thing once.** The context file declares the events and aggregates that slices share. Slices refer to them
+   cases. It holds no program code, cloud names or table names.
+2. **Define rules formally, never in prose.** Enums, invariants, state transitions, preconditions and other rules are typed
+   declarations that a script can evaluate, always with the same result. Free text appears only in context fields such as
+   `description`, which never affect validation. Cases are examples checked against the rules; they do not define them.
+3. **Stay generic.** The language names no business domain. A new domain needs no change to the schema or the validator.
+4. **Define each thing once.** The context file declares the events and aggregates that slices share. Slices refer to them
    by name.
-3. **Carry a version.** Every file names the language version it uses. A breaking change to the language is a new major
+5. **Carry a version.** Every file names the language version it uses. A breaking change to the language is a new major
    version and follows [breaking changes](../docs/agents/breaking-changes.md).
-4. **Use our names.** Commands, events and queries follow the naming rules in [`cqrs.md`](../docs/agents/cqrs.md).
-5. **Stay plain YAML.** YAML 1.2, with no anchors, aliases, merge keys, custom tags or duplicate keys, so that a file means
+6. **Use our names.** Commands, events and queries follow the naming rules in [`cqrs.md`](../docs/agents/cqrs.md).
+7. **Stay plain YAML.** YAML 1.2, with no anchors, aliases, merge keys, custom tags or duplicate keys, so that a file means
    the same to every parser and reads cleanly in a diff.
-6. **Hold no real data.** Cases use invented values, never personal data or secrets.
+8. **Hold no real data.** Cases use invented values, never personal data or secrets.
 
 Files live in the repo that builds the service, under `_bmad-output/planning-artifacts/event-model/<context>/`:
 `context.yaml` for the shared definitions, and `slices/<slice>.yaml` for each slice.
 
-This example shows the intended shape. It is not the schema.
+This example shows the intended shape of a slice. It is not the schema, and it leaves out the rules, which the context file
+declares.
 
 ```yaml
 language: "1.0"
@@ -106,7 +111,7 @@ cases:
 | Layer | Checks | Done by |
 |---|---|---|
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
-| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; each state change has an accepted case and, where it can refuse, a refused one | Validator script |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one | Validator script |
 
 - The schema and the validator live together in this repo and are released together with
   [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
