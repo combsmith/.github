@@ -40,6 +40,8 @@ _FLOAT = re.compile(
 _NULLS = ("", "~", "null", "Null", "NULL")
 # Forms that YAML 1.2 reads as a number and YAML 1.1 as a string.
 _YAML12_ONLY_NUMBER = re.compile(r"^0o[0-7]+$")
+# YAML 1.1 booleans that some 1.1 parsers resolve and others do not.
+_SHORT_BOOLEANS = ("y", "Y", "n", "N")
 _STR_TAG = "tag:yaml.org,2002:str"
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
@@ -97,10 +99,10 @@ class _Reader:
             event = next(self._events)
 
     def _node(self, event, path: Path):
-        self._check_props(event, path)
         if isinstance(event, AliasEvent):
             self._problem(event, "yaml/alias", "alias '*%s' is not allowed" % event.anchor, path)
             return _INVALID
+        self._check_props(event, path)
         if isinstance(event, ScalarEvent):
             return self._scalar(event, path)
         if isinstance(event, SequenceStartEvent):
@@ -171,7 +173,7 @@ class _Reader:
         if tag == _MERGE_TAG:
             self._problem(event, "yaml/merge-key", "merge key '<<' is not allowed", path)
             return _INVALID
-        if tag != _STR_TAG or _YAML12_ONLY_NUMBER.match(text):
+        if tag != _STR_TAG or _YAML12_ONLY_NUMBER.match(text) or text in _SHORT_BOOLEANS:
             self._problem(event, "yaml/ambiguous-scalar", "'%s' is read differently by different YAML parsers; quote it" % text, path)
             return _INVALID
         return text

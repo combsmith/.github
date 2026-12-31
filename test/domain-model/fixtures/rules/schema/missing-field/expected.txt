@@ -1,0 +1,2 @@
+rules/schema/missing-field/invalid.yaml:38:3: schema/missing-field: 'identity' is a required property (at /aggregates/Ticket)
+invalid: problems found: 1

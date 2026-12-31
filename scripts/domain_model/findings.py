@@ -69,7 +69,7 @@ RULES: Dict[str, str] = {
     "event/changes-identity": "Only a creating event sets the identity field.",
     "event/duplicate-change": "An event changes a state field at most once.",
     "event/change-target": "A change fits its target: append and remove need a list, clear an optional.",
-    "command/creation-order": "A creating event is emitted first and without a condition.",
+    "command/creation-order": "A creating event is emitted first and always.",
     "command/foreign-event": "A command emits only events of its own aggregate.",
     # Sources.
     "source/missing-field": "A mapping gives a value to every required field of its target.",

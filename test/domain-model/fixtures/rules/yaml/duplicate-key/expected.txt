@@ -1,0 +1,2 @@
+rules/yaml/duplicate-key/invalid.yaml:3:1: yaml/duplicate-key: key 'context' is already used in this mapping (at /context)
+invalid: problems found: 1

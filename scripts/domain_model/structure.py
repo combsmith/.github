@@ -47,10 +47,13 @@ def _exactly_one(error):
 def _describe(error):
     """Turn one jsonschema error into (rule id, extra path keys, message)."""
     keyword = error.validator
-    if error.validator_value is False:
+    if error.schema is False:
         return "schema/unknown-field", (), "this field is not allowed here"
     if "propertyNames" in error.absolute_schema_path:
-        return "schema/name", (), "'%s' is not a valid name here; it must match %s" % (error.instance, error.validator_value)
+        message = "'%s' is not a valid name here; it must match %s" % (error.instance, error.validator_value)
+        return "schema/name", (error.instance,), message
+    if keyword == "type" and error.schema.get("$comment") == "expression":
+        return "schema/type", (), "a rule is written as one operator with its operands, never as text or a bare value"
     if keyword in ("additionalProperties", "unevaluatedProperties"):
         names = sorted(n for n in _QUOTED.findall(error.message) if n in error.instance)
         return _KIND[keyword], tuple(names[:1]), "unknown field: " + ", ".join(names)

@@ -25,7 +25,7 @@ cases:
         period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
         returned_on: "2026-03-12"
         fee_charged: "0.00"
-  - name: a-worn-copy-four-days-late-costs-two-fifty
+  - name: a-scuffed-copy-four-days-late-costs-two-fifty
     given:
       - event: CopyLent
         with:
@@ -35,11 +35,11 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: LoanMarkedOverdue
         with: { loan_id: loan-1, as_of: "2026-03-17" }
-    when: { loan_id: loan-1, returned_on: "2026-03-20", condition: worn }
+    when: { loan_id: loan-1, returned_on: "2026-03-20", condition: scuffed }
     then:
       events:
         - event: CopyReturned
-          with: { loan_id: loan-1, returned_on: "2026-03-20", condition: worn, fee: "2.50" }
+          with: { loan_id: loan-1, returned_on: "2026-03-20", condition: scuffed, fee: "2.50" }
       state:
         loan_id: loan-1
         member_id: member-1

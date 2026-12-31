@@ -1,0 +1,271 @@
+language: "1.0"
+context: parcel-locker
+description: >-
+  A second, small sample with nothing in common with the first. A courier leaves a
+  parcel in a locker compartment; the recipient collects it with a code before
+  the hold runs out. It is one file, with its slices inline.
+
+enums:
+  ParcelStage:
+    values: [stored, collected, expired]
+
+values:
+  PickupCode:
+    base: text
+    pattern: "[A-Z0-9]{6}"
+  Compartment:
+    base: int
+    min: 1
+    max: 48
+
+aggregates:
+  Parcel:
+    identity: parcel_id
+    state:
+      parcel_id: { type: id }
+      compartment: { type: Compartment }
+      pickup_code: { type: PickupCode }
+      stage: { type: ParcelStage }
+      stored_at: { type: instant }
+      hold_until: { type: instant }
+      released_at: { type: instant, optional: true }
+    invariants:
+      - name: the-hold-ends-after-storing
+        rule: { lt: [{ ref: state.stored_at }, { ref: state.hold_until }] }
+      - name: a-parcel-is-released-after-storing
+        rule:
+          unwrap:
+            of: { ref: state.released_at }
+            as: released
+            then: { gte: [{ ref: released }, { ref: state.stored_at }] }
+            else: { bool: true }
+    lifecycle:
+      field: stage
+      initial: stored
+      terminal: [collected, expired]
+      transitions:
+        - { from: stored, to: collected, event: ParcelCollected }
+        - { from: stored, to: expired, event: ParcelExpired }
+    refusals:
+      absent: ParcelNotFound
+      present: ParcelAlreadyStored
+      transition: ParcelNoLongerStored
+
+events:
+  ParcelStored:
+    aggregate: Parcel
+    creates: true
+    fields:
+      parcel_id: { type: id }
+      compartment: { type: Compartment }
+      pickup_code: { type: PickupCode }
+      stored_at: { type: instant }
+      hold_until: { type: instant }
+    changes:
+      - { set: parcel_id, to: { ref: event.parcel_id } }
+      - { set: compartment, to: { ref: event.compartment } }
+      - { set: pickup_code, to: { ref: event.pickup_code } }
+      - { set: stored_at, to: { ref: event.stored_at } }
+      - { set: hold_until, to: { ref: event.hold_until } }
+  ParcelCollected:
+    aggregate: Parcel
+    fields:
+      parcel_id: { type: id }
+      collected_at: { type: instant }
+    changes:
+      - { set: released_at, to: { ref: event.collected_at } }
+  ParcelExpired:
+    aggregate: Parcel
+    fields:
+      parcel_id: { type: id }
+      expired_at: { type: instant }
+    changes:
+      - { set: released_at, to: { ref: event.expired_at } }
+
+commands:
+  StoreParcel:
+    aggregate: Parcel
+    fields:
+      parcel_id: { type: id }
+      compartment: { type: Compartment }
+      pickup_code: { type: PickupCode }
+      stored_at: { type: instant }
+      hold_until: { type: instant }
+    emits:
+      - event: ParcelStored
+        with:
+          parcel_id: { ref: command.parcel_id }
+          compartment: { ref: command.compartment }
+          pickup_code: { ref: command.pickup_code }
+          stored_at: { ref: command.stored_at }
+          hold_until: { ref: command.hold_until }
+  CollectParcel:
+    aggregate: Parcel
+    fields:
+      parcel_id: { type: id }
+      pickup_code: { type: PickupCode }
+      collected_at: { type: instant }
+    requires:
+      - name: the-code-matches
+        rule: { eq: [{ ref: command.pickup_code }, { ref: state.pickup_code }] }
+        rejection: PickupCodeWrong
+      - name: the-hold-has-not-run-out
+        rule: { lte: [{ ref: command.collected_at }, { ref: state.hold_until }] }
+        rejection: HoldPeriodOver
+    emits:
+      - event: ParcelCollected
+        with:
+          parcel_id: { ref: command.parcel_id }
+          collected_at: { ref: command.collected_at }
+  ExpireParcel:
+    aggregate: Parcel
+    fields:
+      parcel_id: { type: id }
+      as_of: { type: instant }
+    requires:
+      - name: the-hold-has-run-out
+        rule: { gt: [{ ref: command.as_of }, { ref: state.hold_until }] }
+        rejection: HoldPeriodNotOver
+    emits:
+      - event: ParcelExpired
+        with:
+          parcel_id: { ref: command.parcel_id }
+          expired_at: { ref: command.as_of }
+
+read_models:
+  OccupiedCompartments:
+    key: parcel_id
+    fields:
+      parcel_id: { type: id }
+      compartment: { type: Compartment }
+    projections:
+      - event: ParcelStored
+        action: insert
+        key: { ref: event.parcel_id }
+        set:
+          compartment: { ref: event.compartment }
+      - { event: ParcelCollected, action: delete, key: { ref: event.parcel_id } }
+      - { event: ParcelExpired, action: delete, key: { ref: event.parcel_id } }
+
+queries:
+  CountOccupiedCompartments:
+    read_model: OccupiedCompartments
+
+slices:
+  store-parcel:
+    type: state-change
+    command: StoreParcel
+    cases:
+      - name: a-courier-stores-a-parcel
+        when:
+          parcel_id: parcel-1
+          compartment: 7
+          pickup_code: "K4T9QZ"
+          stored_at: "2026-05-04T09:00:00Z"
+          hold_until: "2026-05-07T09:00:00Z"
+        then:
+          events:
+            - event: ParcelStored
+              with:
+                parcel_id: parcel-1
+                compartment: 7
+                pickup_code: "K4T9QZ"
+                stored_at: "2026-05-04T09:00:00Z"
+                hold_until: "2026-05-07T09:00:00Z"
+  collect-parcel:
+    type: state-change
+    command: CollectParcel
+    cases:
+      - name: the-recipient-collects-with-the-right-code
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+        when: { parcel_id: parcel-1, pickup_code: "K4T9QZ", collected_at: "2026-05-05T18:30:00Z" }
+        then:
+          events:
+            - event: ParcelCollected
+              with: { parcel_id: parcel-1, collected_at: "2026-05-05T18:30:00Z" }
+      - name: a-wrong-code-opens-nothing
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+        when: { parcel_id: parcel-1, pickup_code: "AAAAAA", collected_at: "2026-05-05T18:30:00Z" }
+        then:
+          rejected: PickupCodeWrong
+      - name: a-late-recipient-is-turned-away
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+        when: { parcel_id: parcel-1, pickup_code: "K4T9QZ", collected_at: "2026-05-07T09:00:01Z" }
+        then:
+          rejected: HoldPeriodOver
+  expire-parcel:
+    type: state-change
+    command: ExpireParcel
+    cases:
+      - name: a-parcel-expires-after-the-hold
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+        when: { parcel_id: parcel-1, as_of: "2026-05-07T09:00:01Z" }
+        then:
+          events:
+            - event: ParcelExpired
+              with: { parcel_id: parcel-1, expired_at: "2026-05-07T09:00:01Z" }
+      - name: a-parcel-does-not-expire-early
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+        when: { parcel_id: parcel-1, as_of: "2026-05-06T09:00:00Z" }
+        then:
+          rejected: HoldPeriodNotOver
+  occupied-compartments:
+    type: state-view
+    read_model: OccupiedCompartments
+    cases:
+      - name: a-collected-parcel-frees-its-compartment
+        given:
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-1
+              compartment: 7
+              pickup_code: "K4T9QZ"
+              stored_at: "2026-05-04T09:00:00Z"
+              hold_until: "2026-05-07T09:00:00Z"
+          - event: ParcelStored
+            with:
+              parcel_id: parcel-2
+              compartment: 12
+              pickup_code: "B7M2XD"
+              stored_at: "2026-05-04T10:00:00Z"
+              hold_until: "2026-05-07T10:00:00Z"
+          - event: ParcelCollected
+            with: { parcel_id: parcel-1, collected_at: "2026-05-05T18:30:00Z" }
+        then:
+          rows:
+            - { parcel_id: parcel-2, compartment: 12 }

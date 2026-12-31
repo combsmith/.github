@@ -259,6 +259,8 @@ class Rules:
 
     def _has_identity(self, section: str, name: str, aggregate: str) -> None:
         identity = self.model.section("aggregates")[aggregate]["identity"]
+        if self.model.fields("aggregates", aggregate).get(identity, FieldT(("none",))).type != ID:
+            return  # reported once, on the aggregate
         if self.model.fields(section, name).get(identity, FieldT(("none",))).type != ID:
             self.report.add(self.model.src(section, name, "fields"), "aggregate/identity-missing",
                             "'%s' needs the field '%s' of type id, the identity of %s" % (name, identity, aggregate))
@@ -317,6 +319,8 @@ class Rules:
         if not self._resolve("events", event, src.at("event"), "event"):
             return
         decl = self.model.section("events")[event]
+        if decl["aggregate"] not in self.model.section("aggregates"):
+            return  # reported once, on the event
         if decl["aggregate"] != name:
             self.report.add(src.at("event"), "machine/foreign-trigger", "'%s' is an event of %s, not of %s" % (event, decl["aggregate"], name))
             return
@@ -434,13 +438,15 @@ class Rules:
         if not self._resolve("events", event, src.at("event"), "event"):
             return
         decl = self.model.section("events")[event]
+        if decl["aggregate"] not in self.model.section("aggregates"):
+            return  # reported once, on the event
         if decl["aggregate"] != aggregate:
             self.report.add(src.at("event"), "command/foreign-event",
                             "'%s' is an event of %s; %s acts on %s" % (event, decl["aggregate"], name, aggregate))
             return
         if decl.get("creates") and (index > 0 or "when" in emit):
             self.report.add(src.at("event"), "command/creation-order",
-                            "'%s' creates the aggregate; it is emitted first and without a condition" % event)
+                            "'%s' creates the aggregate; it is emitted first and always" % event)
         if "when" in emit:
             self.checker.expect(emit["when"], src.at("when"), scope, BOOL, "when")
         self._mapping(emit["with"], src.at("with"), self.model.fields("events", event), scope, "event " + event)

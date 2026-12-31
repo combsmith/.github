@@ -1,0 +1,2 @@
+rules/yaml/anchor/invalid.yaml:7:13: yaml/anchor: anchor '&phases' is not allowed (at /enums/Phase/values)
+invalid: problems found: 1

@@ -75,13 +75,11 @@ def _assemble(documents: List[Tuple[str, dict]], target: str, report: Report) ->
     return Model(context_file, context, slices, report)
 
 
-def validate(target: str, report: Report) -> int:
-    """Validate one model. Each layer runs only when the one before it found nothing."""
-    documents = []
-    for path in model_files(target):
-        documents.append((_posix(path), strict_yaml.load(read_text(path), _posix(path), report)))
-    if len(report):
-        return 0
+def check_documents(documents: List[Tuple[str, dict]], target: str, report: Report) -> int:
+    """Check parsed documents. Each layer runs only when the one before it found nothing.
+
+    Return the number of cases that were run.
+    """
     for file, document in documents:
         structure.check(document, file, report)
     if len(report):
@@ -96,6 +94,16 @@ def validate(target: str, report: Report) -> int:
     if len(report):
         return 0
     return CaseRunner(model).run()
+
+
+def validate(target: str, report: Report) -> int:
+    """Validate the model at ``target``: strict YAML first, then structure and meaning."""
+    documents = []
+    for path in model_files(target):
+        documents.append((_posix(path), strict_yaml.load(read_text(path), _posix(path), report)))
+    if len(report):
+        return 0
+    return check_documents(documents, target, report)
 
 
 def _text(findings: List[Finding]) -> str:
@@ -119,19 +127,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.paths:
         parser.print_usage(sys.stderr)
         return EXIT_USAGE
-    report = Report()
     cases = 0
+    findings: List[Finding] = []
     try:
         for target in args.paths:
+            report = Report()  # one per model, so one model's problems never stop another's checks
             cases += validate(target, report)
+            findings += report.findings()
     except ReadError as error:
         sys.stderr.write("error: %s\n" % error)
         return EXIT_USAGE
-    findings = report.findings()
+    findings = sorted(set(findings))
     if args.format == "json":
         payload = {"valid": not findings, "cases": cases, "findings": [f._asdict() for f in findings]}
         sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     else:
         sys.stdout.write(_text(findings))
-        sys.stdout.write("valid: %d cases hold\n" % cases if not findings else "invalid: %d problems\n" % len(findings))
+        sys.stdout.write("valid: cases run: %d\n" % cases if not findings else "invalid: problems found: %d\n" % len(findings))
     return EXIT_INVALID if findings else EXIT_VALID

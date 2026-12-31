@@ -10,7 +10,7 @@ enums:
     values: [on_loan, overdue, fee_due, closed, written_off]
   CopyCondition:
     description: The state of a copy when it comes back.
-    values: [good, worn, damaged]
+    values: [good, scuffed, damaged]
   MemberStanding:
     values: [active, suspended]
 
@@ -289,7 +289,7 @@ commands:
                   value: { ref: command.condition }
                   cases:
                     good: { decimal: "0.00" }
-                    worn: { decimal: "1.50" }
+                    scuffed: { decimal: "1.50" }
                     damaged: { decimal: "20.00" }
               - if:
                   cond: { gt: [{ ref: command.returned_on }, { ref: state.period.due_on }] }

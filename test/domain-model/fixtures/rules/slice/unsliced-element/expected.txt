@@ -1,0 +1,2 @@
+rules/slice/unsliced-element/invalid.yaml:136:3: slice/unsliced-element: 'TicketList' has no slice, so no case checks it (at /read_models/TicketList)
+invalid: problems found: 1

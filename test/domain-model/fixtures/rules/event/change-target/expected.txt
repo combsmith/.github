@@ -1,0 +1,2 @@
+rules/event/change-target/invalid.yaml:85:11: event/change-target: clear needs an optional field; 'label' is text (at /events/NoteAdded/changes/1/clear)
+invalid: problems found: 1

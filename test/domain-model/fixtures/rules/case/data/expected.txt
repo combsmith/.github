@@ -1,0 +1,2 @@
+rules/case/data/invalid.yaml:230:33: case/data: "2026-02-31" is not a value of type date (at /slices/close-ticket/cases/0/when/closed_on)
+invalid: problems found: 1

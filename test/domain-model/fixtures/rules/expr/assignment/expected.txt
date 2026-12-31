@@ -1,0 +1,2 @@
+rules/expr/assignment/invalid.yaml:75:23: expr/assignment: state field 'price' is decimal, but the value given is text (at /events/TicketOpened/changes/2/to)
+invalid: problems found: 1

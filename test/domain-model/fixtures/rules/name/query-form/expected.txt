@@ -1,0 +1,2 @@
+rules/name/query-form/invalid.yaml:156:3: name/query-form: 'TicketsQuery': a query starts with Get, List, Search, Count, then a noun (at /queries/TicketsQuery)
+invalid: problems found: 1

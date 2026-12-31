@@ -1,0 +1,2 @@
+rules/yaml/merge-key/invalid.yaml:9:5: yaml/merge-key: merge key '<<' is not allowed (at /enums/Urgency)
+invalid: problems found: 1

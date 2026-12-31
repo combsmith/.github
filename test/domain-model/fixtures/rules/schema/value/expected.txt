@@ -1,0 +1,2 @@
+rules/schema/value/invalid.yaml:144:9: schema/value: 'upsert' is not one of ['insert', 'update', 'delete'] (at /read_models/TicketList/projections/0/action)
+invalid: problems found: 1

@@ -1,0 +1,2 @@
+rules/case/invariant-violated/invalid.yaml:196:9: case/invariant-violated: case 'a-ticket-is-opened': after TicketOpened: invariant 'price-stays-below-the-limit' of Ticket does not hold (at /slices/open-ticket/cases/0)
+invalid: problems found: 1
