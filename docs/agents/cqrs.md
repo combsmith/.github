@@ -32,7 +32,7 @@ Event Sourcing is the default for complex bounded contexts and is not used for s
 | Concept | Convention | Examples |
 |---------|-----------|----------|
 | **Command** | Imperative verb + noun | `PlaceOrder`, `CancelSubscription`, `AssignRole` |
-| **Event** | Past-tense verb + noun | `OrderPlaced`, `SubscriptionCancelled`, `RoleAssigned` |
+| **Event** | Noun + past-tense verb | `OrderPlaced`, `SubscriptionCancelled`, `RoleAssigned` |
 | **Query** | `Get`/`List`/`Search`/`Count` + noun | `GetOrderById`, `ListActiveUsers`, `SearchProducts` |
 | **Command handler** | `Handle(cmd)` or `<CommandName>Handler` | `PlaceOrderHandler` |
 | **Event handler** | `On<EventName>` or `<EventName>Handler` | `OnOrderPlaced` |
