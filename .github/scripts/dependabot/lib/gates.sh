@@ -334,7 +334,9 @@ dependabot_update_gate() {
   return 1
 }
 
-# The label that holds a PR for a person. Automation never merges past it.
+# The label that holds a PR for a person (matched case-insensitively). The
+# rebase merger never merges past it; native auto-merge enabled by
+# dependabot-automerge is not stopped by this label.
 DEPENDABOT_HOLD_LABEL="needs-human-review"
 
 # dependabot_hold_gate PR_JSON
@@ -357,7 +359,7 @@ dependabot_hold_gate() {
     | [$reviews[] | select(.state == "CHANGES_REQUESTED") | .author.login // "a deleted account"] as $by
     | if ($by | length) > 0 then "block\tchanges requested by \($by | join(", "))"
       elif .reviewDecision == "CHANGES_REQUESTED" then "block\tchanges requested"
-      elif any($labels[]; .name == $label) then "block\tlabelled \($label)"
+      elif any($labels[]; (.name | type) == "string" and (.name | ascii_downcase) == $label) then "block\tlabelled \($label)"
       else "pass\tno hold" end
   ' <<<"$pr_json" 2>/dev/null) || out=""
 

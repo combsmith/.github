@@ -840,6 +840,12 @@ _hold_state() { tt_pr_state "$(_ok_nodes)" | jq -c "$1"; }
   [ "$status" -eq 1 ]
 }
 
+@test "hold: the label matches case-insensitively" {
+  run dependabot_hold_gate "$(_hold_state '.labels.nodes += [{name:"Needs-Human-Review"}]')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs-human-review"* ]]
+}
+
 @test "hold: the needs-human-review label blocks" {
   run dependabot_hold_gate "$(_hold_state '.labels.nodes += [{name:"needs-human-review"}]')"
   [ "$status" -eq 1 ]
