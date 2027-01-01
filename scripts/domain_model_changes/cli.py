@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import List, Optional
 
@@ -28,7 +29,7 @@ def _arguments(argv: Optional[List[str]]) -> argparse.Namespace:
     parser.add_argument("--blocking", choices=("true", "false"), default="true", help="false: only report, and exit 0 whatever the verdict")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--annotations", action="store_true", help="also print GitHub annotations")
-    parser.add_argument("--summary", metavar="FILE", help="also append a Markdown summary to FILE")
+    parser.add_argument("--summary", action="store_true", help="also append a Markdown summary to the file that GITHUB_STEP_SUMMARY names")
     parser.add_argument("--list-rules", action="store_true", help="print every rule as a Markdown table")
     args = parser.parse_args(argv)
     args.paths = [line.strip() for path in args.paths for line in path.splitlines() if line.strip()]
@@ -36,6 +37,17 @@ def _arguments(argv: Optional[List[str]]) -> argparse.Namespace:
         if (args.base is None) == (args.event is None):
             parser.error("give either --base or --event")
     return args
+
+
+def _write_summary(text: str) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        raise ReadError("GITHUB_STEP_SUMMARY names no file to write the job summary to")
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as error:
+        raise ReadError("the job summary cannot be written: %s" % error.strerror) from None
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -52,12 +64,11 @@ def _run(args: argparse.Namespace) -> int:
     changes = compare(old, new)
     subject = report.approval_subject(old, new, changes)
     body = report.text(changes, len(new), subject)
+    if args.summary:
+        _write_summary(report.summary(body, blocking))
     sys.stdout.write(body if args.format == "text" else report.as_json(changes, len(new), subject))
     if args.annotations:
         sys.stdout.write(report.annotations(changes, "error" if blocking else "warning"))
-    if args.summary:
-        with open(args.summary, "a", encoding="utf-8") as handle:
-            handle.write(report.summary(body, blocking))
     return EXIT_BLOCKED if blocking and any(change.blocks for change in changes) else EXIT_FINE
 
 

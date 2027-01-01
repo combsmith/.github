@@ -335,7 +335,7 @@ def test_report_mode_says_the_same_and_does_not_block(run, repo):
 
 def test_an_error_is_annotated_too(run, repo):
     code, out, _ = run("--base", "nowhere", "--annotations", "models")
-    assert code == 2 and out.startswith("::error title=domain models not compared::git rev-parse failed")
+    assert code == 2 and out.startswith("::error title=domain models not compared::'nowhere' names no commit here")
 
 
 def subject(run):

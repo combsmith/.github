@@ -182,9 +182,10 @@ def test_a_difference_no_rule_claims_is_never_passed_over(monkeypatch):
 
 
 def test_order_that_means_nothing_is_ignored_whatever_the_order_of_keys():
-    swapped = [{key: change[key] for key in reversed(list(change))} if index == 0 else change
-               for index, change in enumerate(reversed(BASE["events"]["TicketOpened"]["changes"]))]
-    assert [change.rule for change in changes(BASE, edited({"events.TicketOpened.changes": swapped}))] == ["order/changed"]
+    listed = list(reversed(BASE["events"]["TicketOpened"]["changes"]))
+    for place, change in enumerate(listed):
+        swapped = listed[:place] + [dict(reversed(list(change.items())))] + listed[place + 1:]
+        assert [found.rule for found in changes(BASE, edited({"events.TicketOpened.changes": swapped}))] == ["order/changed"]
 
 
 @pytest.mark.parametrize("version,rule", [("1.7", "language/minor-changed"), ("2.0", "language/major-changed")])

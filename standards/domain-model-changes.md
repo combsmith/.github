@@ -67,8 +67,8 @@ other change is a new event type. A new list field counts as another change, bec
   and an addition. The report says so and names what was added, and does not guess. A precondition or an invariant
   is the exception: when all but its name is the same, it is the same rule, because nobody outside sees the name.
 - **Rules.** Both versions are brought into one form, so that `not (a < b)` and `a >= b` are the same. Then the script looks for a
-  proof that whatever the old rule allowed is still allowed. With a proof the change is safe. With a proof of the
-  opposite it is breaking. With neither it is undecided. Where a rule selects or gives a value (`when` of an
+  proof that whatever the old rule allowed is still allowed. With a proof the change is safe. With a proof that
+  the new rule allows nothing new, and none that it still allows everything, it is breaking. With neither it is undecided. Where a rule selects or gives a value (`when` of an
   emitted event, `where` of a query, a projection), looser is not safer, so any change of meaning is undecided.
 - **Old cases.** The cases of the base run against the new rules, with the validator's own engine. An old case that
   has another outcome is breaking, whatever the other rules say. This finds a case that was edited to fit a
@@ -112,7 +112,8 @@ versions of each affected context, and the findings that block. It changes when 
 - **Who really uses something.** It reads one repo. It never says that nobody uses a thing.
 - **Most changed rules.** The proof search is small. It knows literals, ranges, lists of values, and how `and`, `or`,
   `not`, `if`, `match`, `unwrap`, `all` and `any` combine. It does no arithmetic, and it does not combine two rules. Splitting one precondition into two is
-  reported as a new one.
+  reported as a new one. Now and then a rule that means the same, written in a way the search cannot follow, is called
+  tightened or undecided. It is never called safe without a proof.
 - **Behaviour no old case shows.** An old case is evidence when it fails, and proves nothing when it passes.
 - **Whether a wider permission is wise.** More issuers for a command, or a new policy, breaks nobody and is labelled safe.
 - **Code.** Whether a service does what its model says is not checked here.

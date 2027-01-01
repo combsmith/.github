@@ -6,6 +6,7 @@ A version that cannot be read stops the run with ReadError. It is never taken fo
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -20,6 +21,7 @@ Files = Dict[str, str]
 # Problems with slices and cases leave the rules sound, so the model can still be compared.
 _ABOUT_CASES = ("slice/", "case/")
 _REGULAR = ("100644", "100755")
+_COMMIT = re.compile(r"([0-9a-f]{40,64}) commit [0-9]+\n")
 
 
 class Unit(NamedTuple):
@@ -36,9 +38,10 @@ class Unit(NamedTuple):
         return self.model.document["context"] if self.model else None
 
 
-def _git(*args: str) -> bytes:
+def _git(*args: str, given: bytes = b"") -> bytes:
+    """Run git. What a caller or a pull request names goes in by ``given``, so it can never be read as an option."""
     try:
-        done = subprocess.run(("git", "--literal-pathspecs") + args, capture_output=True, check=False)
+        done = subprocess.run(("git",) + args, input=given, capture_output=True, check=False)
     except OSError as error:
         raise ReadError("git cannot be run: %s" % error.strerror) from None
     if done.returncode:
@@ -48,7 +51,12 @@ def _git(*args: str) -> bytes:
 
 def commit(revision: str) -> str:
     """The commit a revision names."""
-    return _git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode("ascii").strip()
+    name = "" if "\n" in revision else revision  # each line is a name of its own
+    found = _git("cat-file", "--batch-check", given=(name + "^{commit}\n").encode("utf-8", "surrogateescape")).decode("utf-8", "replace")
+    answer = _COMMIT.fullmatch(found)
+    if answer is None:
+        raise ReadError("'%s' names no commit here" % revision)
+    return answer.group(1)
 
 
 def merge_base_of_event(event: str, base: str) -> str:
@@ -82,11 +90,18 @@ def _text(data: bytes, path: str) -> str:
         raise ReadError("%s: is not UTF-8 text" % path) from None
 
 
+def _inside(name: bytes, root: str) -> bool:
+    """Whether a path that git lists is ``root`` or lies below it. Git is not given the root, which a caller chose."""
+    return root == os.curdir or (name + b"/").startswith(os.fsencode(root) + b"/")
+
+
 def files_at(revision: str, root: str) -> Files:
     """The .yaml files below ``root`` in a commit."""
     files = {}
-    for entry in _git("ls-tree", "-r", "-z", commit(revision), "--", root).split(b"\0")[:-1]:
+    for entry in _git("ls-tree", "-r", "-z", commit(revision)).split(b"\0")[:-1]:
         about, name = entry.split(b"\t", 1)
+        if not _inside(name, root):
+            continue
         mode, _, blob = about.decode("ascii").split()
         path = _text(name, root)
         if mode not in _REGULAR:
@@ -99,7 +114,9 @@ def files_at(revision: str, root: str) -> Files:
 def files_here(root: str) -> Files:
     """The .yaml files below ``root`` in the working tree, without the ignored ones."""
     files = {}
-    for name in _git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", root).split(b"\0")[:-1]:
+    for name in _git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")[:-1]:
+        if not _inside(name, root):
+            continue
         path = _text(name, root)
         if os.path.islink(path) or os.path.isdir(path):
             raise ReadError("%s: is a link or a submodule; a model is made of plain files" % path)
@@ -141,7 +158,8 @@ def units(files: Files) -> List[Unit]:
         report = Report()
         documents = [(path, strict_yaml.load(files[path], path, report)) for path in paths]
         whole = [document for _, document in documents if isinstance(document, dict) and "slice" not in document]
-        if len(paths) > 1 and len(whole) == len(paths):
+        unread = [document for _, document in documents if document is None]
+        if len(whole) > 1 and len(whole) + len(unread) == len(paths):
             for path in paths:
                 alone = Report()
                 found.append(_check(path, {path: files[path]}, [(path, strict_yaml.load(files[path], path, alone))], alone))

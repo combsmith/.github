@@ -21,6 +21,8 @@ _FIELDED = (("events", "fields", "event"), ("aggregates", "state", "state"), ("c
 _TYPES = ("enums", "values", "entities")
 # Lists in which the order of the entries means nothing. The order that matters is compared where it matters.
 _UNORDERED = ("values", "roles", "for", "terminal", "transitions", "invariants", "changes", "projections")
+# Findings that do not explain a difference between the rules of two versions.
+_BESIDE_THE_MODEL = ("context", "description", "language", "slice", "old-case")
 _NO_ROLE = "a person with no role"
 _AUTOMATION = "an automation"
 
@@ -69,7 +71,7 @@ def _unordered(node):
     """The document with every list whose order means nothing in one order."""
     if isinstance(node, dict):
         return {key: sorted((_unordered(item) for item in value), key=repr) if key in _UNORDERED and isinstance(value, list) else _unordered(value)
-                for key, value in node.items()}
+                for key, value in sorted(node.items())}
     return [_unordered(item) for item in node] if isinstance(node, list) else node
 
 
@@ -84,12 +86,19 @@ def _descriptions(node, path: Tuple[object, ...] = ()) -> Dict[Tuple[object, ...
     return found
 
 
+def _undescribed(node):
+    """The document without what ``_descriptions`` finds in it."""
+    if isinstance(node, dict):
+        return {key: _undescribed(value) for key, value in node.items() if key != "description" or not isinstance(value, str)}
+    return [_undescribed(item) for item in node] if isinstance(node, list) else node
+
+
 def _judged(old: dict, new: dict) -> Tuple[str, str]:
     """What became of a rule that allows something: the end of a rule id, empty when it means the same, and the words for it."""
     return {
         looser.SAME: ("", "is written differently, with the same meaning"),
         looser.LOOSER: ("loosened", "allows everything it did, and more"),
-        looser.TIGHTER: ("tightened", "allows less than it did"),
+        looser.TIGHTER: ("tightened", "allows nothing that it did not, and no proof was found that it still allows all it did"),
         looser.UNCLEAR: ("unclear", "changed, and no proof was found that it only got looser"),
     }[looser.compare(old, new)]
 
@@ -182,13 +191,18 @@ class Comparison:
             self._here(("language",), "language/%s-changed" % ("minor" if minor else "major"), "the language changed from %s to %s" % (old, new))
 
     def _rest(self) -> None:
-        """Descriptions, order, and the net below everything else: a difference that no rule claimed is never passed over."""
+        """Descriptions, order, and a net below the rules: when none of them claims the difference between two versions, a person looks.
+
+        It cannot see a difference that no rule claims beside one that a rule does claim. The test over the constructs
+        of the schema is what keeps every difference claimed.
+        """
         old, new = _descriptions(self.old.document), _descriptions(self.new.document)
         changed = [path for path in sorted(set(old) | set(new), key=repr) if old.get(path) != new.get(path)]
         if changed:
             self._here(changed[0], "description/changed", "%d descriptions differ" % len(changed))
-        before, after = (_without(model.document, "slices") for model in (self.old, self.new))  # a slice may move between files
-        if self.found or before == after:
+        # A slice may move between files, and the version of the language has its own rule.
+        before, after = (_undescribed(_without(model.document, "slices", "language")) for model in (self.old, self.new))
+        if before == after or any(change.rule.split("/")[0] not in _BESIDE_THE_MODEL for change in self.found):
             return
         if _unordered(before) == _unordered(after):
             self._here((), "order/changed", "entries are listed in another order, and nothing else changed")

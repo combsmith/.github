@@ -102,4 +102,4 @@ jobs:
         run: |
           "${RUNNER_TEMP}/venv/bin/python" -I "${GITHUB_WORKSPACE}/tooling/scripts/compare-domain-models.py" \
             "--event=${GITHUB_EVENT_NAME}" "--event-base=${EVENT_BASE}" --head=HEAD "--blocking=${BLOCKING}" \
-            --annotations "--summary=${GITHUB_STEP_SUMMARY}" -- "${MODEL_PATH}"
+            --annotations --summary -- "${MODEL_PATH}"
