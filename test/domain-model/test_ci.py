@@ -166,6 +166,14 @@ def test_a_link_out_of_the_caller_is_refused(check, texts):
     assert code == 2 and "outside" in log
 
 
+def test_a_path_that_is_a_link_inside_the_caller_is_reported_where_the_files_are(check, texts):
+    """An annotation attaches only to a file the repository really has at that path."""
+    put(check.repo, "real/context.yaml", texts[1])
+    (check.repo / "models").symlink_to(check.repo / "real")
+    code, log, _, outputs = check("--path", "models")
+    assert code == 0 and outputs["result"] == "findings" and "file=real/context.yaml,line=160" in log
+
+
 def test_a_linked_model_file_that_leads_out_is_an_error(check, texts):
     outside = put(check.repo.parent, "secret.yaml", texts[0])
     (check.repo / "models").mkdir()
@@ -350,7 +358,7 @@ def test_hostile_text_in_a_finding_stays_text(check, text):
     static = outside_fence(summary)
     assert "orged" not in static and "example.invalid" not in static and "touch" not in static
     for shown in (log, summary):
-        assert not re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b\u2028\u2029\u202e\u2066\udcff]", shown)
+        assert all(char == "\n" or char.isprintable() for char in shown)
 
 
 @pytest.mark.parametrize("text", NASTY)

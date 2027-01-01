@@ -116,9 +116,9 @@ def find_models(path: str) -> List[str]:
     """
     real = confined(path)
     here = os.path.realpath(os.getcwd())
-    if os.path.commonpath([here, real]) != here:  # confined() also allows the validator's own checkout
+    if real != here and not real.startswith(os.path.join(here, "")):  # confined() also allows the validator's own checkout
         raise ReadError("%s: is outside the working directory" % path)
-    top = os.path.normpath(path)
+    top = os.path.relpath(real, here)  # from the directory listings confined() read, not from the input's own text
     if os.path.isfile(real):
         return [top]
     models = set()

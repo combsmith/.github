@@ -168,8 +168,9 @@ degrades cleanly to "accepts current" while `previous` is empty.
   (the drift/seed tooling in consumer repos is `combsmith/.github-private#1707`,
   which this unblocks — out of scope here).
 - **One workflow is called at this channel:** the [domain model check](./domain-model-language.md#in-ci). Its callers run
-  the reusable, `scripts/domain_model*/` and the schema at the channel's commit. The staleness alarm compares
-  `standards/` only, so promote after a change to those scripts too.
+  the reusable, the schema and, under `scripts/`, `check-domain-models.py`, `validate-domain-model.py`,
+  `domain-model-requirements.txt`, `domain_model/` and `domain_model_ci/` at the channel's commit. The staleness alarm
+  compares `standards/` only, so promote after a change to any of those too.
 - **No behavior change for anything that does not opt in.** Scripts and repos
   that pass an explicit ref or a local standards directory keep resolving exactly
   as they do; this channel adds a tag, it does not change any existing
