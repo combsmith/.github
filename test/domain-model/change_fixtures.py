@@ -279,6 +279,27 @@ add("event/creation-changed", {"events.DeskSeen.creates": True, "events.DeskSeen
     also=["event/effect-changed", NOW])
 add("event/effect-added", {"aggregates.Ticket.state.first_label": OPTIONAL, "events.TicketOpened.changes.+": {"set": "first_label", "to": ref("event.label")}},
     also=["state/optional-field-added"])
+# A new field whose type refuses some of the values it gets: what worked may stop. The cases use prices that fit.
+SMALL = {"values.SmallPrice": {"base": "decimal", "scale": 2, "max": "100.00"}}
+SMALL_PRICE, NAME = {"type": "SmallPrice", "optional": True}, {"type": "Label", "optional": True}
+add("field/value-may-not-fit", {**SMALL, "aggregates.Ticket.state.small_price": SMALL_PRICE,
+                                "events.TicketOpened.changes.+": {"set": "small_price", "to": ref("event.price")}}, also=["type/added", "state/optional-field-added"])
+add("field/value-may-not-fit", {"aggregates.Ticket.state.next_day": {"type": "date", "optional": True},
+                                "events.TicketClosed.changes.+": {"set": "next_day", "to": {"add_days": [ref("event.closed_on"), {"int": 1}]}}},
+    also=["state/optional-field-added"], name="no-value")
+add("field/value-may-not-fit", {"events.TicketClosed.fields.about": NAME, CLOSE + ".emits.0.with.about": {"text": "jam"}},
+    also=["event/optional-field-added"], name="emit")
+add("field/value-may-not-fit", {**SMALL, ROWS + "fields.small_price": SMALL_PRICE, ROWS + "projections.0.set.small_price": ref("event.price")},
+    also=["type/added", "read-model/optional-field-added"], name="projection")
+add("field/value-may-not-fit", {CLOSE + ".fields.about": NAME, "policies.CloseTicketOnRequest.with.about": ref("event.note.body")},
+    also=["command/optional-field-added"], name="policy")
+add("field/value-may-not-fit", {NOTE + ".fields.about": NAME, "translations.FileMailAsNote.with.about": ref("external.body")},
+    also=["command/optional-field-added"], name="translation")
+add("event/effect-added", {"aggregates.Ticket.state.notes_again": {"type": "Note", "optional": True}, "events.NoteAdded.changes.+": {"set": "notes_again", "to": ref("event.note")}},
+    also=["state/optional-field-added"], name="same-type")
+add("field/value-may-not-fit", {"aggregates.Ticket.state.notes_again": {"type": "Note", "list": True}, "events.NoteAdded.changes.+": {"append": "notes_again", "item": ref("event.note")}},
+    also=["state/list-field-added"], name="append")
+
 CHANGE = "events.TicketClosed.changes.0"
 add("event/effect-changed", {CHANGE + ".to": {"date": "2026-01-01"}}, also=[OUTCOME])
 add("event/effect-changed", {CHANGE: {"clear": "closed_on"}, "events.NoteAdded.changes.+": {"set": "closed_on", "to": ref("event.added_on")}}, also=[OUTCOME], name="set-to-clear")
@@ -316,6 +337,11 @@ add("rule/rewritten", {REQUIRES + ".0.for": ["agent"]}, old={CLOSE + ".issued_by
 add("rule/rewritten", {NOTE + ".requires.0.name": RENAMED["name"]}, name="precondition-name")
 EARLY = {"name": "not-after-the-decade", "rule": {"lt": [ref("command.closed_on"), {"date": "2030-01-01"}]}, "rejection": "TooLate"}
 add("command/precondition-order-changed", {REQUIRES: [EARLY, LATE]}, old={REQUIRES: [LATE, EARLY]})
+LAST_DAY = {"date": "9999-12-31"}
+SOON, SOONER = ({"name": name, "rule": {"lt": [day, LAST_DAY]}, "rejection": "TooLate"} for name, day in
+                (("a-day-before", ref("command.closed_on")), ("two-days-before", {"add_days": [ref("command.closed_on"), {"int": 1}]})))
+add("command/precondition-order-changed", {REQUIRES: [SOONER, SOON]}, old={REQUIRES: [SOON, SOONER]}, name="no-value")
+add("order/changed", {REQUIRES: [SOON, {**EARLY}]}, old={REQUIRES: [EARLY, SOON]}, name="same-rejection")
 add("command/rejection-changed", {NOTE + ".requires.0.rejection": "NoteIsBlank"}, also=[OUTCOME])
 TWICE = {"event": "NoteAdded", "with": {"ticket_id": ref("command.ticket_id"), "added_on": ref("command.closed_on"),
                                         "note": {"record": {"type": "Note", "fields": {"note_id": {"ref": "command.ticket_id"}, "body": {"text": "closing"}}}}}}
