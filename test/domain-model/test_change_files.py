@@ -141,6 +141,14 @@ def test_one_folder_may_hold_several_whole_models(compared):
     assert (code, found[0][:3]) == (1, ("query/removed", "base", "models/b.yaml"))
 
 
+def test_one_unreadable_file_does_not_hide_the_models_beside_it(compared):
+    other = BASE.replace("context: help-desk", "context: front-desk")
+    third = BASE.replace("context: help-desk", "context: back-desk")
+    old = {"models/a.yaml": BASE, "models/b.yaml": other, "models/c.yaml": third}
+    code, found = compared(old, {"models/b.yaml": other.replace(QUERY, ""), "models/c.yaml": "a: [\n"})
+    assert code == 1 and {("query/removed", "models/b.yaml"), ("head/invalid", "models/c.yaml")} <= {(rule, file) for rule, _, file, _ in found}
+
+
 def test_two_models_with_one_context_cannot_be_matched(compared):
     code, found = compared(MODEL, {"models/copy/context.yaml": BASE})
     assert code == 1 and ("context/duplicated", "head", "models/desk/context.yaml", "the context 'help-desk' is also in 'models/copy'") in found
@@ -204,8 +212,8 @@ def refused(run, *args):
 def test_an_unknown_base_is_an_error(run, repo):
     write(MODEL)
     save()
-    assert "git rev-parse failed" in refused(run, "--base", "no-such-branch", "models")
-    assert "git rev-parse failed" in refused(run, "--base=--all", "models")
+    for name in ("no-such-branch", "--all", "", "HEAD\nHEAD", "HEAD:README.md"):
+        assert "names no commit here" in refused(run, "--base=" + name, "models")
 
 
 def test_no_repository_no_git_no_models_and_no_way_out_are_errors(run, repo, monkeypatch, tmp_path_factory):
@@ -219,7 +227,7 @@ def test_no_repository_no_git_no_models_and_no_way_out_are_errors(run, repo, mon
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path_factory.mktemp("plain"))
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", os.path.dirname(os.getcwd()))
-    assert "git rev-parse failed" in refused(run, "--base", "HEAD", "models")
+    assert "git cat-file failed" in refused(run, "--base", "HEAD", "models")
 
 
 def test_links_and_text_that_is_not_utf8_are_errors_in_either_version(run, repo):
@@ -351,13 +359,23 @@ def test_an_approval_covers_exactly_one_change(run, repo):
 HOSTILE = "::error::x\n##[add-mask]y%0A```\n</details>@someone \u202e \x1b[31m"
 
 
-def test_model_text_cannot_issue_a_command_or_leave_the_summary(run, repo):
+def test_a_summary_that_cannot_be_written_is_an_error(run, repo, monkeypatch):
+    write(MODEL)
+    save()
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert "GITHUB_STEP_SUMMARY names no file" in refused(run, "--base", "HEAD", "models", "--summary")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", "no/such/folder")
+    assert "the job summary cannot be written" in refused(run, "--base", "HEAD", "models", "--summary")
+
+
+def test_model_text_cannot_issue_a_command_or_leave_the_summary(run, repo, monkeypatch):
     """Names, file names and values come from a pull request."""
     name = "models/a\n::error::b,c=d%0A`````.yaml"
     write({"models/x.yaml": 'language: "1.0"\ncontext: x\n'})
     save()
     write({name: "context: %s\n" % json.dumps(HOSTILE)})
-    code, out, _ = run("--base", "HEAD", "models", "--annotations", "--summary", "summary.md")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", "summary.md")
+    code, out, _ = run("--base", "HEAD", "models", "--annotations", "--summary")
     assert code == 1
     commands = [line for line in out.splitlines() if line.lstrip().startswith("::") or "##[" in line]
     assert len(commands) == 1 and commands[0].startswith("::error file=models/a\\n%3A %3Aerror%3A %3Ab%2Cc=d%250A`````.yaml,line=1,col=1,title=undecided head/invalid::")

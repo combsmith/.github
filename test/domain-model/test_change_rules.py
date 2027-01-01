@@ -177,6 +177,14 @@ def test_a_difference_no_rule_claims_is_never_passed_over(monkeypatch):
     monkeypatch.setattr(Comparison, "_queries", lambda self: None)
     found = changes(BASE, edited({"queries.ListTickets.where": {"ref": "row.is_closed"}}))
     assert [change.rule for change in found] == ["context/unclassified"] and found[0].blocks
+    found = changes(BASE, edited({"queries.ListTickets.where": {"ref": "row.is_closed"}, "description": "Another text."}))
+    assert [change.rule for change in found] == ["context/unclassified", "description/changed"]
+
+
+def test_order_that_means_nothing_is_ignored_whatever_the_order_of_keys():
+    swapped = [{key: change[key] for key in reversed(list(change))} if index == 0 else change
+               for index, change in enumerate(reversed(BASE["events"]["TicketOpened"]["changes"]))]
+    assert [change.rule for change in changes(BASE, edited({"events.TicketOpened.changes": swapped}))] == ["order/changed"]
 
 
 @pytest.mark.parametrize("version,rule", [("1.7", "language/minor-changed"), ("2.0", "language/major-changed")])

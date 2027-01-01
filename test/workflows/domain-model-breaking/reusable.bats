@@ -121,6 +121,8 @@ FAKE
   [ "${lines[4]}" = "<--event-base=>" ]
   [ "${lines[5]}" = "<--head=HEAD>" ]
   [ "${lines[6]}" = "<--blocking=false>" ]
+  [ "${lines[7]}" = "<--annotations>" ]
+  [ "${lines[8]}" = "<--summary>" ]
   [ "${lines[9]}" = "<-->" ]
   # shellcheck disable=SC2016 # the literal text of the input
   [ "${lines[10]}" = '<--blocking=$(touch pwned) a>' ]
