@@ -44,12 +44,13 @@ class Explorer(ThreadingHTTPServer):
         self.api = Api(workspace)
         self.token = secrets.token_urlsafe(32)
         self.turn = threading.Lock()  # one request at a time: a save must not meet another
-        self.hosts = tuple("%s:%d" % (name, self.server_port) for name in (ADDRESS, "localhost"))
+        self.origins = {"127.0.0.1:%d" % self.server_port: "http://127.0.0.1:%d" % self.server_port,
+                        "localhost:%d" % self.server_port: "http://localhost:%d" % self.server_port}
 
     @property
     def url(self) -> str:
         """The page's address. The token is after the '#', which a browser never sends anywhere."""
-        return "http://%s/#%s" % (self.hosts[0], self.token)
+        return "http://127.0.0.1:%d/#%s" % (self.server_port, self.token)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -77,7 +78,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Whether the request names another host (a rebound DNS name) or comes from another site's page."""
         host = self.headers.get("Host", "")
         origin = self.headers.get("Origin")
-        return host not in self.server.hosts or (origin is not None and origin != "http://" + host)
+        return host not in self.server.origins or (origin is not None and origin != self.server.origins[host])
 
     def do_GET(self) -> None:
         if self._foreign():
@@ -140,7 +141,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.open:
         webbrowser.open(server.url)
     try:
-        server.serve_forever()
+        server.serve_forever()  # NOSONAR(S5332) listens on 127.0.0.1 only, so nothing crosses a network
     except KeyboardInterrupt:
         sys.stdout.write("\nStopped.\n")
     finally:

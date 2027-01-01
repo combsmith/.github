@@ -247,4 +247,19 @@ def test_only_a_few_checked_models_are_kept(monkeypatch):
 def test_a_session_is_the_same_each_time(monkeypatch):
     monkeypatch.chdir(EXAMPLES)
     request = {"start": TWICE, "steps": [RENEW], "who": LIBRARIAN}
-    assert json.dumps(Api(Workspace("lending-library")).play(request)) == json.dumps(Api(Workspace("lending-library")).play(request))
+    first, second = (json.dumps(Api(Workspace("lending-library")).play(request)) for _ in range(2))
+    assert first == second
+
+
+@pytest.mark.parametrize("text, fault", [("\ud800", UnicodeEncodeError), ("fine", KeyboardInterrupt)])
+def test_a_write_that_fails_leaves_the_old_file_and_nothing_else(tmp_path, monkeypatch, text, fault):
+    path = tmp_path / "context.yaml"
+    path.write_text("old")
+
+    def stopped(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(workspace.os, "replace", stopped)
+    with pytest.raises(fault):
+        workspace._write(str(path), text)
+    assert [entry.name for entry in tmp_path.iterdir()] == ["context.yaml"] and path.read_text() == "old"

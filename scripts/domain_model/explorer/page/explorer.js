@@ -76,10 +76,10 @@ async function ask(call, request) {
 }
 
 // Runs a task that talks to the server, and shows what went wrong if it fails. Tasks run one after the other, in the
-// order the person asked for them, so that a slow answer never undoes a later choice.
+// order the person asked for them, so that a slow answer never undoes a later choice. A fault of the page itself is
+// reported to the browser's console and does not hold up the next task.
 function attempt(task) {
-  last = last.then(() => run(task));
-  return last;
+  last = last.then(() => run(task)).catch(reportError);
 }
 
 async function run(task) {
@@ -154,7 +154,7 @@ function prepare(example) {
 function unused(aggregate, name) {
   const taken = new Set(state.answer.now.things.filter((thing) => thing.aggregate === aggregate).map((thing) => thing.id));
   let found = name;
-  for (let number = 2; taken.has(found); number += 1) found = name.replace(/-?\d*$/, "") + "-" + number;
+  for (let number = 2; taken.has(found); number += 1) found = name.replace(/-\d{1,9}$/, "") + "-" + number;
   return found;
 }
 
@@ -795,11 +795,10 @@ function writeChange() {
   });
 }
 
-// Starting. The token comes after the '#', is kept for a reload of this tab only, and is taken out of the address.
+// Starting. The token comes after the '#' and is taken out of the address. This tab's history entry keeps it for a reload.
 function begin() {
-  token = location.hash.slice(1) || sessionStorage.getItem("token") || "";
-  sessionStorage.setItem("token", token);
-  history.replaceState(null, "", "/");
+  token = location.hash.slice(1) || (history.state && history.state.token) || "";
+  history.replaceState({ token }, "", "/");
   attempt(readModel);
 }
 begin();

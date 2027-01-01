@@ -95,12 +95,13 @@ class Workspace:
 
 def _write(path: str, text: str) -> None:
     """Replace a file in one step, so that a failure leaves the old file whole."""
+    content = text.encode("utf-8")
     handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".explorer-")
     try:
         with os.fdopen(handle, "wb") as out:
-            out.write(text.encode("utf-8"))
+            out.write(content)
         shutil.copymode(path, temporary)
         os.replace(temporary, path)
-    except OSError:
+    except BaseException:  # also when the person stops the explorer: no half-made file stays behind
         os.unlink(temporary)
         raise

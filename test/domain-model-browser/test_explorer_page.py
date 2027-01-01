@@ -294,6 +294,31 @@ def test_a_reload_keeps_working_and_an_old_page_says_what_to_do(serve, visit, ch
     context.close()
 
 
+def test_one_answer_that_cannot_be_drawn_does_not_stop_the_page(serve, chrome):
+    """Tasks wait for each other, so a failed one must not hold up the next."""
+    context = chrome.new_context()
+    try:
+        page = context.new_page()
+        faults = []
+        page.on("pageerror", faults.append)
+        page.goto(serve(LOCKER).url)
+        page.wait_for_selector("#who")
+        page.route("**/api/play", lambda route: route.fulfill(json={"playable": True}))
+        with page.expect_event("pageerror"):
+            page.select_option("#who", "automation")
+        page.unroute("**/api/play")
+        page.select_option("#who", "anyone")
+        page.wait_for_function("() => document.querySelector('.no #act-StoreParcel, .depends #act-CollectParcel') && document.getElementById('who').value === 'anyone'")
+        assert len(faults) == 1, "the fault is not hidden either"
+    finally:
+        context.close()
+
+
+def test_the_key_is_not_left_in_the_browsers_storage(serve, visit):
+    page = visit(serve(LOCKER))
+    assert page.evaluate("() => sessionStorage.length + localStorage.length + document.cookie.length") == 0
+
+
 def test_a_model_with_problems_says_where_they_are(serve, visit):
     page = visit(serve(BASE, lambda text: text.replace("issues: CloseTicket\n", "issues: Nothing\n")))
     assert "no command named 'Nothing'" in page.locator("main").inner_text() and page.locator("nav.tabs").count() == 0
