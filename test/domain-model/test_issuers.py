@@ -13,6 +13,8 @@ AGENT_CLOSES = '        issuer: { role: agent }\n        when: { ticket_id: t-1,
 CALLER_SIGNS = "        issuer: { role: caller, id: c-1 }\n"
 CALLER_CLOSES = "        issuer: { role: caller }\n        when: { ticket_id: t-9, closed_on: \"2026-02-09\" }\n"
 STRANGER = BASE[BASE.index("      - name: a-stranger-adds-no-note\n"):BASE.index("  close-ticket:\n")]
+CALLER_ADDS = BASE[BASE.index("      - name: a-caller-adds-a-note-of-their-own\n"):BASE.index("      - name: a-stranger-adds-no-note\n")]
+AGENT_ADDS_CASE = BASE[BASE.index("      - name: a-note-is-added\n"):BASE.index("      - name: an-empty-note-is-refused\n")]
 CALLER_CASE = BASE[BASE.index("      - name: a-caller-closes-nothing\n"):BASE.index("      - name: a-ticket-is-closed\n")]
 OPENED = '              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }\n'
 # OpenTicket for callers only. Every issuer is then a role, so any of its rules may read the issuer's identity.
@@ -178,18 +180,69 @@ def test_the_refusal_is_covered_by_running_the_case_not_by_its_name(findings_for
     assert rules(found) == ["case/issuer-refusal-not-covered"] and "AddNote" in found[0][1]
 
 
+# A case for every role that may issue a command.
+
+def not_covered(command, role):
+    return [("case/issuer-role-not-covered", "no state change case shows %s accepted when the role '%s' issues it; "
+             "add one with that issuer, or remove the role from 'issued_by'" % (command, role))]
+
+
+def test_every_role_that_may_issue_a_command_needs_a_case_in_which_it_is_accepted(findings_for):
+    """Without it the caller is still in a case, but one that is rejected, and that does not count."""
+    assert "issuer: { role: caller, id: c-1 }" in BASE.replace(CALLER_ADDS, "")
+    assert findings_for(edited((CALLER_ADDS, ""))) == not_covered("AddNote", "caller")
+
+
+def test_one_roles_accepted_case_does_not_stand_in_for_another_role(findings_for):
+    assert findings_for(edited((AGENT_ADDS_CASE, ""))) == not_covered("AddNote", "agent")
+
+
+def test_a_missing_case_is_reported_for_each_command_and_role(findings_for):
+    found = findings_for(edited((AGENT_ADDS_CASE, ""), (CALLER_ADDS, CALLER_ADDS.replace("{ role: caller, id: c-1 }", "{ automation: true }")),
+                                (AGENT_CLOSES, AGENT_CLOSES.replace("{ role: agent }", "{ automation: true }"))))
+    assert found == not_covered("AddNote", "agent") + not_covered("AddNote", "caller") + not_covered("CloseTicket", "agent")
+
+
+def test_an_automation_that_is_accepted_does_not_stand_in_for_a_role(findings_for):
+    found = findings_for(edited((AGENT_CLOSES, AGENT_CLOSES.replace("{ role: agent }", "{ automation: true }"))))
+    assert found == not_covered("CloseTicket", "agent")
+
+
+def test_the_finding_points_at_the_role_in_the_list(run_cli, tmp_path):
+    (tmp_path / "model.yaml").write_text(edited((CALLER_ADDS, "")), encoding="utf-8")
+    code, out, _ = run_cli("model.yaml", cwd=tmp_path)
+    line = BASE.splitlines().index(ADD_NOTE.rstrip("\n")) + 1
+    column = ADD_NOTE.index("caller") + 1
+    assert code == 1 and out.startswith("model.yaml:%d:%d: case/issuer-role-not-covered: " % (line, column))
+    assert "(at /commands/AddNote/issued_by/roles/1)" in out
+
+
+def test_a_permitted_automation_needs_no_accepted_case(findings_for):
+    """CloseTicket permits an automation, and no state change case issues it as one."""
+    assert "issuer: { automation: true }" not in BASE and CLOSE_TICKET in BASE
+    assert findings_for(BASE) == []
+
+
+def test_a_command_anyone_may_issue_needs_no_case_for_each_role(findings_for):
+    """OpenTicket lists no role, so no role is asked for; its one case is issued by a person with no role."""
+    open_ticket = BASE[BASE.index("  open-ticket:\n"):BASE.index("  add-note:\n")]
+    assert "issued_by: { anyone: true }" in BASE and "role:" not in open_ticket
+    assert findings_for(BASE) == []
+
+
 # Rules that depend on who the issuer is.
 
 def test_a_precondition_for_a_role_binds_only_that_role(findings_for):
-    """The agent's note n-1 is signed by nobody; the rule for callers does not apply to it."""
-    signed = AGENT_ADDS.replace("{ role: agent }", "{ role: caller, id: n-1 }")
-    assert findings_for(edited((AGENT_ADDS, signed))) == []
-    found = findings_for(edited((AGENT_ADDS, signed.replace("{ role: caller, id: n-1 }", "{ role: caller, id: c-9 }"))))
-    assert found == [("case/then-mismatch", "case 'a-note-is-added': the case expects events, the rules give the rejection NoteSignedForAnother")]
+    """The agent's note n-1 is signed by nobody and is accepted; the rule for callers applies to a caller's note only."""
+    assert findings_for(BASE) == []
+    found = findings_for(edited((CALLER_ADDS, CALLER_ADDS.replace("{ role: caller, id: c-1 }", "{ role: caller, id: c-9 }"))))
+    assert found == [("case/then-mismatch", "case 'a-caller-adds-a-note-of-their-own': the case expects events, "
+                      "the rules give the rejection NoteSignedForAnother")]
 
 
 def test_a_precondition_for_a_role_does_not_bind_an_automation(findings_for):
-    assert findings_for(edited((AGENT_ADDS, AGENT_ADDS.replace("{ role: agent }", "{ automation: true }")))) == []
+    automated = CALLER_ADDS.replace("a-caller-adds-a-note-of-their-own", "an-automation-adds-a-note")
+    assert findings_for(edited((CALLER_ADDS, CALLER_ADDS + automated.replace("{ role: caller, id: c-1 }", "{ automation: true }")))) == []
 
 
 def test_a_precondition_is_limited_to_roles_that_may_issue_the_command(findings_for):

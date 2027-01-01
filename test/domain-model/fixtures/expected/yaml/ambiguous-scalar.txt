@@ -1,2 +1,2 @@
-rules/yaml/ambiguous-scalar/invalid.yaml:265:44: yaml/ambiguous-scalar: '2026-02-04' is read differently by different YAML parsers; quote it (at /slices/close-ticket/cases/1/when/closed_on)
+rules/yaml/ambiguous-scalar/invalid.yaml:275:44: yaml/ambiguous-scalar: '2026-02-04' is read differently by different YAML parsers; quote it (at /slices/close-ticket/cases/1/when/closed_on)
 invalid: problems found: 1

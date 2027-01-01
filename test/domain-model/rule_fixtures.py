@@ -229,6 +229,7 @@ rule("case/transition-not-covered", [BY_PRICE], valid=[BY_PRICE, DEAR_CASE])
 rule("case/policy-outcome-not-covered", "CUT:nothing")
 rule("case/issuer-identity", [("issuer: { role: caller, id: c-1 }", "issuer: { role: caller }")])
 rule("case/issuer-refusal-not-covered", "CUT:forbidden")
+rule("case/issuer-role-not-covered", "CUT:role")
 rule("case/invariant-violated", [('        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '        when: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }'),
                                  ('              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '              with: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }')])
 PROJ = "      - event: TicketClosed\n        action: update\n"
@@ -248,13 +249,16 @@ def build(name, edits, invalid=False):
     if edits == "CUT:ticket-list":
         return NO_TL
     if edits == "CUT:accepted":
-        return cut(BASE, "      - name: a-note-is-added\n", "      - name: an-empty-note-is-refused\n")
+        return cut(cut(BASE, "      - name: a-note-is-added\n", "      - name: an-empty-note-is-refused\n"),
+                   "      - name: a-caller-adds-a-note-of-their-own\n", "      - name: a-stranger-adds-no-note\n")
     if edits == "CUT:nothing":
         return cut(BASE, "      - name: any-other-note-closes-nothing\n", "  file-mail-as-note:\n")
     if edits == "CUT:refused":
         return cut(BASE, "      - name: an-empty-note-is-refused\n", "      - name: a-caller-signs-for-another\n")
     if edits == "CUT:forbidden":
         return cut(BASE, "      - name: a-caller-closes-nothing\n", "      - name: a-ticket-is-closed\n")
+    if edits == "CUT:role":
+        return cut(BASE, "      - name: a-caller-adds-a-note-of-their-own\n", "      - name: a-stranger-adds-no-note\n")
     text = edit(BASE, edits)
     if name == "yaml/multiple-documents" and invalid:
         text += "---\n" + TINY % "second-desk"

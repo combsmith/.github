@@ -243,6 +243,16 @@ slices:
         when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: c-2, body: "tray two" } }
         then:
           rejected: NoteSignedForAnother
+      - name: a-caller-adds-a-note-of-their-own
+        given:
+          - event: TicketOpened
+            with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        issuer: { role: caller, id: c-1 }
+        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: c-1, body: "signed" } }
+        then:
+          events:
+            - event: NoteAdded
+              with: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: c-1, body: "signed" } }
       - name: a-stranger-adds-no-note
         issuer: { anyone: true }
         when: { ticket_id: t-7, added_on: "2026-02-07", note: { note_id: n-7, body: "hello" } }
