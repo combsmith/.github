@@ -56,6 +56,7 @@ The `standards/` directory contains the authoritative policy documents for this 
 | [`copilot-instructions-standard`](standards/copilot-instructions-standard.md) | Copilot instructions file conventions | Canonical instruction files, adding a new language, content quality rules, compliance |
 | [`dependabot-policy`](standards/dependabot-policy.md) | Dependabot configuration and auto-merge rules | Policy, configuration files, auto-merge workflow, CODEOWNERS approval timing, vulnerability audit CI check |
 | [`feature-ideation-sources`](standards/feature-ideation-sources.md) | Sources and process for feature ideation | AI/ML vendor & lab sources, developer tooling changelogs, security & compliance, newsletters, podcasts |
+| [`generated-code`](standards/generated-code.md) | Files and sections written by a generator | What counts, header and manifest, commit or build, drift check, templates, quality gates, choosing a generator |
 | [`github-settings`](standards/github-settings.md) | Repository settings policy | Repository rulesets, organization-level secrets, GitHub Apps & integrations, labels — standard set, compliance audit process |
 | [`gitignore-standard`](standards/gitignore-standard.md) | gitignore policy and org-managed secrets baseline | Two-Layer Model, L1 baseline (verbatim, required), managed-block markers, negation discipline, compliance check |
 | [`initiatives-project`](standards/initiatives-project.md) | GitHub Projects board conventions | What belongs on the board, fields, Theme → Initiative, how the auto-add works, views |
