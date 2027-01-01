@@ -36,6 +36,10 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 8. **A change feed is transport, never the record.** Complex contexts store the event first and derive every view from it.
    A feed may relay the outbox or event table, or refresh a context's own index or cache. Other contexts never read raw
    table changes, because those show what changed but not why (the Maintainer, 2027-01-01).
+9. **Postgres is the event store, behind a thin adapter** (the Maintainer, 2027-01-01). Go services write their own, first in
+   the pilot, because no Go library is a clear standard. Python services may use the `eventsourcing` library. KurrentDB was
+   not chosen: it is another server to run, its licence is not open source, and clusters need a paid key. Emmett
+   declares no licence. The port keeps a later change out of domain code.
 
 ## Consequences
 

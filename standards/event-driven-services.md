@@ -204,8 +204,13 @@ invariants:
 
 ## Store: event sourcing
 
-The reference is one append-only Postgres table for each context, behind an event store port.
+The event store is one append-only Postgres table for each context, behind an event store port. No separate event store
+server is run.
 
+- **Adapter:** the port appends events with a conflict check, loads a stream, feeds the relay and rebuilds projections.
+  In Go, write a thin adapter in the service, and share it only when a second service needs it. Python services MAY use the
+  [`eventsourcing`](https://github.com/pyeventsourcing/eventsourcing) library (BSD-3-Clause) as the adapter. Any other library
+  needs a decision record. Domain code MUST NOT import any of them, and every adapter MUST meet the rules below.
 - **Order and concurrency:** `sequence_number` is the event's position in its aggregate's stream. A unique constraint on
   `(aggregate_type, aggregate_id, sequence_number)` makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
 - **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table
