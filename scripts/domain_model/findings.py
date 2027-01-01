@@ -151,12 +151,16 @@ class Report:
             raise KeyError("unregistered rule id: " + rule)
         self._findings.append(Finding(file, line, column, rule, pointer(path), message))
 
-    def add(self, src: Src, rule: str, message: str) -> None:
+    def position(self, src: Src) -> Tuple[int, int]:
+        """The line and column of ``src``, or of the nearest thing around it that has a position."""
         locations = self._locations.get(src.file, {})
         path = src.path
         while path and path not in locations:
             path = path[:-1]
-        line, column = locations.get(path, (1, 1))
+        return locations.get(path, (1, 1))
+
+    def add(self, src: Src, rule: str, message: str) -> None:
+        line, column = self.position(src)
         self.add_at(src.file, line, column, rule, message, src.path)
 
     def __len__(self) -> int:

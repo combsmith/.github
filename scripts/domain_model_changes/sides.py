@@ -1,0 +1,150 @@
+"""Reading the two versions of every model: the files from git, and the models they hold.
+
+A version that cannot be read stops the run with ReadError. It is never taken for a version without models.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+from domain_model import strict_yaml, structure
+from domain_model.cases import CaseRunner
+from domain_model.cli import _SUFFIXES, ReadError, _assemble, read_text
+from domain_model.findings import Finding, Report
+from domain_model.model import Model
+from domain_model.static import Declarations, Rules
+
+Files = Dict[str, str]
+# Problems with slices and cases leave the rules sound, so the model can still be compared.
+_ABOUT_CASES = ("slice/", "case/")
+_REGULAR = ("100644", "100755")
+
+
+class Unit(NamedTuple):
+    """One model as it stands in one version: its files, what the validator says, and the model if it can be compared."""
+
+    place: str
+    files: Files
+    report: Report
+    findings: List[Finding]
+    model: Optional[Model]
+
+    @property
+    def context(self) -> Optional[str]:
+        return self.model.document["context"] if self.model else None
+
+
+def _git(*args: str) -> bytes:
+    try:
+        done = subprocess.run(("git", "--literal-pathspecs") + args, capture_output=True, check=False)
+    except OSError as error:
+        raise ReadError("git cannot be run: %s" % error.strerror) from None
+    if done.returncode:
+        raise ReadError("git %s failed: %s" % (args[0], done.stderr.decode("utf-8", "replace").strip()))
+    return done.stdout
+
+
+def commit(revision: str) -> str:
+    """The commit a revision names."""
+    return _git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode("ascii").strip()
+
+
+def merge_base_of_event(event: str, base: str) -> str:
+    """The commit a pull request or a merge queue entry is compared with.
+
+    A pull request is checked out as a merge commit, whose first parent is the tip of the base branch. The commit in the
+    event may be older, and would show the changes of others as changes of this pull request.
+    """
+    if event == "merge_group":
+        if not base:
+            raise ReadError("the merge_group event gives no base commit")
+        return commit(base)
+    if event != "pull_request":
+        raise ReadError("the event '%s' has no base to compare with; use pull_request or merge_group" % event)
+    parents = _git("rev-list", "--parents", "--max-count=1", "HEAD").decode("ascii").split()[1:]
+    if len(parents) != 2:
+        raise ReadError("HEAD is not the merge commit of a pull request: it has %d parents here, not 2" % len(parents))
+    return commit(parents[0])
+
+
+def check_root(root: str) -> str:
+    if os.path.isabs(root) or os.pardir in root.split("/"):
+        raise ReadError("'%s': name a path below the working directory" % root)
+    return os.path.normpath(root)
+
+
+def _text(data: bytes, path: str) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ReadError("%s: is not UTF-8 text" % path) from None
+
+
+def files_at(revision: str, root: str) -> Files:
+    """The .yaml files below ``root`` in a commit."""
+    files = {}
+    for entry in _git("ls-tree", "-r", "-z", commit(revision), "--", root).split(b"\0")[:-1]:
+        about, name = entry.split(b"\t", 1)
+        mode, _, blob = about.decode("ascii").split()
+        path = _text(name, root)
+        if mode not in _REGULAR:
+            raise ReadError("%s: is a link or a submodule; a model is made of plain files" % path)
+        if path.endswith(_SUFFIXES):
+            files[path] = _text(_git("cat-file", "blob", blob), path)
+    return files
+
+
+def files_here(root: str) -> Files:
+    """The .yaml files below ``root`` in the working tree, without the ignored ones."""
+    files = {}
+    for name in _git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", root).split(b"\0")[:-1]:
+        path = _text(name, root)
+        if os.path.islink(path) or os.path.isdir(path):
+            raise ReadError("%s: is a link or a submodule; a model is made of plain files" % path)
+        if path.endswith(_SUFFIXES) and os.path.exists(path):  # a deleted file is still in the index
+            files[path] = read_text(path)
+    return files
+
+
+def _place(path: str) -> str:
+    folder = os.path.dirname(path)
+    return os.path.dirname(folder) if os.path.basename(folder) == "slices" else folder
+
+
+def _check(place: str, files: Files, documents: List[Tuple[str, dict]], report: Report) -> Unit:
+    """Run the validator's layers. A model is given back when its names, types and rules are sound, whatever its cases are."""
+    model = None
+    for file, document in documents:
+        if not len(report):
+            structure.check(document, file, report)
+    if not len(report):
+        model = _assemble(documents, place or ".", report)
+    for layer in (Declarations, Rules):
+        if model is not None and not len(report):
+            layer(model).run()
+    if any(not finding.rule.startswith(_ABOUT_CASES) for finding in report.findings()):
+        return Unit(place, files, report, report.findings(), None)
+    if not len(report):
+        CaseRunner(model).run()
+    return Unit(place, files, report, report.findings(), model)
+
+
+def units(files: Files) -> List[Unit]:
+    """The models in a set of files: one for each folder, or one for each file where a folder holds several whole models."""
+    folders: Dict[str, List[str]] = {}
+    for path in sorted(files):
+        folders.setdefault(_place(path), []).append(path)
+    found = []
+    for folder, paths in folders.items():
+        report = Report()
+        documents = [(path, strict_yaml.load(files[path], path, report)) for path in paths]
+        whole = [document for _, document in documents if isinstance(document, dict) and "slice" not in document]
+        if len(paths) > 1 and len(whole) == len(paths):
+            for path in paths:
+                alone = Report()
+                found.append(_check(path, {path: files[path]}, [(path, strict_yaml.load(files[path], path, alone))], alone))
+        else:
+            found.append(_check(folder, {path: files[path] for path in paths}, documents, report))
+    return found
