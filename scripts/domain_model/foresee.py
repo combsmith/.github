@@ -168,11 +168,11 @@ class _Look:
 
     def _to(self, lifecycle: dict, emit: dict, env: dict, current: dict) -> Optional[str]:
         """The state the event leads to. Empty when nothing allows it; None when that is not known yet."""
-        stage = current.get(lifecycle["field"])
+        here = current.get(lifecycle["field"])
         event = self._event(emit, env)
         open_ended = False
         for transition in lifecycle["transitions"]:
-            if transition["from"] != stage or transition["event"] != emit["event"]:
+            if transition["from"] != here or transition["event"] != emit["event"]:
                 continue
             allowed = self._try(transition["guard"], {"event": event, "state": current}) if "guard" in transition else True
             if allowed:
