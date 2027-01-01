@@ -173,6 +173,12 @@ def test_a_broken_model_that_did_not_change_is_no_change(compared):
         ("context/added", "head", "models/other.yaml", "the context 'help-desk' is new")]
 
 
+def test_a_broken_model_that_did_not_change_stays_no_change_when_another_joins_it(compared):
+    other = BASE.replace("context: help-desk", "context: front-desk")
+    code, found = compared({"models/a.yaml": BROKEN}, {"models/b.yaml": other})
+    assert (code, rules(found)) == (0, ["context/added"])
+
+
 def test_a_base_in_which_only_a_case_fails_is_compared_all_the_same(compared):
     wrong = BASE.replace("rejected: NoteIsEmpty", "rejected: NoteSignedForAnother", 1)
     code, found = compared({"models/desk/context.yaml": wrong}, {"models/desk/context.yaml": wrong.replace(QUERY, "")})
@@ -407,6 +413,12 @@ def test_the_samples_compared_with_themselves_and_with_one_change(repo):
     path.write_text(path.read_text().replace("    max: 48\n", "    max: 40\n"))
     done = subprocess.run(command, capture_output=True, text=True)
     assert done.returncode == 1 and "event/type-narrowed" in done.stdout
+
+
+def test_each_path_that_is_named_must_hold_a_model(run, repo):
+    write(MODEL)
+    save()
+    assert "no model below misspelled, on the base or now; check the path" in refused(run, "--base", "HEAD", "models", "misspelled")
 
 
 def test_a_fault_in_the_script_is_not_a_verdict(repo):

@@ -1,17 +1,21 @@
 """A rule is called looser only with a proof. Each proof is checked against the evaluator over every value in a small range."""
 
+import datetime
 import itertools
 import random
 
 import pytest
 
 from domain_model_changes import looser
-from domain_model.expr import Evaluator
+from domain_model.expr import EvalError, Evaluator
 from domain_model.findings import Report
 from domain_model_changes.looser import LOOSER, SAME, TIGHTER, UNCLEAR, compare
 from domain_model.model import Model
 
 X, Y, FLAG, ITEMS, MAYBE, KIND = ({"ref": "a." + name} for name in ("x", "y", "flag", "items", "maybe", "kind"))
+
+
+LAST_DAYS = (datetime.date(2026, 1, 1), datetime.date(9999, 12, 30))
 
 
 def num(value):
@@ -84,10 +88,34 @@ def test_a_rule_that_may_now_have_no_value_is_not_called_looser():
     assert compare(added, {"or": [added, FLAG]}) == LOOSER
 
 
+def test_a_part_that_may_have_no_value_counts_even_where_it_cannot_change_the_answer():
+    """The evaluator works out every operand of an "and" and an "or"."""
+    late = lt({"add_days": [{"ref": "a.day"}, ONE]}, {"date": "9999-12-31"})
+    for idle in ({"or": [{"bool": True}, late]}, {"not": {"and": [late, {"bool": False}]}}, {"implies": [{"bool": False}, late]}):
+        assert compare(FLAG, {"and": [FLAG, idle]}) not in (SAME, LOOSER)
+        assert not looser.same(FLAG, {"and": [FLAG, idle]})
+        assert compare({"and": [FLAG, idle]}, FLAG) == LOOSER
+
+
+def test_a_part_that_was_worked_out_in_one_branch_only_is_not_the_same_as_one_always_worked_out():
+    late = lt({"add_days": [{"ref": "a.day"}, ONE]}, {"date": "9999-12-31"})
+    choice = {"if": {"cond": FLAG, "then": late, "else": {"bool": True}}}
+    assert compare({"and": [choice, lt(X, TWO)]}, {"or": [late, lt(X, TWO)]}) == UNCLEAR
+    assert compare({"and": [choice, lt(X, TWO)]}, choice) == LOOSER
+
+
+def test_two_rules_exclude_each_other_only_with_a_proof():
+    assert looser.exclusive(lt(X, TWO), {"gte": [X, TWO]}) and looser.exclusive({"gt": [X, THREE]}, lt(X, TWO))
+    assert looser.exclusive({"and": [FLAG, lt(X, TWO)]}, {"not": FLAG})
+    assert not looser.exclusive(lt(X, THREE), {"gte": [X, TWO]}) and not looser.exclusive(FLAG, looser.ALWAYS)
+
+
 def _random_rule(rng, depth):
     term = lambda: rng.choice([X, Y, num(rng.randint(0, 3)), {"add": [X, num(rng.randint(0, 2))]}])  # noqa: E731
     if depth == 0 or rng.random() < 0.3:
-        kind = rng.choice(["lt", "lte", "gt", "gte", "eq", "ne", "one_of", "flag", "bool"])
+        kind = rng.choice(["lt", "lte", "gt", "gte", "eq", "ne", "one_of", "flag", "bool", "late"])
+        if kind == "late":
+            return lt({"add_days": [{"ref": "a.day"}, num(rng.randint(0, 2))]}, {"date": "9999-12-31"})
         if kind == "one_of":
             return {"one_of": {"value": X, "of": [term() for _ in range(rng.randint(1, 3))]}}
         return FLAG if kind == "flag" else {"bool": rng.random() < 0.5} if kind == "bool" else {kind: [term(), term()]}
@@ -108,8 +136,14 @@ def test_no_proof_is_ever_wrong_on_random_rules():
     """Sound, not complete: whatever is claimed must hold for every value. The seed is fixed, so the test always does the same."""
     rng = random.Random(1887)
     evaluator = Evaluator(Model("m", {}, {}, Report()))
-    worlds = [{"a": {"x": x, "y": y, "flag": flag, "items": items, "maybe": maybe}}
-              for x, y, flag, items, maybe in itertools.product(range(4), range(4), (True, False), ([], [0, 2]), (None, 1))]
+    worlds = [{"a": {"x": x, "y": y, "flag": flag, "items": items, "maybe": maybe, "day": day}}
+              for x, y, flag, items, maybe, day in itertools.product(range(4), range(4), (True, False), ([], [0, 2]), (None, 1), LAST_DAYS)]
+
+    def holds(rule, world):
+        try:
+            return evaluator.value(rule, world)
+        except EvalError:
+            return None  # no value: whatever asked is stopped
     seen = {SAME: 0, LOOSER: 0, TIGHTER: 0, UNCLEAR: 0}
     for _ in range(3000):
         old = _random_rule(rng, 2)
@@ -117,9 +151,9 @@ def test_no_proof_is_ever_wrong_on_random_rules():
         verdict = compare(old, new)
         seen[verdict] += 1
         for world in worlds:
-            before, after = evaluator.value(old, world), evaluator.value(new, world)
+            before, after = holds(old, world), holds(new, world)
             assert verdict not in (SAME, LOOSER) or after or not before, (old, new, world)
-            assert verdict not in (SAME, TIGHTER) or before or not after, (old, new, world)
+            assert verdict not in (SAME, TIGHTER) or before or not after or (verdict == TIGHTER and before is None), (old, new, world)
     assert all(count > 100 for count in seen.values()), seen
 
 

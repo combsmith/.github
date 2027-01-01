@@ -240,6 +240,14 @@ CHEAP = {TRANSITIONS + ".1.guard": {"lt": [ref("state.price"), {"decimal": "100.
 add("transition/guard-tightened", CHEAP)
 add("transition/guard-loosened", {TRANSITIONS + ".1.guard": GONE}, old=CHEAP)
 add("transition/guard-unclear", {TRANSITIONS + ".1.guard": {"ne": [ref("state.price"), {"decimal": "100.00"}]}}, old=CHEAP)
+PRICE = ref("state.price")
+SPLIT = {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "100.00"}]},
+         TRANSITIONS + ".+": {"from": "open", "to": "open", "event": "TicketClosed", "guard": {"gte": [PRICE, {"decimal": "100.00"}]}}}
+add("transition/may-overlap", {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "200.00"}]}}, old=SPLIT, also=["transition/guard-loosened"])
+add("transition/may-overlap", {TRANSITIONS + ".+": {"from": "open", "to": "open", "event": "TicketClosed", "guard": {"gte": [PRICE, {"decimal": "90.00"}]}}},
+    old=CHEAP, also=["transition/added"], name="added")
+add("transition/guard-loosened", {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "100.00"}]}},
+    old={**SPLIT, TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "90.00"}]}}, name="still-apart")
 
 # Events.
 CLOSING, HOLD = BASE["slices"]["close-ticket"]["cases"][1], {"event": "TicketHeld", "with": {"ticket_id": "t-1"}}
