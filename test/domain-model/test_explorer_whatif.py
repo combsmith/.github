@@ -271,3 +271,33 @@ def test_spaces_in_a_text_are_kept(monkeypatch, tmp_path, typed):
     found = next(({**entry, "controls": [control]} for entry in api.model({})["rules"] for control in entry["controls"] if control["value"] == "please close"))
     told = api.compare({"edits": [literal(found, 0, typed)]})
     assert "{ text: %s }" % json.dumps(typed) in told["difference"]
+
+
+def test_a_text_that_looks_like_a_number_is_kept_as_typed(monkeypatch, tmp_path):
+    api = base(monkeypatch, tmp_path, ('{ text: "please close" }', '{ text: "1.23" }'))
+    found = next(({**entry, "controls": [control]} for entry in api.model({})["rules"] for control in entry["controls"] if control["value"] == "1.23"))
+    assert '{ text: "4" }' in api.compare({"edits": [literal(found, 0, "4")]})["difference"]
+
+
+def test_a_history_that_cannot_be_worked_out_is_a_fault_of_the_changed_rules(monkeypatch, tmp_path):
+    library = copied(monkeypatch, tmp_path)
+    edit = {"file": library.model({})["rules"][0]["file"], "path": ["aggregates", "Loan", "invariants", 0, "rule"], "kind": "rule",
+            "value": '{ lt: [{ ref: state.period.due_on }, { add_days: [{ date: "9999-12-31" }, { int: 1 }] }] }'}
+    request = {"start": LENT, "steps": [RENEW], "who": LIBRARIAN, "edits": [edit]}
+    told = library.play(request)
+    assert told["playable"] is False and "add_days leaves the range of dates" in told["problems"][0]["message"]
+    after = library.compare(request)["session"][0]["after"]
+    assert after["headline"] == "The history is not possible under these rules" and "add_days leaves the range of dates" in after["why"]
+
+
+def test_a_case_that_ends_in_another_state_changes_its_outcome(monkeypatch, tmp_path):
+    """The event is the same; only the state that it leads to differs."""
+    plain = "        - { from: open, to: open, event: NoteAdded }\n"
+    guarded = ('        - { from: open, to: open, event: NoteAdded, guard: { ne: [{ ref: event.note.body }, { text: bye }] } }\n'
+               '        - { from: open, to: shut, event: NoteAdded, guard: { eq: [{ ref: event.note.body }, { text: bye }] } }\n')
+    api = base(monkeypatch, tmp_path, (plain, guarded))
+    edits = [{"file": "base.yaml", "path": ["aggregates", "Ticket", "lifecycle", "transitions", position, "guard", operator, 1, "text"],
+              "kind": "literal", "value": "tray two"} for position, operator in enumerate(("ne", "eq"))]
+    changed = {entry["case"]: entry for entry in api.compare({"edits": edits})["cases"]["changed"]}
+    assert list(changed) == ["a-note-is-added"]
+    assert changed["a-note-is-added"]["before"]["lines"] == ["Phase: open"] and changed["a-note-is-added"]["after"]["lines"] == ["Phase: shut"]

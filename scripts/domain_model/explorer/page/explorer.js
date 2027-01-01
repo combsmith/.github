@@ -381,6 +381,7 @@ function commandForm(action) {
   const entry = command(action.name);
   const inputs = entry.fields.map((field) => fieldInput(field, state.form[field.name], ["f", field.name], state.wrong.find((item) => item.field === field.name)));
   const read = () => Object.fromEntries(entry.fields.map((field, index) => [field.name, inputs[index].read()]));
+  const keep = () => { state.form = read(); }; // what was typed is still there when the page is drawn anew
   const other = state.wrong.filter((item) => !item.field);
   const submit = (event) => {
     event.preventDefault();
@@ -392,7 +393,7 @@ function commandForm(action) {
       select([...entry.examples.map((example, index) => ({ value: index, label: example.label })), { value: "blank", label: "Nothing: start with empty fields" }],
         state.example,
         (picked) => { state.example = picked; if (picked === "blank") state.form = {}; else prepare(entry.examples[Number(picked)]); state.wrong = []; render(); }, { id: "example" })),
-    inputs.map((input) => input.node),
+    el("div", { class: "form", on: { input: keep, click: keep } }, inputs.map((input) => input.node)),
     other.map((item) => el("p", { class: "field" }, el("span", { class: "wrong" }, `${item.label}: ${item.message}`))),
     el("div", { class: "row" }, el("button", { type: "submit", class: "button main", id: "issue" }, action.verdict === "no" ? `${entry.label} anyway` : entry.label),
       action.verdict === "no" && el("span", { class: "small quiet" }, "It will be refused. Try it to see how.")));
@@ -746,16 +747,15 @@ function editor(rule) {
 
 function permission(rule, allowed, make) {
   const box = (id, label, checked, run) => el("div", { class: "row" }, el("input", { type: "checkbox", id, checked, on: { change: (event) => run(event.target.checked) } }), el("label", { for: id }, label));
-  const roles = allowed.roles || [];
+  // "Anyone" is every box at once, so taking one away leaves the others.
+  const every = { roles: state.model.roles.map((role) => role.name), automation: true };
+  const now = allowed.anyone ? every : { roles: allowed.roles || [], automation: Boolean(allowed.automation) };
   const set = (next) => make(rule.path, "permission", next);
-  const without = (value) => ({ roles: value.roles || [], automation: Boolean(value.automation) });
   return el("fieldset", { class: "tight" }, el("legend", { class: "unseen" }, "Who may do this"),
-    state.model.roles.map((role) => box("may-" + role.name, role.label, Boolean(allowed.anyone) || roles.includes(role.name), (on) => {
-      const kept = allowed.anyone ? state.model.roles.map((entry) => entry.name) : roles;
-      set({ ...without(allowed), roles: on ? [...kept, role.name] : kept.filter((name) => name !== role.name) });
-    })),
-    box("may-automation", "An automation", Boolean(allowed.anyone || allowed.automation), (on) => set({ ...without(allowed), automation: on })),
-    box("may-anyone", "Anyone, also without a role", Boolean(allowed.anyone), (on) => set(on ? { anyone: true } : { roles: state.model.roles.map((role) => role.name), automation: true })));
+    state.model.roles.map((role) => box("may-" + role.name, role.label, now.roles.includes(role.name),
+      (on) => set({ ...now, roles: on ? [...now.roles, role.name] : now.roles.filter((name) => name !== role.name) }))),
+    box("may-automation", "An automation", now.automation, (on) => set({ ...now, automation: on })),
+    box("may-anyone", "Anyone, also without a role", Boolean(allowed.anyone), (on) => set(on ? { anyone: true } : every)));
 }
 
 function side(turn) {

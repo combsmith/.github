@@ -435,3 +435,33 @@ def test_a_changed_rule_that_reads_the_identity_asks_for_it(serve, visit):
     page.press("#who-id", "Enter")
     page.click("#issue")
     verdict(page, "Accepted: loan renewed")
+
+
+def test_what_was_typed_stays_when_the_role_or_the_view_changes(serve, visit):
+    page = visit(serve(LIBRARY))
+    page.select_option("#start", RENEWED)
+    page.fill("#f-extra_days", "9")
+    page.select_option("#who", "role librarian")
+    page.wait_for_selector("#who-id", state="detached")
+    assert page.locator("#f-extra_days").input_value() == "9"
+    page.fill("#f-renewal_id", "renewal-9")
+    page.click("#tab-model")
+    page.click("#tab-try")
+    assert (page.locator("#f-renewal_id").input_value(), page.locator("#f-extra_days").input_value()) == ("renewal-9", "9")
+    answer = answered(page, lambda: page.click("#issue"))
+    sent = {fact["label"]: fact["value"] for fact in answer["turns"][-1]["sent"]}
+    assert (sent["Renewal id"], sent["Extra days"]) == ("renewal-9", "9") and answer["turns"][-1]["who"] == "Librarian"
+
+
+def test_taking_one_away_from_anyone_keeps_the_others(serve, visit):
+    page = visit(serve(LIBRARY))
+    page.click("#tab-what")
+    page.click(choice("commands/OpenMembership/issued_by"))
+    page.uncheck("#may-automation")
+    page.wait_for_selector("#difference")
+    assert "+    issued_by: { roles: [librarian, borrower] }" in page.locator("#difference").inner_text()
+    page.click("#undo")
+    page.wait_for_selector("#difference", state="detached")
+    page.uncheck("#may-librarian")
+    page.wait_for_selector("#difference")
+    assert "+    issued_by: { roles: [borrower], automation: true }" in page.locator("#difference").inner_text()

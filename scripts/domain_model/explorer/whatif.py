@@ -7,7 +7,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from .. import strict_yaml, yaml_text
 from ..cases import Outcome, Problem
-from ..expr import Scope, operator
+from ..expr import EvalError, Scope, operator
 from ..findings import Report
 from ..model import ORDERED, Model
 from ..readable import Reader
@@ -229,7 +229,7 @@ def _literal(text: str, file: str, path: list, value: str):
             return int(value)
         except ValueError:
             raise RequestError("%s is not a whole number." % quoted(value)) from None
-    decimals = len(node.split(".")[1]) if isinstance(node, str) and Dec.parse(node) is not None else 0
+    decimals = len(node.split(".")[1]) if path[-1] not in _WORDS and isinstance(node, str) and Dec.parse(node) is not None else 0
     if decimals and value.lstrip("-").isdigit():
         return "%s.%s" % (value, "0" * decimals)
     return value
@@ -263,7 +263,7 @@ def _played(model: Model, start: Optional[dict], steps: List[dict]) -> List[dict
     player = Player(model)
     try:
         world = player.start(start)
-    except Problem as broken:
+    except (Problem, EvalError) as broken:
         broken_start = {"label": "", "who": "", "result": "broken", "headline": "The history is not possible under these rules", "why": in_words(model, str(broken)),
                         "facts": [], "events": [], "changes": [], "rule": None, "problems": []}
         return [dict(broken_start, label=title(str(step.get("command")))) for step in steps]
@@ -279,7 +279,8 @@ def _cases(before: Loaded, after: Loaded) -> dict:
         told = [_told(before.model, body, old), _told(after.model, body, new)]
         if told[0] != told[1]:
             slice_name, case = key
-            lines = [[line for line in side["lines"] if line not in other["lines"]] for side, other in ((told[0], told[1]), (told[1], told[0]))]
+            part = "lines" if told[0]["lines"] != told[1]["lines"] else "state"
+            lines = [[line for line in side[part] if line not in other[part]] for side, other in ((told[0], told[1]), (told[1], told[0]))]
             changes.append({"slice": slice_name, "case": case, "label": title(case), "about": title(slice_name), "before": dict(told[0], lines=lines[0]),
                             "after": dict(told[1], lines=lines[1]), "fails": key in after.runner.failed})
     return {"total": len(before.runner.gave), "changed": changes}
@@ -290,12 +291,14 @@ def _told(model: Model, body: dict, gave: Tuple[str, object]) -> Dict[str, objec
     kind, result = gave
     reader = Reader(model)
     if kind == "problem":
-        return {"result": "broken", "headline": "The rules break here, or the case no longer fits", "lines": [capital(in_words(model, str(result)))]}
+        return {"result": "broken", "headline": "The rules break here, or the case no longer fits", "lines": [capital(in_words(model, str(result)))], "state": []}
     if kind == "rows":
         fields = model.fields("read_models", body["read_model"])
-        return {"result": "rows", "headline": "%d %s" % (len(result), "row" if len(result) == 1 else "rows"), "lines": [reader.shown_record(row, fields) for row in result]}
+        return {"result": "rows", "headline": "%d %s" % (len(result), "row" if len(result) == 1 else "rows"), "lines": [reader.shown_record(row, fields) for row in result], "state": []}
     if isinstance(result, Outcome):
         lines = ["%s: %s" % (title(event), reader.shown_record(record, model.fields("events", event))) for event, record in result.events]
-        return {"result": "refused" if result.rejected else "accepted", "headline": outcome_line(result), "lines": lines}
+        aggregate = model.section("commands")[body["command"]]["aggregate"]
+        state = ["%s: %s" % (capital(label), value) for label, value in reader.lines(result.state or {}, model.fields("aggregates", aggregate))]
+        return {"result": "refused" if result.rejected else "accepted", "headline": outcome_line(result), "lines": lines, "state": state}
     lines = ["%s: %s" % (title(name), reader.shown_record(data, model.fields("commands", name))) for name, data in result]
-    return {"result": "commands", "headline": "Sends %s" % " and ".join(words(name) for name, _ in result) if result else "Sends nothing", "lines": lines}
+    return {"result": "commands", "headline": "Sends %s" % " and ".join(words(name) for name, _ in result) if result else "Sends nothing", "lines": lines, "state": []}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Callable, Dict, List, Optional
 
 from ..cases import Problem
+from ..expr import EvalError
 from . import casebook, whatif
 from .describe import describe, identified
 from .play import Player
@@ -48,8 +49,8 @@ class Api:
         steps = _list(request, "steps")
         try:
             world = player.start(_optional(request, "start"))
-        except Problem as broken:
-            return {"playable": False, "problems": [{"rule": broken.rule, "message": broken.message, "file": "", "line": 0}]}
+        except (Problem, EvalError) as broken:
+            return {"playable": False, "problems": [{"rule": getattr(broken, "rule", ""), "message": str(broken), "file": "", "line": 0}]}
         turns = player.turns(world, steps)
         now = turns[-1].after if turns else world
         fresh = len(now.events) - len(turns[-1].before.events) if turns else min(len(now.events), 1)
