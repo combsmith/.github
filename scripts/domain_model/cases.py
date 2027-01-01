@@ -36,6 +36,8 @@ class Outcome(NamedTuple):
     state: Optional[dict]
     transitions: Tuple[Tuple[str, int], ...] = ()  # (aggregate, position) of each transition an accepted command fired
     forbidden: bool = False  # rejected because the issuer is not permitted
+    # Why it was rejected: ("issuer",), ("present",), ("absent",), ("requires", position) or ("transition", position in emits).
+    cause: Tuple[object, ...] = ()
 
 
 class Step(NamedTuple):
@@ -287,19 +289,20 @@ class Engine:
         aggregate = command["aggregate"]
         refusals = self.model.section("aggregates")[aggregate]["refusals"]
         if not self.model.permits(name, issuer):
-            return Outcome(refusals["forbidden"], [], None, forbidden=True)
+            return Outcome(refusals["forbidden"], [], None, forbidden=True, cause=("issuer",))
         if creating != (state is None):
-            return Outcome(refusals["present" if creating else "absent"], [], None)
+            known = "present" if creating else "absent"
+            return Outcome(refusals[known], [], None, cause=(known,))
         env = {"command": data, "state": state, ISSUER: issuer}
-        for rule in command.get("requires", []):
+        for index, rule in enumerate(command.get("requires", [])):
             if "for" in rule and issuer.get("role") not in rule["for"]:
                 continue
             if not self.evaluator.value(rule["rule"], env):
-                return Outcome(rule["rejection"], [], None)
+                return Outcome(rule["rejection"], [], None, cause=("requires", index))
         events = []
         current = state
         before = len(self.fired)
-        for emit in command["emits"]:
+        for index, emit in enumerate(command["emits"]):
             if "when" in emit and not self.evaluator.value(emit["when"], env):
                 continue
             fields = self.model.fields("events", emit["event"])
@@ -307,7 +310,7 @@ class Engine:
             try:
                 current = self.apply(aggregate, current, emit["event"], record)
             except Refused:
-                return Outcome(refusals["transition"], [], None)
+                return Outcome(refusals["transition"], [], None, cause=("transition", index))
             events.append((emit["event"], record))
         return Outcome(None, events, current, tuple(self.fired[before:]))
 
@@ -370,20 +373,30 @@ class CaseRunner:
         self.issued: List[Step] = []  # the command of every state change case, in order
         self.given: List[Tuple[str, str, dict]] = []  # (case, event, data) of every given event, in order
         self.starts: List[Start] = []  # every accepted case that emitted an event, in order
+        # What the rules gave for each (slice, case): ("outcome", Outcome), ("rows", rows), ("commands", commands) or
+        # ("problem", message) when the case could not be run to its end. A case in `failed` did not do what it expects.
+        self.gave: Dict[Tuple[str, str], Tuple[str, object]] = {}
+        self.failed: Set[Tuple[str, str]] = set()
 
     def run(self) -> int:
         count = 0
-        for body, src in self.model.slices.values():
+        for slice_name, (body, src) in self.model.slices.items():
             method = getattr(self, "_" + body["type"].replace("-", "_"))
             for index, case in enumerate(body["cases"]):
                 count += 1
                 case_src = src.at("cases", index)
+                before = len(self.report)
+                given = None
                 try:
-                    method(body, case, case_src)
+                    given = method(body, case, case_src)
                 except Problem as problem:
                     self.report.add(case_src, problem.rule, "case '%s': %s" % (case["name"], problem.message))
                 except EvalError as error:
                     self.report.add(case_src, "case/evaluation-error", "case '%s': %s" % (case["name"], error))
+                key = (slice_name, case["name"])
+                if len(self.report) != before:
+                    self.failed.add(key)
+                self.gave[key] = given or ("problem", "; ".join(self.report.messages(before)))
         if not len(self.report):
             self._late_repeats()
             self._coverage()
@@ -553,7 +566,7 @@ class CaseRunner:
         return [{key: name, "with": record} for name, record in items]
 
     # One method per slice type.
-    def _state_change(self, body: dict, case: dict, src: Src) -> None:
+    def _state_change(self, body: dict, case: dict, src: Src) -> Optional[Tuple[str, object]]:
         name = body["command"]
         command = self.model.section("commands")[name]
         aggregate = command["aggregate"]
@@ -566,17 +579,17 @@ class CaseRunner:
             expected_state = self.engine.decode_record(then["state"], self.model.fields("aggregates", aggregate),
                                                        src.at("then", "state"), "the state of " + aggregate)
             if expected_state is None:
-                return
+                return None
         issuer = self._issuer(name, case, src.at("issuer"))
         if given is None or data is None or expected_events is None or issuer is None:
-            return
+            return None
         step = Step(name, data, issuer, "as in case '%s'" % case["name"])
         self.issued.append(step)
         for index, (event, _) in enumerate(given):
             if self.model.section("events")[event]["aggregate"] != aggregate:
                 self.report.add(src.at("given", index, "event"), "case/foreign-event",
                                 "'%s' is not an event of %s, the aggregate %s acts on" % (event, aggregate, name))
-                return
+                return None
         streams = self.engine.history(given)
         self.given += [(case["name"], event, record) for event, record in given]
         identity = data[self.model.section("aggregates")[aggregate]["identity"]]
@@ -592,6 +605,7 @@ class CaseRunner:
         if outcome.events and len(self.report) == before:
             self.starts.append(Start(case["name"], step, outcome.state))
             self._repeat(name, case, src, (data, outcome.state, bool(first.get("creates")), issuer))
+        return "outcome", outcome
 
     def _repeat(self, name: str, case: dict, src: Src, again: tuple) -> None:
         """Issue the accepted command of a case once more, on the state it left, and hold the result to 'repeat'.
@@ -652,7 +666,7 @@ class CaseRunner:
         if expected_state is not None:
             self._compare(then_src.at("state"), name, "state", expected_state, outcome.state)
 
-    def _state_view(self, body: dict, case: dict, src: Src) -> None:
+    def _state_view(self, body: dict, case: dict, src: Src) -> Optional[Tuple[str, object]]:
         name = body["read_model"]
         read_model = self.model.section("read_models")[name]
         fields = self.model.fields("read_models", name)
@@ -660,44 +674,47 @@ class CaseRunner:
         rows_src = src.at("then", "rows")
         expected = [self.engine.decode_record(row, fields, rows_src.at(index), name) for index, row in enumerate(case["then"]["rows"])]
         if given is None or None in expected:
-            return
+            return None
         keys = [render(row[read_model["key"]]) for row in expected]
         if len(set(keys)) != len(keys):
             self.report.add(rows_src, "case/data", "two expected rows have the same key")
-            return
+            return None
         self.engine.history(given)
         actual = self.engine.project(name, given)
         ordered = sorted(actual.values(), key=lambda row: render(row[read_model["key"]]))
         self._compare(rows_src, case["name"], "rows", sorted(expected, key=lambda row: render(row[read_model["key"]])), ordered)
+        return "rows", ordered
 
-    def _automation(self, body: dict, case: dict, src: Src) -> None:
+    def _automation(self, body: dict, case: dict, src: Src) -> Optional[Tuple[str, object]]:
         name = body["policy"]
         policy = self.model.section("policies")[name]
         given = self._events(case.get("given", []), src.at("given"))
         trigger = self._events([case["when"]], src.at("when"), single=True)
         expected = self._commands(case, src)
         if given is None or trigger is None or expected is None:
-            return
+            return None
         if trigger[0][0] != policy["event"]:
             self.report.add(src.at("when", "event"), "case/data",
                             "%s reacts to %s, not to %s" % (name, policy["event"], trigger[0][0]))
-            return
+            return None
         events = given + trigger
         self.engine.history(events)
         rows = self.engine.project(policy["reads"]["read_model"], events) if "reads" in policy else None
         outcome, actual = self.engine.react(name, trigger[0][1], rows)
         self.shown.add((name, outcome))
         self._compare(src.at("then", "commands"), case["name"], "commands", self._named(expected, "command"), self._named(actual, "command"))
+        return "commands", actual
 
-    def _translation(self, body: dict, case: dict, src: Src) -> None:
+    def _translation(self, body: dict, case: dict, src: Src) -> Optional[Tuple[str, object]]:
         translation = self.model.section("translations")[body["translation"]]
         external = translation["from"]
         data = self.engine.decode_record(case["when"], self.model.fields("externals", external), src.at("when"), external)
         expected = self._commands(case, src)
         if data is None or expected is None:
-            return
+            return None
         actual = [self.engine.issue(translation, {"external": data})]
         self._compare(src.at("then", "commands"), case["name"], "commands", self._named(expected, "command"), self._named(actual, "command"))
+        return "commands", actual
 
     def _commands(self, case: dict, src: Src) -> Optional[List[Tuple[str, dict]]]:
         return self._instances(case["then"]["commands"], src.at("then", "commands"), "command", "commands")
