@@ -30,7 +30,8 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
    domain is built in. The standard lists what it must do; the schema is a later change.
 5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
 6. **Every event-sourced context uses mutation testing or formal verification** on its domain logic. Mutation testing is
-   the default; tools such as TLA+, Quint, Alloy, Lean and Kani are the advanced option.
+   the default; tools such as TLA+, Quint, Alloy, Lean and Kani are the advanced option. Both are required where the service
+   itself moves or holds money, or its failure could hurt someone (the Maintainer, 2027-01-01).
 
 ## Consequences
 

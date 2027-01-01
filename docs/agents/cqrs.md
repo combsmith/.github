@@ -49,6 +49,7 @@ Strategies: idempotency key from client, natural idempotency ("set X" not "appen
 - A command handler's responsibilities are: (1) validate, (2) load aggregate/entity, (3) invoke domain logic, (4) persist changes, (5) publish domain events.
 - **One command = one transaction = one aggregate mutation.** Do NOT mutate multiple aggregates in one command handler. Use domain events and sagas for cross-aggregate coordination.
 - **Domain logic belongs in the aggregate/entity, not the handler.** If the handler has `if/else` business logic, move it into the domain model.
+  In a context built as slices, a rule only one slice needs may live in that slice's own domain code.
 
 ## Command Validation
 

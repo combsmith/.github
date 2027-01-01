@@ -73,37 +73,36 @@ are settled in review of this standard; the exact field names are settled with t
 6. **Use our names.** Commands, events and queries follow the naming rules in [`cqrs.md`](../docs/agents/cqrs.md).
 7. **Stay plain YAML.** YAML 1.2, with no anchors, aliases, merge keys, custom tags or duplicate keys, so that a file means
    the same to every parser and reads cleanly in a diff.
-8. **Hold no real data.** Cases use invented values, never personal data or secrets.
+8. **Say who may act.** The context declares its roles, and each command states who may issue it. A missing statement is an
+   error, never a silent "anyone".
+9. **Hold no real data.** Cases use invented values, never personal data or secrets.
 
 Files live in the repo that builds the service, under `_bmad-output/planning-artifacts/event-model/<context>/`:
 `context.yaml` for the shared definitions, and `slices/<slice>.yaml` for each slice.
 
-This example shows the intended shape of a slice. It is not the schema, and it leaves out the rules, which the context file
-declares.
+These excerpts show the intended shape: a rule in the context file, and one case in a slice file. The schema has the exact
+fields, and full examples ship with it.
 
 ```yaml
-language: "1.0"
-slice: check-in-vendor
-type: state-change
-command:
-  name: CheckInVendor
-  fields:
-    vendor_id: { type: id }
-    market_id: { type: id }
-emits: [VendorCheckedIn]
-cases:
-  - name: vendor checks in on market day
-    given:
-      - event: VendorAssigned
-        with: { vendor_id: vendor-1, market_id: market-1 }
-    when: { vendor_id: vendor-1, market_id: market-1 }
-    then:
-      - event: VendorCheckedIn
-        with: { vendor_id: vendor-1, market_id: market-1 }
-  - name: a vendor who is not assigned is refused
-    given: []
-    when: { vendor_id: vendor-2, market_id: market-1 }
-    then: { rejected: VendorNotAssigned }
+# context.yaml, inside an aggregate
+invariants:
+  - name: at-most-two-renewals
+    rule: { lte: [{ count: { ref: state.renewals } }, { int: 2 }] }
+```
+
+```yaml
+# slices/renew-loan.yaml, inside cases
+- name: a-third-renewal-is-refused
+  given:
+    - event: CopyLent
+      with: { loan_id: loan-1, member_id: member-1 }
+    - event: LoanRenewed
+      with: { loan_id: loan-1, renewal_id: renewal-1 }
+    - event: LoanRenewed
+      with: { loan_id: loan-1, renewal_id: renewal-2 }
+  when: { loan_id: loan-1, renewal_id: renewal-3 }
+  then:
+    rejected: RenewalLimitReached
 ```
 
 ### How it is validated
@@ -112,7 +111,7 @@ cases:
 |---|---|---|
 | Syntax | The plain YAML rules above, checked while loading, before a parser can drop a duplicate key or expand an alias | Strict YAML loader in the validator script |
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
-| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case | Validator script |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case; every command states who may issue it, and a case shows others refused | Validator script |
 
 - The schema and the validator live together in this repo and are released together with
   [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
@@ -131,7 +130,8 @@ cases:
 - A slice owns its handler, its projection and its tests, together in one folder.
 - Layering still holds inside a slice: domain code does not depend on infrastructure.
 - Slices share events and the aggregate, nothing else. A slice MUST NOT call another slice's code.
-- A rule that only one slice needs lives in that slice. A rule that several slices must enforce lives in the aggregate.
+- A rule that only one slice needs lives in that slice's domain code, as a pure decision function, never in its handler. A
+  rule that several slices must enforce lives in the aggregate.
 - Code that merely looks alike in two slices stays separate.
 
 ## Store: event sourcing
@@ -142,7 +142,7 @@ The reference is one append-only Postgres table for each context, behind an even
   `(aggregate_type, aggregate_id, sequence_number)` makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
 - **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table
   stays append-only. A relay MUST NOT rely only on "position greater than the last one seen": transactions can commit out
-  of order, and such a relay skips events.
+  of order, and such a relay skips events. The same holds for a projection that reads the event table.
 - **Delivery:** publishing is at least once, so consumers MUST be idempotent.
 - **Boundaries:** other contexts receive published events, never reads of the event table. Published events are a contract.
 - **Versions:** an event carries `schema_version`; a missing value means 1. Adding an optional field raises it; any
@@ -170,16 +170,23 @@ A tool makes small breaks in the code and checks that a test fails for each one.
 
 - Every mutant in domain logic MUST be killed, or recorded as equivalent with a reason a reviewer accepts. A percentage
   score is not enough, because it hides which rule is untested.
-- A timeout, a crash of the tool or a flaky test does not count as a kill.
-- Run it on changed domain logic in each pull request, and on all of it on a schedule. The pull request run MUST be able to
-  fail the check; `continue-on-error` does not meet this rule.
+- Equivalent mutants are recorded in a file beside the domain code: the function, the change, and why no input can show it.
+- A timeout, a crash of the tool or a flaky test does not count as a kill. For a mutant that never ends, bound the loop or
+  add a test that stops after a fixed number of steps. If neither is possible, record it in the same file as non-ending,
+  with a reason a reviewer accepts.
+- A mutant that does not compile cannot run. Leave it out of the total and list it in the report.
+- Tools skip some code, often constants and configuration. List the rules the tool did not change, and give each one tests
+  on both sides of its limit.
+- In each pull request, run it on the domain logic that changed and on the domain logic covered by any test that changed or
+  was removed. Run it on all domain logic on a schedule. The pull request run MUST be able to fail the check;
+  `continue-on-error` does not meet this rule.
 - Start with Stryker (TypeScript), mutmut (Python), Gremlins (Go) or cargo-mutants (Rust).
 
 ### Formal verification: the advanced option
 
 A tool checks a stated property over every case within its bounds, or proves it outright. Use it where the risk is in the
-order of things: concurrent commands, retries, duplicate or late events, processes across aggregates, and money or safety
-rules.
+order of things: concurrent commands, retries, duplicate or late events, processes across aggregates, and services
+that move money or can hurt someone.
 
 | Tool | What it checks | Good for |
 |---|---|---|
@@ -201,7 +208,9 @@ rules.
 |---|---|
 | Rules within one aggregate | Mutation testing |
 | Concurrent or multi-step processes across aggregates | Mutation testing, and consider TLA+ or Quint for the process |
-| Rules where one failure is unacceptable, such as money or safety | Both |
+| A service that itself moves or holds money, or whose failure could hurt someone | Both, required |
+
+Showing a price or recording an amount is not moving money: mutation testing is enough there.
 
 Record the choice in the architecture document. The event model validator does not replace either one: it checks the model
 against its own cases, not the code and not every reachable state.
