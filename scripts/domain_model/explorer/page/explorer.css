@@ -129,6 +129,14 @@ figure { margin: 12px 0 16px; }
 table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
 th, td { text-align: left; padding: 5px 14px 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
 th { color: var(--quiet); font-weight: 600; border-top: 0; }
+.many { container-type: inline-size; }
+/* A list with many columns turns into one line for each fact where there is no room for them side by side. */
+@container (max-width: 480px) {
+  thead { display: none; }
+  tr { display: block; border-top: 1px solid var(--line); padding: 5px 0; }
+  td { display: grid; grid-template-columns: 9em minmax(0, 1fr); border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  td::before { content: attr(data-label); color: var(--quiet); font-weight: 600; }
+}
 details > summary { cursor: pointer; padding: 5px 0; color: var(--accent); }
 details > summary h3, details > summary h4 { display: inline; }
 .sheet section + section, .empty + section { margin-top: 20px; }

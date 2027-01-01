@@ -272,6 +272,8 @@ def test_nothing_is_cut_off_on_a_tablet_or_a_phone(serve, visit, width):
     page.select_option("#start", RENEWED)
     page.click("#issue")
     page.wait_for_selector("#verdict")
+    hidden = "() => [...document.querySelectorAll('.scroll')].filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent)"
+    assert page.evaluate(hidden) == []
     page.click("#act-RenewLoan") if width != 390 else None
     for tab in ("try", "model", "what"):
         page.click("#tab-" + tab)

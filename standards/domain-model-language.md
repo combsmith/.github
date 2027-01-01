@@ -46,6 +46,40 @@ The validator never repairs a file and never skips one. Problems are sorted by f
 order: strict YAML, then structure, then names and types, then rules, then cases. A layer runs only when the one before
 it found nothing, so fix what is reported and run it again.
 
+## Exploring a model
+
+The explorer is a local page for a person who knows the business and not the YAML. It shows a model in words, lets
+them act as a role, and shows what a changed rule would do.
+
+```bash
+python3 scripts/explore-domain-model.py --open PATH     # needs the same two packages as the validator
+```
+
+- **The model**: each aggregate with its state diagram, its rules as sentences, who may do what, and the slices that
+  connect commands, events, read models and policies.
+- **Try it**: choose a role and a start (nothing, or the history of a case), see what that role may do now and why
+  not, issue a command, and see the events and the changed state, or the rule that refused it. Step back at any time.
+- **What if**: change a limit, a comparison or a permission in a working copy. The page plays the same session before
+  and after, and lists the cases whose outcome changes. It shows the change to the YAML, to copy or to save.
+- **Save a case**: a session becomes a case in its slice's file, once the validator accepts it.
+
+The validator's engine gives every answer, so the explorer and CI cannot disagree. The sentences are written by fixed
+code. The explorer writes a file only when the person confirms a save, and keeps the file's comments and layout.
+
+Limits:
+
+- A model with problems cannot be tried. The page lists the problems.
+- The diagram is drawn up to 12 states. An aggregate with more than 12 states is shown as a list of its transitions.
+- Whether a command is permitted can depend on a field that is not filled in yet. The page then says "depends" and
+  names the field; it does not guess.
+- An automation runs only when the person lets it. Translations are shown, not played, and queries are not run.
+- A rule can be changed in place, not added, removed or given another form. Do that in the file and reload the page.
+- A saved case holds the history of the instance its last command is about, and only that command. No case is saved
+  while a changed rule is being tried.
+- It is for one person on one computer. It listens on `127.0.0.1` only, and its address holds a key for that run.
+
+Why it is built this way is in the [decision record](../docs/initiatives/domain-model-explorer-adr.md).
+
 ## Strict YAML
 
 A file is one YAML document in UTF-8. These are rejected, because parsers disagree on them or because they hide what a

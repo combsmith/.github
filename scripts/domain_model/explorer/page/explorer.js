@@ -475,9 +475,9 @@ function listsPart(now) {
     el("summary", {}, `${list.label}: ${list.problem ? "broken" : plural(list.rows.length, "row")}`),
     list.description && el("p", { class: "small quiet" }, list.description),
     list.problem && el("p", { class: "tone-broken" }, `The rules for this list break here: ${list.problem}`),
-    list.rows.length > 0 && el("div", { class: "scroll", tabindex: "0", role: "region", "aria-label": list.label }, el("table", {},
+    list.rows.length > 0 && el("div", { class: list.columns.length > 3 ? "scroll many" : "scroll", tabindex: "0", role: "region", "aria-label": list.label }, el("table", {},
       el("thead", {}, el("tr", {}, list.columns.map((column) => el("th", { scope: "col" }, column)))),
-      el("tbody", {}, list.rows.map((row) => el("tr", {}, row.map((cell) => el("td", {}, cell))))))))));
+      el("tbody", {}, list.rows.map((row) => el("tr", {}, row.map((cell, index) => el("td", { "data-label": list.columns[index] }, cell))))))))));
 }
 
 function historyPart(now, turn) {
