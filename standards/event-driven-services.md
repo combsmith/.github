@@ -121,8 +121,8 @@ cases:
 - Once the validator is released, validation MUST pass before stories are written from a model, and again whenever the
   model changes. It becomes a required CI check only after the pilot passes.
 - Until the validator is released, including during the pilot, a reviewer checks the model by hand before stories are
-  written: every name resolves, every event field has a source, every state change has an accepted case, and every state change that can refuse has a refused case. The review
-  is recorded on the model's pull request.
+  written: every name resolves, every event field has a source, every state change has an accepted case, and every state
+  change that can refuse has a refused case. The review is recorded on the model's pull request.
 - The language does not generate code. Agents write the slice from the model, and the cases become its tests.
 
 ## Build: vertical slices
@@ -189,7 +189,8 @@ rules.
 
 - State the properties: at least every invariant in the event model, and that no forbidden state is reachable.
 - Record the bounds and assumptions. A bounded check is not a proof beyond its bounds.
-- Keep the specification in git beside the event model, and run it in CI when the specification, the event model or the domain code it covers changes.
+- Keep the specification in git beside the event model, and run it in CI when the specification, the event model or the
+  domain code it covers changes.
 - **A verified design does not verify the code.** When the tool checks a model and not the code, tests MUST also replay the
   model's traces or cases against the real domain logic. Where that link is missing, use mutation testing as well.
 
