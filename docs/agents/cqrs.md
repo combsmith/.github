@@ -45,6 +45,7 @@ Mixing these conventions (e.g., a command named `OrderPlaced` or an event named 
 - A command MUST be a plain data structure (DTO) with no behavior. It carries the intent and the data needed to fulfill it.
 - Every command that creates or mutates state MUST be idempotent, or the system MUST detect and reject duplicates.
 Strategies: idempotency key from client, natural idempotency ("set X" not "append X"), or conditional/versioned updates (`expectedVersion`/`ETag`).
+[Event-Driven Services](../../standards/event-driven-services.md#idempotency-the-same-request-twice) says what a repeat returns and how to record it.
 - Each command MUST have exactly one handler.
 - A command handler's responsibilities are: (1) validate, (2) load aggregate/entity, (3) invoke domain logic, (4) persist changes, (5) publish domain events.
 - **One command = one transaction = one aggregate mutation.** Do NOT mutate multiple aggregates in one command handler. Use domain events and sagas for cross-aggregate coordination.
@@ -82,6 +83,8 @@ propagate them from the request/command context that triggered the event.
 - **Outbox pattern:** When a command handler writes to the database AND publishes events, use the transactional outbox pattern —
 write events to an outbox table in the same transaction as the aggregate, then publish from the outbox asynchronously.
 This prevents dual-write problems.
+- **Change feeds:** a database change feed may relay the outbox, but other contexts never consume raw table changes. See
+[what a change feed may do](../../standards/event-driven-services.md#what-is-written-first-and-what-a-change-feed-may-do).
 
 ## Eventual Consistency
 

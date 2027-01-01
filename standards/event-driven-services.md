@@ -29,6 +29,73 @@ Decide per bounded context and record the answer in the architecture document.
    ports, with one adapter for each provider.
 4. Tests MUST be able to run the domain and application layers with in-process adapters.
 
+## What is written first, and what a change feed may do
+
+| The context | Written first | What other contexts receive |
+|---|---|---|
+| Complex | The event. It is the record, and every view is derived from it. | Published events, relayed from the event table or an outbox |
+| Simple, publishes events | The current-state row and an outbox row, in one transaction | Published events, relayed from the outbox |
+| Simple, publishes nothing | The current-state row | Nothing |
+
+In a complex context:
+
+- A command handler decides from the stored events and appends new ones. It MUST NOT change a view without storing the event
+  that explains the change.
+- A view MAY be updated in the same transaction as the event, or later. A command MUST NOT take its decision from a view. A unique
+  constraint written in the same transaction as the event MAY enforce uniqueness across aggregates.
+
+A **change feed** reports changes to stored rows, as Postgres logical replication and the feeds of cloud databases do. It
+says what changed in a table, not why, and it ties its readers to the table's layout. It is transport, never the record:
+
+- It MAY relay the outbox or the event table to the broker. A cloud provider's feed sits behind an adapter.
+- It MAY refresh a search index, cache or view that belongs to the same context.
+- Other contexts MUST NOT consume raw table changes. They receive published events.
+- It MUST NOT stand in for event sourcing. A context that needs history stores events, because a feed may keep changes only for
+  a limited time.
+- It delivers at least once, so its readers MUST be idempotent. Monitor its lag: a stalled Postgres replication slot
+  keeps log files until the disk fills.
+
+## Idempotency: the same request twice
+
+Networks fail after the work is done, so callers retry and brokers deliver again. This section applies to every service that
+accepts commands or consumes events, simple or complex. It makes the rule in
+[`cqrs.md`](../docs/agents/cqrs.md#command-patterns) concrete.
+
+### Repeated commands
+
+- Every command that changes state carries a command id. The caller creates it once for each intent and sends the same id on
+  every retry. A command issued by an automation derives its id from the triggering event's id and the automation's name.
+- Every command declares how it handles a repeat, in one of these ways:
+
+| Way | What a repeat does | Use when |
+|---|---|---|
+| By key | Returns the first result; stores no new event | The command adds something each time, such as renewing a loan |
+| By nature | Is accepted and changes nothing | The state already shows the result, such as setting a value |
+| Refused | Returns a named rejection | The caller must learn that it was already done |
+
+- **By key:** record the command id and its result in the same transaction as the state change, under a unique constraint. Of
+  two copies that arrive together, one wins and the other returns the recorded result.
+- A recorded id belongs to one issuer and one command. The same id from another issuer, or with different content, is an
+  error and never returns the recorded result.
+- Record accepted commands only, so that a rejected one can be tried again.
+- Keep recorded ids for longer than any caller may retry, offline devices included. Write that period in the architecture
+  document.
+- The conflict check on `sequence_number` does not replace this. It stops two writes at the same position, not a repeat that
+  arrives later.
+
+### Repeated events
+
+- Record the event as processed in the same transaction as the change it causes, once for each consumer. Recording it before
+  or after that transaction loses or repeats work after a crash.
+- For an effect outside the database, such as a message or a payment, send a key that stays the same on every attempt. If
+  the receiver takes no key, the effect can happen twice: say so in the architecture document.
+
+### Tests for repeats
+
+Send each command twice in a row and twice at once, deliver each event twice, and stop the service between the change and the
+reply. None of these may add a second event or change, or a second outside effect unless the architecture document says it
+can happen.
+
 ## Design: the event model
 
 Model before writing stories, in this order:
@@ -75,7 +142,8 @@ are settled in review of this standard; the exact field names are settled with t
    the same to every parser and reads cleanly in a diff.
 8. **Say who may act.** The context declares its roles, and each command states who may issue it. A missing statement is an
    error, never a silent "anyone".
-9. **Hold no real data.** Cases use invented values, never personal data or secrets.
+9. **Say what a repeat does.** Each command states how it handles being sent twice. A missing statement is an error.
+10. **Hold no real data.** Cases use invented values, never personal data or secrets.
 
 Files live in the repo that builds the service, under `_bmad-output/planning-artifacts/event-model/<context>/`:
 `context.yaml` for the shared definitions, and `slices/<slice>.yaml` for each slice.
@@ -111,7 +179,7 @@ invariants:
 |---|---|---|
 | Syntax | The plain YAML rules above, checked while loading, before a parser can drop a duplicate key or expand an alias | Strict YAML loader in the validator script |
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
-| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case; every command states who may issue it, and where that leaves someone out, a case shows them refused | Validator script |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case; every command states who may issue it, and where that leaves someone out, a case shows them refused; every command states how it handles a repeat, and its rules agree | Validator script |
 
 - The schema and the validator live together in this repo and are released together with
   [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
@@ -143,7 +211,7 @@ The reference is one append-only Postgres table for each context, behind an even
 - **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table
   stays append-only. A relay MUST NOT rely only on "position greater than the last one seen": transactions can commit out
   of order, and such a relay skips events. The same holds for a projection that reads the event table.
-- **Delivery:** publishing is at least once, so consumers MUST be idempotent.
+- **Delivery:** publishing is at least once, so consumers MUST be [idempotent](#idempotency-the-same-request-twice).
 - **Boundaries:** other contexts receive published events, never reads of the event table. Published events are a contract.
 - **Versions:** an event carries `schema_version`; a missing value means 1. Adding an optional field raises it; any
   other change is a new event type. Old events are never rewritten: convert them to the current shape when reading.

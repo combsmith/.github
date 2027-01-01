@@ -32,6 +32,10 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 6. **Every event-sourced context uses mutation testing or formal verification** on its domain logic. Mutation testing is
    the default; tools such as TLA+, Quint, Alloy, Lean and Kani are the advanced option. Both are required where the service
    itself moves or holds money, or its failure could hurt someone (the Maintainer, 2027-01-01).
+7. **Every command says how it handles a repeat,** by key, by nature or by refusing it, in every service.
+8. **A change feed is transport, never the record.** Complex contexts store the event first and derive every view from it.
+   A feed may relay the outbox or event table, or refresh a context's own index or cache. Other contexts never read raw
+   table changes, because those show what changed but not why (the Maintainer, 2027-01-01).
 
 ## Consequences
 
@@ -47,10 +51,11 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 
 ## Pilot
 
-The proposed pilot is vendor check-in and checkout in markets. The Maintainer confirms it before it starts.
+The pilot is vendor check-in and checkout in markets. The Maintainer confirmed it on 2027-01-01; it starts once
+the standard, the language and the agents' skills are merged.
 
 - **Passes if** each story maps to one slice, the slice's given/when/then cases are its acceptance tests, killing the
-  service between write and publish loses no event, every projection rebuilds from the stored events,
-  and no unexplained mutant survives in the domain logic.
+  service between write and publish loses no event, no repeated command or event changes anything twice, every projection
+  rebuilds from the stored events, and no unexplained mutant survives in the domain logic.
 - **Fails if** a slice needs edits to another slice to ship, or planning takes longer without fewer review rounds. A
   failure reopens this record.
