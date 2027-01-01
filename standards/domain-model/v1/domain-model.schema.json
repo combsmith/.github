@@ -18,27 +18,27 @@
   "$defs": {
     "pascalName": {
       "type": "string",
-      "pattern": "^[A-Z][A-Za-z0-9]*$"
+      "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
     },
     "snakeName": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
     },
     "kebabName": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$(?!\\n)"
     },
     "decimalLiteral": {
       "type": "string",
-      "pattern": "^-?(0|[1-9][0-9]*)\\.[0-9]+$"
+      "pattern": "^-?(0|[1-9][0-9]*)\\.[0-9]+$(?!\\n)"
     },
     "dateLiteral": {
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)"
     },
     "instantLiteral": {
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$(?!\\n)"
     },
     "expression": {
       "$comment": "expression",
@@ -68,11 +68,11 @@
         },
         "enum": {
           "type": "string",
-          "pattern": "^[A-Z][A-Za-z0-9]*\\.[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          "pattern": "^[A-Z][A-Za-z0-9]*\\.[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
         },
         "ref": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$(?!\\n)"
         },
         "and": {
           "type": "array",
@@ -350,7 +350,7 @@
             "fields": {
               "type": "object",
               "propertyNames": {
-                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
               },
               "additionalProperties": {
                 "$ref": "#/$defs/expression"
@@ -372,7 +372,7 @@
             "cases": {
               "type": "object",
               "propertyNames": {
-                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
               },
               "additionalProperties": {
                 "$ref": "#/$defs/expression"
@@ -396,7 +396,7 @@
         },
         "type": {
           "type": "string",
-          "pattern": "^(bool|int|decimal|text|date|instant|id|[A-Z][A-Za-z0-9]*)$"
+          "pattern": "^(bool|int|decimal|text|date|instant|id|[A-Z][A-Za-z0-9]*)$(?!\\n)"
         },
         "optional": {
           "type": "boolean"
@@ -458,7 +458,7 @@
         "$ref": "#/$defs/data"
       },
       "propertyNames": {
-        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
       },
       "additionalProperties": {
         "$ref": "#/$defs/data"
@@ -467,7 +467,7 @@
     "record": {
       "type": "object",
       "propertyNames": {
-        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
       },
       "additionalProperties": {
         "$ref": "#/$defs/data"
@@ -665,7 +665,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -690,7 +690,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -745,7 +745,7 @@
         "state": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -907,7 +907,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -943,7 +943,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -1000,7 +1000,7 @@
               "with": {
                 "type": "object",
                 "propertyNames": {
-                  "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+                  "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
                 },
                 "additionalProperties": {
                   "$ref": "#/$defs/expression"
@@ -1044,7 +1044,7 @@
         "set": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/expression"
@@ -1090,7 +1090,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -1124,7 +1124,7 @@
         "parameters": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -1173,7 +1173,7 @@
         "with": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/expression"
@@ -1196,7 +1196,7 @@
         "fields": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/field"
@@ -1224,7 +1224,7 @@
         "with": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/expression"
@@ -1612,7 +1612,7 @@
         "roles": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/role"
@@ -1621,7 +1621,7 @@
         "enums": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/enum"
@@ -1630,7 +1630,7 @@
         "values": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/value"
@@ -1639,7 +1639,7 @@
         "entities": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/entity"
@@ -1648,7 +1648,7 @@
         "aggregates": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/aggregate"
@@ -1657,7 +1657,7 @@
         "events": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/event"
@@ -1666,7 +1666,7 @@
         "commands": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/command"
@@ -1675,7 +1675,7 @@
         "read_models": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/readModel"
@@ -1684,7 +1684,7 @@
         "queries": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/query"
@@ -1693,7 +1693,7 @@
         "policies": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/policy"
@@ -1702,7 +1702,7 @@
         "externals": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/external"
@@ -1711,7 +1711,7 @@
         "translations": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[A-Z][A-Za-z0-9]*$"
+            "pattern": "^[A-Z][A-Za-z0-9]*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/translation"
@@ -1720,7 +1720,7 @@
         "slices": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$(?!\\n)"
           },
           "additionalProperties": {
             "$ref": "#/$defs/slice"

@@ -62,7 +62,7 @@ def test_a_rejection_cannot_take_the_name_of_a_declared_thing(findings_for):
 
 def test_a_decimal_literal_that_ends_in_a_newline_is_reported_not_evaluated(findings_for):
     found = findings_for(edited(('{ decimal: "500.00" }', '{ decimal: "500.00\\n" }')))
-    assert found == [("expr/literal", "'500.00\n' is not a decimal number")]
+    assert found == [("schema/value", "'500.00\\n' does not match '^-?(0|[1-9][0-9]*)\\\\.[0-9]+$(?!\\\\n)'")]
 
 
 # Value types.

@@ -614,6 +614,10 @@ base model.
 | `schema/value` | A value has an allowed form. |
 | `schema/name` | A declared name has the form its kind requires. |
 
+Every pattern in the schema ends in `$(?!\n)`. In JSON Schema's own dialect `$` is the end of the text. In Python it
+also matches just before a final newline, so `$` alone would let a quoted name such as `"Urgency\n"` through; the
+lookahead closes that in both.
+
 ### Meaning: names and types
 
 | Rule | What must hold |
