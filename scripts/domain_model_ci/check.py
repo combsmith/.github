@@ -93,20 +93,25 @@ def decide(outcomes: Sequence[str], blocking: bool) -> Tuple[str, int]:
 
 # The facts.
 
-def _absent(path: str) -> bool:
-    """Whether nothing is at ``path``. A file or a broken link on the way there is an error, not an absence."""
-    parts = path.split("/")
-    for count in range(1, len(parts)):
-        parent = "/".join(parts[:count]) or "/"
-        if not os.path.lexists(parent):
-            return True
-        if not os.path.isdir(parent):
-            raise ReadError("%s: is not a folder" % parent)
-    return not os.path.lexists(path)
-
-
 def _stop(error: OSError) -> None:
     raise ReadError("%s: cannot be read: %s" % (error.filename, error.strerror))
+
+
+def _absent(path: str) -> bool:
+    """Whether nothing is at ``path``. Anything else that keeps it from being read is an error, not an absence."""
+    parts = path.split("/")
+    try:
+        for count in range(1, len(parts)):
+            parent = "/".join(parts[:count]) or "/"
+            os.lstat(parent)
+            if not os.path.isdir(parent):
+                raise ReadError("%s: is not a folder" % parent)
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        _stop(error)
+    return False
 
 
 def find_models(path: str) -> List[str]:

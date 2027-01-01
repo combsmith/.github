@@ -201,6 +201,19 @@ def test_a_file_on_the_default_path_is_not_an_absent_folder(check):
     assert check()[0] == 2
 
 
+@pytest.mark.parametrize("locked", ["_bmad-output", "_bmad-output/planning-artifacts"])
+def test_a_folder_that_may_not_be_entered_is_not_an_absent_folder(check, texts, locked):
+    if os.geteuid() == 0:
+        pytest.skip("root may enter every folder")
+    put(check.repo, ci.DEFAULT_PATH + "/sales/context.yaml", texts[1])
+    (check.repo / locked).chmod(0)
+    try:
+        code, log, _, outputs = check()
+    finally:
+        (check.repo / locked).chmod(0o755)
+    assert code == 2 and outputs["result"] == "error" and "cannot be read" in log
+
+
 @pytest.mark.parametrize("name", ["context.YAML", "sales/slices/open.Yml"])
 def test_a_yaml_file_the_validator_would_not_read_is_an_error(check, texts, name):
     put(check.repo, "models/sales/context.yaml", texts[0])

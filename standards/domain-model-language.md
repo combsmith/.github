@@ -57,7 +57,8 @@ workflow, the validator, its requirements and the schema all come from that one 
 - **It only reports, until the pilot has passed.** Problems appear at file and line on the pull request and in the job
   summary, and the job passes. `blocking: true` makes them fail it. Do not turn it on or require the check before then.
 - **No verdict is a failure in both modes:** a crash, a missing dependency, a path or file that cannot be read, a
-  linked folder, or a YAML file whose name ends in neither `.yaml` nor `.yml`.
+  link to a folder below the path, or a YAML file whose name ends in neither `.yaml` nor `.yml`. The path itself may be
+  a link, if it stays inside the repo.
 - **Annotations stop at 10 in a run**, which is GitHub's limit for a step. The summary and the log list the rest.
 
 The check needs `contents: read` and no secrets, and treats everything in the pull request as data. The result is
