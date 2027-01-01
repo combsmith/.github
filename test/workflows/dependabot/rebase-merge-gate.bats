@@ -326,10 +326,11 @@ _edit_state() {
     cat > "${TT_BIN}/gh" <<WRAP
 #!/usr/bin/env bash
 "${TT_BIN}/gh-inner" "\$@"; rc=\$?
+n=""
 case "\$*" in *"pulls/5/commits"*)
-  n=\$(( \$(cat "${FIX_DIR}/commit_reads") + 1 )); echo "\$n" > "${FIX_DIR}/commit_reads"
-  if [ "\$n" -eq 2 ]; then cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"; fi ;;
+  n=\$(( \$(cat "${FIX_DIR}/commit_reads") + 1 )); echo "\$n" > "${FIX_DIR}/commit_reads" ;;
 esac
+if [ "\$n" -eq 2 ]; then cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"; fi
 exit \$rc
 WRAP
     chmod +x "${TT_BIN}/gh"
