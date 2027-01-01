@@ -258,7 +258,8 @@ A tool makes small breaks in the code and checks that a test fails for each one.
 - A timeout, a crash of the tool or a flaky test does not count as a kill. For a mutant that never ends, bound the loop or
   add a test that stops after a fixed number of steps. If neither is possible, record it in the same file as non-ending,
   with a reason a reviewer accepts.
-- A mutant that does not compile cannot run. Leave it out of the total and list it in the report.
+- Leave a mutant out of the total only if the test run itself cannot build it, and list it in the report. If the test
+  runner strips types without checking them, as some TypeScript runners do, a mutant with a type error still runs: count it.
 - Tools skip some code, often constants and configuration. List the rules the tool did not change, and give each one tests
   on both sides of its limit.
 - In each pull request, run it on the domain logic that changed and on the domain logic covered by any test that changed or

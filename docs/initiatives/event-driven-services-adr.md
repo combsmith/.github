@@ -27,7 +27,8 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 3. **Portable core.** Domain code sees Postgres-backed ports and a publisher port. Cloud services are adapters.
 4. **Models live in git, in a language of our own.** It is a declarative DSL in YAML with a JSON Schema and a validator. It
    says what the service does, never how. Rules are formal and checked by script, never prose, and no
-   domain is built in. The standard lists what it must do; the schema is a later change.
+   domain is built in. The standard lists what it must do;
+   [`domain-model-language.md`](../../standards/domain-model-language.md) defines it.
 5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
 6. **Every event-sourced context uses mutation testing or formal verification** on its domain logic. Mutation testing is
    the default; tools such as TLA+, Quint, Alloy, Lean and Kani are the advanced option. Both are required where the service
@@ -56,7 +57,8 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 ## Pilot
 
 The pilot is vendor check-in and checkout in markets. The Maintainer confirmed it on 2027-01-01; it starts once
-the standard, the language and the agents' skills are merged.
+the standard, the language, the agents' skills and the tools listed in
+[#1877](https://github.com/combsmith/.github/issues/1877) are ready.
 
 - **Passes if** each story maps to one slice, the slice's given/when/then cases are its acceptance tests, killing the
   service between write and publish loses no event, no repeated command or event changes anything twice, every projection
