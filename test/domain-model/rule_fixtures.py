@@ -232,6 +232,50 @@ rule("case/issuer-identity", [("issuer: { role: caller, id: c-1 }", "issuer: { r
 rule("case/issuer-refusal-not-covered", "CUT:forbidden")
 rule("case/issuer-role-not-covered", "CUT:role")
 rule("case/repeat-mismatch", [("repeat: { by: refusal, rejection: TicketIsShut }", "repeat: { by: nature }")])
+# A shut ticket can be opened again, so shutting it is no longer for good.
+REOPEN = [
+    ("terminal: [shut]", "terminal: []"),
+    add_trans("        - { from: shut, to: open, event: TicketReopened }\n"),
+    ("\ncommands:\n", """  TicketReopened:
+    aggregate: Ticket
+    fields:
+      ticket_id: { type: id }
+    changes:
+      - { clear: closed_on }
+
+commands:
+"""),
+    ("\nread_models:\n", """  ReopenTicket:
+    aggregate: Ticket
+    issued_by: { anyone: true }
+    repeat: { by: key }
+    fields:
+      ticket_id: { type: id }
+    emits:
+      - event: TicketReopened
+        with:
+          ticket_id: { ref: command.ticket_id }
+
+read_models:
+"""),
+    (BASE[BASE.rindex("              with:"):], BASE[BASE.rindex("              with:"):] + """  reopen-ticket:
+    type: state-change
+    command: ReopenTicket
+    cases:
+      - name: a-shut-ticket-is-reopened
+        given:
+%s          - event: TicketClosed
+            with: { ticket_id: t-1, closed_on: "2026-02-04" }
+        issuer: { anyone: true }
+        when: { ticket_id: t-1 }
+        then:
+          events:
+            - event: TicketReopened
+              with: { ticket_id: t-1 }
+""" % OPEN_GIVEN),
+]
+SHUT_BY_KEY = ("repeat: { by: refusal, rejection: TicketIsShut }", "repeat: { by: key }")
+rule("case/late-repeat", REOPEN, valid=REOPEN + [SHUT_BY_KEY])
 rule("case/invariant-violated", [('        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '        when: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }'),
                                  ('              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '              with: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }')])
 PROJ = "      - event: TicketClosed\n        action: update\n"

@@ -44,7 +44,7 @@ def check(documents, report):
 
 # Both samples are valid, with the same schema and the same validator.
 
-@pytest.mark.parametrize("sample,cases", [("lending-library", 45), ("parcel-locker/context.yaml", 9)])
+@pytest.mark.parametrize("sample,cases", [("lending-library", 46), ("parcel-locker/context.yaml", 9)])
 def test_each_sample_domain_is_valid(sample, cases, run_cli):
     assert run_cli(sample, cwd=EXAMPLES) == (0, "valid: cases run: %d\n" % cases, "")
 

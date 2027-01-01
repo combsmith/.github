@@ -78,3 +78,26 @@ def test_the_reference_says_how_a_repeat_is_handled_and_what_is_not_shown():
     assert "`by: key` is not shown at all" in limits
     assert "Command ids are not in the model" in limits
     assert "Every command says how it handles a repeat" in RECORD
+
+
+def test_the_reference_says_what_the_search_for_a_late_repeat_finds_and_that_it_proves_nothing():
+    from domain_model import cases
+
+    twice = REFERENCE.split("## When a command is sent twice")[1].split("## Read models")[0]
+    assert "### A repeat that arrives late" in twice and "`case/late-repeat`" in twice
+    assert "right only when no later command can make the repeat act again. Otherwise use `by: key`" in twice
+    bounds = "at most %d later commands deep and looks at no more than %d" % (cases.LATE_STEPS, cases.LATE_STATES)
+    assert bounds in twice
+    limits = REFERENCE.split("## What is not checked")[1]
+    assert "A late repeat is looked for only where the cases lead. Passing is not proof." in limits
+    assert "It does not run a repeat that arrives later" not in REFERENCE
+    assert "`case/late-repeat`" in RECORD and "A bounded search, not a proof" in RECORD
+    assert "Whether a repeat should also be run later" not in RECORD
+
+
+def test_the_example_of_a_command_safe_by_nature_is_one_the_full_sample_declares():
+    sample = (REPO / "standards" / "domain-model" / "examples" / "lending-library" / "context.yaml").read_text(encoding="utf-8")
+    twice = REFERENCE.split("## When a command is sent twice")[1].split("## Read models")[0]
+    by_nature = re.findall(r"^  (\w+):\n(?:    .*\n)*?    repeat: \{ by: nature \}", sample, flags=re.M)
+    assert by_nature and all("  %s:\n" % name in twice for name in by_nature)
+    assert re.search(r"  ShelveEdition:\n(?:    .*\n)*?    repeat: \{ by: key \}", sample)
