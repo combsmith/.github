@@ -36,7 +36,7 @@ Model before writing stories, in this order:
 1. **Storm.** List the events the business cares about, in the past tense, and put them on a timeline.
 2. **Add the edges.** For each event, add the command that causes it. For each screen or consumer, add the read model it needs.
 3. **Cut slices.** Each slice is one of the types below.
-4. **Write the cases.** Give each slice given/when/then cases, including the ones that must be refused.
+4. **Write the cases.** Give each slice given/when/then cases, with a refused case for each way a command can be refused.
 5. **Check completeness.** Every field in a read model comes from an event, and every field in an event comes from a
    command, an earlier event or a named external source.
 
@@ -111,7 +111,7 @@ cases:
 | Layer | Checks | Done by |
 |---|---|---|
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
-| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one | Validator script |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case | Validator script |
 
 - The schema and the validator live together in this repo and are released together with
   [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
