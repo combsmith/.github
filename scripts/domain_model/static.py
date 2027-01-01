@@ -453,7 +453,7 @@ class Rules:
         # A rule reads the issuer only where every issuer it can meet is in a role, and so has an identity.
         identified: Scope = dict(scope)
         identified[ISSUER] = {"id": FieldT(ID)}
-        general = identified if list(command["issued_by"]) == ["roles"] else scope
+        general = identified if self.model.issuer_in_scope(name) else scope
         for index, rule in enumerate(command.get("requires", [])):
             rule_src = src.at("requires", index)
             for position, role in enumerate(rule.get("for", [])):

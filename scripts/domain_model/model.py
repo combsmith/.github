@@ -152,11 +152,21 @@ class Model:
             return issuer["role"] in allowed.get("roles", [])
         return "automation" in issuer and "automation" in allowed
 
+    def issuer_in_scope(self, command: str) -> bool:
+        """Whether every rule of the command may read the issuer: only roles may issue it, and a role has an identity."""
+        return list(self.section("commands")[command]["issued_by"]) == ["roles"]
+
     def reads_issuer(self, command: str, role: str) -> bool:
-        """Whether a rule of the command that applies to the role reads the issuer."""
+        """Whether a rule of the command that applies to the role reads the issuer.
+
+        Only rules that have the issuer in scope are looked at. Anywhere else the name is free, and a rule may
+        bind it with 'as'; where it is in scope nothing can hide it, so a reference to it is the issuer.
+        """
         decl = self.section("commands")[command]
-        rules = [rule["rule"] for rule in decl.get("requires", []) if role in rule.get("for", [role])]
-        rules += [part for emit in decl["emits"] for part in [emit.get("when", {})] + list(emit["with"].values())]
+        everywhere = self.issuer_in_scope(command)
+        rules = [rule["rule"] for rule in decl.get("requires", []) if role in rule.get("for", [role] if everywhere else [])]
+        if everywhere:
+            rules += [part for emit in decl["emits"] for part in [emit.get("when", {})] + list(emit["with"].values())]
         return any(_reads(rule, ISSUER) for rule in rules)
 
     def lifecycle_field(self, aggregate: str) -> Optional[str]:
