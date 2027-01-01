@@ -10,7 +10,7 @@
   ],
   "conditions": {
     "repository_name": {
-      "include": [".github-private", ".github"],
+      "include": [".github-private", ".github", "TalkTerm", "bmad-bgreat-suite"],
       "exclude": []
     },
     "ref_name": {

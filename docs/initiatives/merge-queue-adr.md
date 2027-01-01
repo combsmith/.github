@@ -4,8 +4,9 @@
   merge queue, stop the update-branch automation from keeping PRs current, and turn off
   "require branches to be up to date" (`strict`). **Fleet rollout is gated on the ring-0
   trial T3 (§6.2); T5 passed.** T2 also gated it until the strict flip of 2026-12-30 took
-  away its premise for queued repos (see that update). Apart from that flip, nothing
-  beyond ring 0 is applied until T3 passes and its result is appended here. Ring 0 is `.github-private` and, from
+  away its premise for queued repos (see that update). Apart from that flip and ring 1
+  (`TalkTerm`, `bmad-bgreat-suite`, see the 2027-01-01 update), nothing beyond ring 0
+  is applied until T3 passes and its result is appended here. Ring 0 is `.github-private` and, from
   2026-12-30, `.github`. By the Maintainer's decision of 2026-12-30, strict is already
   off org-wide (see the 2026-12-30 update). T1 failed; its question (can
   the queue be delivered as an org ruleset?) is answered by per-repo delivery (§5). T4
@@ -57,6 +58,14 @@
     push update commits to queued PRs as long as nothing on `.github` reports strict
     `true`. On 2026-12-30 both `required_status_checks` rules on `.github`'s `main` read
     `false`, and the branch has no classic protection. On `.github-private` it stays disabled.
+- **Update 2027-01-01 (Maintainer decision: ring 1 joins ahead of T3):** by the
+  Maintainer's decision of 2026-12-30, the queue widens to ring 1 before T3 has run:
+  `include` adds `TalkTerm` and `bmad-bgreat-suite` (§6.1 step 3). Their prerequisite
+  was `sonarcloud.yml` on `merge_group` (TalkTerm#650, bmad-bgreat-suite#565, merged
+  2027-01-01). Every required check in both now triggers on `merge_group`, and their
+  effective strict reads `false`. The repo rulesets are created by
+  `apply-rulesets.sh --repo combsmith/<repo> merge-queue` after the dry run; the
+  rollback is in §8. T3 still gates the rest of the fleet.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
@@ -166,7 +175,7 @@ it covers (§5), listed with the repo-level rulesets the applier manages in
 |---|---|
 | `target` | `branch`; `ref_name.include: ["~DEFAULT_BRANCH"]` |
 | `enforcement` | `active`. On Team, `evaluate` gives no signal ([org-rulesets ADR §4](org-rulesets-adr.md#4-plan-facts-relevant-to-the-migration); [`standards/rulesets/README.md` § Instruction-hygiene ruleset](../../standards/rulesets/README.md#instruction-hygiene-ruleset-1736), #1765) |
-| `conditions.repository_name` | The ring list. Started as `include: [".github-private"]` for the pilot. It widens by editing `include` (§6); since 2026-12-30 it is `[".github-private", ".github"]`. The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
+| `conditions.repository_name` | The ring list. Started as `include: [".github-private"]` for the pilot. It widens by editing `include` (§6); since 2026-12-30 it is `[".github-private", ".github"]`, and since 2027-01-01 `[".github-private", ".github", "TalkTerm", "bmad-bgreat-suite"]` (ring 1, §6.1 step 3). The repo mode strips this field from the payload and writes the ruleset only to a repo `include` names by its unqualified name (compared literally, ignoring case), so `include` stays a literal list of repo names: no patterns and no `~ALL`. The end state lists every repo `code-quality` targets |
 | `bypass_actors` | `OrganizationAdmin` only. **No** Dependabot App bypass (§4.3), unless T3 fails |
 
 | `merge_queue` parameter | Value | Basis |
@@ -416,6 +425,16 @@ So the queue is delivered one repo at a time:
    `apply-rulesets.sh --repo combsmith/.github merge-queue` created repo ruleset
    `merge-queue`, id 30858381, active. All six required callers in `.github` trigger
    on `merge_group`. T3 moves to `.github` (§6.2).
+   **Ring 1 (`TalkTerm`, `bmad-bgreat-suite`) joined on 2027-01-01,** ahead of T3, by
+   the Maintainer's decision of 2026-12-30: `include` widened to
+   `[".github-private", ".github", "TalkTerm", "bmad-bgreat-suite"]`, then one
+   `apply-rulesets.sh --repo combsmith/<repo> merge-queue` per repo. Both require the
+   same six checks, all on `merge_group`: `SonarCloud`, `CodeQL / CodeQL`,
+   `agent-shield / AgentShield` and `dependency-audit / Audit gate`, plus
+   `nosonar-marker-gate / nosonar-marker-gate` from `code-quality-codeql-reusable`
+   (29604228, strict `false`), and the `instruction-hygiene` required workflow
+   (29631270). Neither has a repo-level ruleset or classic protection. `SonarCloud`
+   gained its `merge_group` trigger in TalkTerm#650 and bmad-bgreat-suite#565.
 4. **Strict flip:** one org apply that sets strict `false` in all three JSONs, after the
    queue is live on every repo they target. The org apply does not touch the repo-level
    `repo-required-checks` ruleset, which copies strict from `code-quality` when the
