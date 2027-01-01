@@ -124,8 +124,11 @@ The event model needs a domain-specific language (DSL): a small, declarative voc
 validator. Prose and diagrams cannot be checked, so agents fill the gaps by guessing. A checked model gives people, the
 modeling skill, story writing and tests one source to read.
 
-**Status:** required, not built yet ([#1877](https://github.com/combsmith/.github/issues/1877)). The requirements below
-are settled in review of this standard; the exact field names are settled with the schema.
+**Status:** built. The language is defined in [`domain-model-language.md`](domain-model-language.md) (version 1.0), with a
+[JSON Schema](domain-model/v1/domain-model.schema.json), the validator
+[`scripts/validate-domain-model.py`](../scripts/validate-domain-model.py) and
+[examples](domain-model/examples/) ([#1877](https://github.com/combsmith/.github/issues/1877)). Use that language; do not
+invent another format. The requirements below are what it must satisfy; the language standard has the exact field names.
 
 ### What the language must do
 
@@ -150,8 +153,8 @@ are settled in review of this standard; the exact field names are settled with t
 Files live in the repo that builds the service, under `_bmad-output/planning-artifacts/event-model/<context>/`:
 `context.yaml` for the shared definitions, and `slices/<slice>.yaml` for each slice.
 
-These excerpts show the intended shape: a rule in the context file, and one case in a slice file. The schema has the exact
-fields, and full examples ship with it.
+These excerpts show the shape: a rule in the context file, and one case in a slice file. They are illustrative; the schema
+and the [examples](domain-model/examples/) have the exact fields, and they win if an excerpt differs.
 
 ```yaml
 # context.yaml, inside an aggregate
@@ -188,11 +191,11 @@ invariants:
 - The validator is a pure script with tests, one valid and one invalid example for each rule.
 - It reports every problem with its file, location and rule, and exits non-zero. It never repairs a file or skips one it
   cannot read.
-- Once the validator is released, validation MUST pass before stories are written from a model, and again whenever the
-  model changes. It becomes a required CI check only after the pilot passes.
-- Until the validator is released, including during the pilot, a reviewer checks the model by hand before stories are
-  written: every name resolves, every event field has a source, every state change has an accepted case, and every state
-  change that can refuse has a refused case. The review is recorded on the model's pull request.
+- Validation MUST pass (`python3 scripts/validate-domain-model.py <paths>`) before stories are written from a model, and
+  again whenever the model changes. It becomes a required CI check only after the pilot passes.
+- Where a repo cannot yet run the validator, a reviewer checks the model by hand before stories are written: every name
+  resolves, every event field has a source, every state change has an accepted case, and every state change that can refuse
+  has a refused case. The review is recorded on the model's pull request.
 - The language does not generate code. Agents write the slice from the model, and the cases become its tests.
 
 ## Build: vertical slices
