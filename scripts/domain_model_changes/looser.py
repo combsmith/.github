@@ -23,7 +23,7 @@ _LITERALS = ("int", "text", "date", "instant", "enum")
 # Operators kept as they are, over operands in normal form. Any operator not handled here or below is an error, not a guess.
 _OPAQUE = ("contains", "length", "count", "present", "or_else", "sub", "neg", "to_decimal", "add_days", "days_between")
 
-_SOMETIMES = ("if", "match", "unwrap", "all", "any", "sum")
+_SOMETIMES = ("if", "match", "unwrap", "or_else", "all", "any", "sum")
 
 
 def _ordered(items) -> list:
