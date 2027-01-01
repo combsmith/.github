@@ -136,13 +136,13 @@ A tool's own check, such as `sqlc diff` or `graphql-codegen --check`, is a usefu
 
 1. Never edit generated output. Change the source, the configuration or the generator, then regenerate. (CI)
 2. The source change and the regenerated files MUST be in the same pull request. (CI)
-3. On a merge conflict, merge the sources, then regenerate. Never merge the output by hand. (CI) Never set a merge
-   driver that keeps one side, because it hides a stale file. (review)
-4. Extend generated code from outside: a separate file that wraps, embeds or implements it, or an option or template the
+3. On a merge conflict, merge the sources, then regenerate. Never merge the output by hand. (CI)
+4. Never set a merge driver that keeps one side, because it hides a stale file. (review)
+5. Extend generated code from outside: a separate file that wraps, embeds or implements it, or an option or template the
    generator offers. Never patch the output after the command has run. (CI)
-5. Anyone may propose a change to a generator. Its pull request MUST include the regenerated files. An output change that
+6. Anyone may propose a change to a generator. Its pull request MUST include the regenerated files. An output change that
    makes a consumer fail or change is a [breaking change](../docs/agents/breaking-changes.md) and needs human approval. (review)
-6. A generator version bump, Dependabot's included, fails the check until someone regenerates in that pull request. Do not
+7. A generator version bump, Dependabot's included, fails the check until someone regenerates in that pull request. Do not
    exempt it. (CI)
 
 ## Templates
@@ -178,14 +178,14 @@ These rules cover templates and generators that we write.
 **Review.** Read the source and generator changes first, then every change to a contract. For the rest, the drift check is
 the review of the bytes. The reviewer still asks whether the size of the change fits the change in the source.
 
-**Licence.** Before adopting a generator, check that it declares a licence and that its terms, and those of its templates and
+**License.** Before adopting a generator, check that it declares a license and that its terms, and those of its templates and
 source, let us ship the output. Record the answer in the pull request. (review)
 
 ## Choose a generator
 
 1. First ask whether you need one. For a few small files that seldom change, write them by hand and test that they agree.
 2. Use an established generator if one reads our source and writes the format we need. It must be maintained, declare a
-   licence, allow an exact pin and pass the drift check. (review)
+   license, allow an exact pin and pass the drift check. (review)
 3. Write our own only if no established one fits, usually because the source is a language of ours. It needs a
    decision record that names what was considered and who keeps it up. (review)
 4. Do not fork a generator or patch its output to close a small gap. Add a hand-written file beside it, or ask upstream.
