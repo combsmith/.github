@@ -88,9 +88,10 @@ jobs:
           persist-credentials: false
 
       - name: Install the requirements
+        working-directory: tooling
         run: |
           python3 -m venv "${RUNNER_TEMP}/venv"
-          "${RUNNER_TEMP}/venv/bin/pip" install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r tooling/scripts/domain-model-requirements.txt
+          "${RUNNER_TEMP}/venv/bin/pip" install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt
 
       - name: Compare the domain models with their base
         working-directory: caller
