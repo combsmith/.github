@@ -1,2 +1,2 @@
-rules/source/missing-field/invalid.yaml:178:5: source/missing-field: no value is given for closed_on of command CloseTicket (at /policies/CloseTicketOnRequest/with)
+rules/source/missing-field/invalid.yaml:181:5: source/missing-field: no value is given for closed_on of command CloseTicket (at /policies/CloseTicketOnRequest/with)
 invalid: problems found: 1

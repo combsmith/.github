@@ -1,2 +1,2 @@
-rules/slice/duplicate-element/invalid.yaml:302:5: slice/duplicate-element: 'TicketList' already has the slice 'ticket-list' (at /slices/ticket-list-again/read_model)
+rules/slice/duplicate-element/invalid.yaml:305:5: slice/duplicate-element: 'TicketList' already has the slice 'ticket-list' (at /slices/ticket-list-again/read_model)
 invalid: problems found: 1

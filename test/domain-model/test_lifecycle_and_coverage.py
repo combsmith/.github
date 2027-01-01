@@ -42,6 +42,7 @@ commands:
     ("\nread_models:\n", """  CreateQueue:
     aggregate: Queue
     issued_by: { anyone: true }
+    repeat: { by: refusal, rejection: QueueExists }
     fields:
       queue_id: { type: id }
       title: { type: text }
@@ -53,6 +54,7 @@ commands:
   RenameQueue:
     aggregate: Queue
     issued_by: { anyone: true }
+    repeat: { by: key }
     fields:
       queue_id: { type: id }
       title: { type: text }

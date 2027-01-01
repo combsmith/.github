@@ -69,3 +69,12 @@ def test_the_workflow_runs_when_a_document_these_tests_read_changes():
     workflow = (REPO / ".github" / "workflows" / "domain-model-tests.yml").read_text(encoding="utf-8")
     for path in ("standards/domain-model-language.md", "docs/initiatives/domain-model-language-adr.md"):
         assert workflow.count("- '%s'" % path) == 2, path
+
+
+def test_the_reference_says_how_a_repeat_is_handled_and_what_is_not_shown():
+    assert "## When a command is sent twice" in REFERENCE
+    assert "idempotency are outside the language" not in REFERENCE
+    limits = REFERENCE.split("## What is not checked")[1]
+    assert "`by: key` is not shown at all" in limits
+    assert "Command ids are not in the model" in limits
+    assert "Every command says how it handles a repeat" in RECORD

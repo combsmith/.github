@@ -1,2 +1,2 @@
-rules/case/projection-conflict/invalid.yaml:297:9: case/projection-conflict: case 'a-closed-ticket-is-marked': insert on NoteAdded: the row "t-1" already exists (at /slices/ticket-list/cases/0)
+rules/case/projection-conflict/invalid.yaml:300:9: case/projection-conflict: case 'a-closed-ticket-is-marked': insert on NoteAdded: the row "t-1" already exists (at /slices/ticket-list/cases/0)
 invalid: problems found: 1

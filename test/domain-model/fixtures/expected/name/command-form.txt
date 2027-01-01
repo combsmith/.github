@@ -1,2 +1,2 @@
-rules/name/command-form/invalid.yaml:136:3: name/command-form: 'TicketFinished': a command is imperative; a past-tense name is an event (at /commands/TicketFinished)
+rules/name/command-form/invalid.yaml:138:3: name/command-form: 'TicketFinished': a command is imperative; a past-tense name is an event (at /commands/TicketFinished)
 invalid: problems found: 1

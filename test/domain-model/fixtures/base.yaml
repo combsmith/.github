@@ -100,6 +100,7 @@ commands:
   OpenTicket:
     aggregate: Ticket
     issued_by: { anyone: true }
+    repeat: { by: refusal, rejection: TicketExists }
     fields:
       ticket_id: { type: id }
       label: { type: Label }
@@ -115,6 +116,7 @@ commands:
   AddNote:
     aggregate: Ticket
     issued_by: { roles: [agent, caller], automation: true }
+    repeat: { by: key }
     fields:
       ticket_id: { type: id }
       added_on: { type: date }
@@ -136,6 +138,7 @@ commands:
   CloseTicket:
     aggregate: Ticket
     issued_by: { roles: [agent], automation: true }
+    repeat: { by: refusal, rejection: TicketIsShut }
     fields:
       ticket_id: { type: id }
       closed_on: { type: date }

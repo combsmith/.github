@@ -1,2 +1,2 @@
-rules/command/creation-order/invalid.yaml:109:9: command/creation-order: 'TicketOpened' creates the aggregate; it is emitted first and always (at /commands/OpenTicket/emits/0/event)
+rules/command/creation-order/invalid.yaml:110:9: command/creation-order: 'TicketOpened' creates the aggregate; it is emitted first and always (at /commands/OpenTicket/emits/0/event)
 invalid: problems found: 1

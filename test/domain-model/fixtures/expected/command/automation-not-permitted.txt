@@ -1,2 +1,2 @@
-rules/command/automation-not-permitted/invalid.yaml:177:5: command/automation-not-permitted: CloseTicketOnRequest issues CloseTicket, which no automation may issue; add 'automation: true' to its 'issued_by' (at /policies/CloseTicketOnRequest/issues)
+rules/command/automation-not-permitted/invalid.yaml:180:5: command/automation-not-permitted: CloseTicketOnRequest issues CloseTicket, which no automation may issue; add 'automation: true' to its 'issued_by' (at /policies/CloseTicketOnRequest/issues)
 invalid: problems found: 1

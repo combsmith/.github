@@ -19,7 +19,7 @@ def test_exit_1_for_an_invalid_model_and_every_problem_is_printed(run_cli):
     code, out, err = run_cli(INVALID)
     assert code == 1 and err == ""
     assert out.splitlines()[-1] == "invalid: problems found: 1"
-    assert out.startswith(INVALID + ":157:9: schema/value: ")
+    assert out.startswith(INVALID + ":160:9: schema/value: ")
 
 
 def test_one_invalid_model_fails_the_run_and_the_others_are_still_checked(run_cli):

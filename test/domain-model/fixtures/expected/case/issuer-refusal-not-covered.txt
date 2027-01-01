@@ -1,2 +1,2 @@
-rules/case/issuer-refusal-not-covered/invalid.yaml:138:5: case/issuer-refusal-not-covered: no state change case shows CloseTicket refused because its issuer is not permitted; add one that expects TicketOffLimits (at /commands/CloseTicket/issued_by)
+rules/case/issuer-refusal-not-covered/invalid.yaml:140:5: case/issuer-refusal-not-covered: no state change case shows CloseTicket refused because its issuer is not permitted; add one that expects TicketOffLimits (at /commands/CloseTicket/issued_by)
 invalid: problems found: 1

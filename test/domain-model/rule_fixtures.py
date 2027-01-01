@@ -77,6 +77,7 @@ commands:
     ("\nread_models:\n", """  CreateQueue:
     aggregate: Queue
     issued_by: { anyone: true }
+    repeat: { by: refusal, rejection: QueueExists }
     fields:
       queue_id: { type: id }
     emits:
@@ -230,6 +231,7 @@ rule("case/policy-outcome-not-covered", "CUT:nothing")
 rule("case/issuer-identity", [("issuer: { role: caller, id: c-1 }", "issuer: { role: caller }")])
 rule("case/issuer-refusal-not-covered", "CUT:forbidden")
 rule("case/issuer-role-not-covered", "CUT:role")
+rule("case/repeat-mismatch", [("repeat: { by: refusal, rejection: TicketIsShut }", "repeat: { by: nature }")])
 rule("case/invariant-violated", [('        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '        when: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }'),
                                  ('              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '              with: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }')])
 PROJ = "      - event: TicketClosed\n        action: update\n"

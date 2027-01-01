@@ -1,2 +1,2 @@
-rules/command/foreign-event/invalid.yaml:170:9: command/foreign-event: 'QueueCreated' is an event of Queue; CloseTicket acts on Ticket (at /commands/CloseTicket/emits/1/event)
+rules/command/foreign-event/invalid.yaml:173:9: command/foreign-event: 'QueueCreated' is an event of Queue; CloseTicket acts on Ticket (at /commands/CloseTicket/emits/1/event)
 invalid: problems found: 1
