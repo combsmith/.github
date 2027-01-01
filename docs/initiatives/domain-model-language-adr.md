@@ -93,8 +93,9 @@ requires us to avoid.
 
 ## Consequences
 
-- We own a language: about 2,800 lines of Python, a schema and 84 rules, each with a valid and an invalid fixture.
-- A model needs more cases than before: one for each transition, each policy outcome and each restricted command.
+- We own a language: about 2,800 lines of Python, a schema and 85 rules, each with a valid and an invalid fixture.
+- A model needs more cases than before: one for each transition, each policy outcome, each restricted command and
+  each role a command lists. Both samples already had an accepted case for every listed role.
   Writing them for the sample found two transitions that no case had shown.
 - The validator is not a required check anywhere. A product repo adopts it in the pilot.
 - The standards table in `AGENTS.md` has no row for the language: the file is within 600 bytes of its 16 KB limit.
@@ -146,6 +147,20 @@ This adds five rules and makes three fields required: `issued_by` on a command, 
 `refusals.forbidden` on an aggregate with a restricted command. No released version is affected, because 1.0 has
 not been released.
 
+Later the same day the Maintainer decided the first open question below:
+
+- **Every permitted role needs an accepted case.** Each role a command lists under `issued_by.roles` needs a state
+  change case in which that role issues the command and it is accepted. This finds a role that was granted by
+  mistake. The rule is `case/issuer-role-not-covered`; it names the command and the role and points at the role in
+  the list. Coverage is decided by running the case, as for transitions.
+- **How the other two forms are treated** was left to this record. `anyone: true` lists no role, so the rule asks
+  for nothing; asking for a case by each declared role would make a model show roles the command never names.
+  `automation: true` needs no accepted case either. The decision is about roles, a model can show an automation
+  only as the one undivided kind of issuer, and whether that permission should be tied to something in the model is
+  still open below.
+
+This adds one rule and no field.
+
 ## Open for the Maintainer
 
 - The name. "Domain model language" covers more than the event model; the services standard calls it the event model
@@ -157,9 +172,8 @@ not been released.
   identity from its own, each with exactly `{ ref: ... }`. Nothing looser is accepted.
 - The pattern subset: characters, classes and repetition only; no groups, alternation or anchors.
 - Whether to check invariants over every reachable state, by a bounded search here or by export to a model checker.
-- Whether each permitted role should need an accepted case. Now only the refusal needs one, so a role listed in
-  `issued_by` by mistake is not found.
-- Whether a command marked `automation: true` should need a policy or translation in the model. It does not now,
-  because a scheduled run outside the model is also an automation.
+- Whether a command marked `automation: true` should need a policy or translation in the model, or an accepted case
+  issued by an automation, as each listed role now does. It needs neither now, because a scheduled run outside the
+  model is also an automation.
 - Whether a case should also be required where a policy reads a row that does not exist. It is not required now,
   because in some models no possible history gives that outcome.

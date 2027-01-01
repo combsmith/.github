@@ -345,6 +345,7 @@ class CaseRunner:
         self.fired: Set[Tuple[str, int]] = set()  # transitions that the command of a case fired
         self.shown: Set[Tuple[str, str]] = set()  # outcomes of policies that a case showed
         self.refused: Set[str] = set()  # commands that a case showed refusing an issuer who is not permitted
+        self.accepted: Set[Tuple[str, str]] = set()  # (command, role) of each case in which the role's command is accepted
 
     def run(self) -> int:
         count = 0
@@ -364,7 +365,7 @@ class CaseRunner:
         return count
 
     def _coverage(self) -> None:
-        """Every transition and every policy outcome needs a case. Checked once every case passes."""
+        """Every transition, permitted role and policy outcome needs a case. Checked once every case passes."""
         for name, aggregate in self.model.section("aggregates").items():
             for index, transition in enumerate(aggregate.get("lifecycle", {}).get("transitions", [])):
                 if (name, index) not in self.fired:
@@ -378,6 +379,11 @@ class CaseRunner:
                 self.report.add(self.model.src("commands", name, "issued_by"), "case/issuer-refusal-not-covered",
                                 "no state change case shows %s refused because its issuer is not permitted; add one that expects %s"
                                 % (name, self.model.section("aggregates")[command["aggregate"]]["refusals"]["forbidden"]))
+            for index, role in enumerate(command["issued_by"].get("roles", [])):
+                if (name, role) not in self.accepted:
+                    self.report.add(self.model.src("commands", name, "issued_by", "roles", index), "case/issuer-role-not-covered",
+                                    "no state change case shows %s accepted when the role '%s' issues it; "
+                                    "add one with that issuer, or remove the role from 'issued_by'" % (name, role))
         for name, policy in self.model.section("policies").items():
             src = self.model.src("policies", name)
             if (name, ISSUED) not in self.shown:
@@ -445,6 +451,8 @@ class CaseRunner:
         self.fired.update(outcome.transitions)
         if outcome.forbidden:
             self.refused.add(name)
+        if outcome.rejected is None and "role" in issuer:
+            self.accepted.add((name, issuer["role"]))
         self._compare_outcome(case, src, then, outcome, expected_events, expected_state)
 
     def _issuer(self, command: str, case: dict, src: Src) -> Optional[dict]:

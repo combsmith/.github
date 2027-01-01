@@ -428,6 +428,17 @@ refused (`case/issuer-identity`). Every restricted command needs a case in which
 (`case/issuer-refusal-not-covered`). The validator runs it: the case counts only when the rules reject the command
 at step 1, so a precondition that happens to give the same rejection name does not cover it.
 
+**A case for every permitted role.** Each role that a command lists under `issued_by.roles` needs a state change
+case in which that role issues the command and it is accepted (`case/issuer-role-not-covered`). A role listed by
+mistake is found this way: someone has to write down that the role does this, and the rules have to agree.
+
+- The validator runs the case. It counts only when the issuer is `{ role: ... }` with that role and the rules accept
+  the command. A case in which the role is rejected does not count, and nor does one issued by another role.
+- The finding points at the role in the list and names the command and the role.
+- `anyone: true` lists no role, so no role needs a case. The slice still needs one accepted case, by any issuer.
+- `automation: true` needs no accepted case of its own. Only the listed roles do. A case may still show one, with
+  `issuer: { automation: true }`.
+
 ## Read models, queries, policies and translations
 
 ```yaml
@@ -548,8 +559,8 @@ cases:
   data or secrets.
 - The `given` events must be a history the rules allow, for every aggregate instance they mention.
 - Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case,
-  a case for each rejection its command declares and, when the command is restricted, a case in which the issuer is
-  refused.
+  a case for each rejection its command declares, an accepted case for each role the command lists and, when the
+  command is restricted, a case in which the issuer is refused.
 
 ### Every transition and every policy outcome needs a case
 
@@ -694,6 +705,7 @@ base model.
 | `case/policy-outcome-not-covered` | Every outcome of a policy is shown by an automation case. |
 | `case/issuer-identity` | A case gives the issuer's identity exactly when a rule that applies to the issuer reads it. |
 | `case/issuer-refusal-not-covered` | Every command that restricts who may issue it has a case in which the issuer is refused. |
+| `case/issuer-role-not-covered` | Every role that may issue a command has a case in which that role issues it and it is accepted. |
 
 ## What is not checked
 
@@ -703,13 +715,18 @@ The validator proves what the table above says and no more.
   break an invariant from a state no case reaches is not found.
 - **Guards are compared, not solved.** Two transitions for one state and event are rejected when one has no guard or
   both have the same guard. Guards that differ but overlap are found only when a case makes both true.
-- **Coverage stops at transitions, rejections, policy outcomes and the refusal of an issuer.** The validator asks for
-  an accepted case for each command, a case for each declared rejection, each transition and each policy outcome, and
-  a refused issuer for each restricted command. It does not ask for a case on every conditional `emits`, every branch
-  of an `if` or `match`, every bound of a constraint, every projection or every event of an aggregate without a
-  lifecycle. Nor does it ask for a case where a policy reads a row that does not exist, for the aggregate's other
-  refusals (`absent`, `present`, `transition`), for a case by each permitted role, or for each kind of issuer that is
-  not permitted.
+- **Coverage stops at transitions, rejections, policy outcomes, permitted roles and the refusal of an issuer.** The
+  validator asks for an accepted case for each command and for each role the command lists, a case for each declared
+  rejection, each transition and each policy outcome, and a refused issuer for each restricted command. It does not
+  ask for a case on every conditional `emits`, every branch of an `if` or `match`, every bound of a constraint, every
+  projection or every event of an aggregate without a lifecycle. Nor does it ask for a case where a policy reads a
+  row that does not exist, for the aggregate's other refusals (`absent`, `present`, `transition`), or for each kind
+  of issuer that is not permitted.
+- **A permitted role is shown once, and an automation not at all.** One accepted case for a role covers it. The
+  validator does not ask for that role on every transition, every conditional `emits` or every precondition limited
+  to it with `for`. It does not ask for an accepted case issued by an automation where a command says
+  `automation: true`, or for a case by each declared role where a command says `anyone: true`. A role that is
+  permitted by mistake and has an accepted case written for it is not found.
 - **No authentication.** The language says which role may issue a command. It does not say who holds a role, how a
   service establishes that, or that an issuer's identity is genuine. Credentials, tokens, sessions and identity
   providers are outside it.

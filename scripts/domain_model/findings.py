@@ -105,6 +105,7 @@ RULES: Dict[str, str] = {
     "case/policy-outcome-not-covered": "Every outcome of a policy is shown by an automation case.",
     "case/issuer-identity": "A case gives the issuer's identity exactly when a rule that applies to the issuer reads it.",
     "case/issuer-refusal-not-covered": "Every command that restricts who may issue it has a case in which the issuer is refused.",
+    "case/issuer-role-not-covered": "Every role that may issue a command has a case in which that role issues it and it is accepted.",
 }
 
 
