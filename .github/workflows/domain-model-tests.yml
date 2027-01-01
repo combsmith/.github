@@ -3,6 +3,7 @@
 #
 # Triggered on any PR (and main push) that touches:
 #   - scripts/domain_model/**, scripts/validate-domain-model.py
+#   - scripts/domain_model_ci/**, scripts/check-domain-models.py (the CI check)
 #   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt
 #   - standards/domain-model/** (schema and sample domains)
 #   - test/domain-model/** (tests and rule fixtures)
@@ -27,6 +28,8 @@ on:
   pull_request:
     paths:
       - 'scripts/domain_model/**'
+      - 'scripts/domain_model_ci/**'
+      - 'scripts/check-domain-models.py'
       - 'scripts/validate-domain-model.py'
       - 'scripts/domain-model-requirements.txt'
       - 'scripts/pytest-requirements.txt'
@@ -40,6 +43,8 @@ on:
       - main
     paths:
       - 'scripts/domain_model/**'
+      - 'scripts/domain_model_ci/**'
+      - 'scripts/check-domain-models.py'
       - 'scripts/validate-domain-model.py'
       - 'scripts/domain-model-requirements.txt'
       - 'scripts/pytest-requirements.txt'
@@ -88,4 +93,4 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pytest test/domain-model -q \
-            --cov=scripts/domain_model --cov-report=term-missing --cov-fail-under=95
+            --cov=scripts/domain_model --cov=scripts/domain_model_ci --cov-report=term-missing --cov-fail-under=95

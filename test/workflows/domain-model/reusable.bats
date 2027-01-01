@@ -77,6 +77,7 @@ step() { yq -r "$JOB.steps[] | select(.name == \"$1\") | $2" "$REUSABLE"; }
     [ -d "$REPO_ROOT/$folder" ] || { echo "missing: $folder"; return 1; }
   done <<< "$folders"
   grep -qxF 'scripts/domain_model' <<< "$folders"
+  grep -qxF 'scripts/domain_model_ci' <<< "$folders"
   grep -qxF 'standards/domain-model' <<< "$folders"
 }
 

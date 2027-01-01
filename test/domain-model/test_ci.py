@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from conftest import EXAMPLES, REPO, SCRIPTS
-from domain_model import ci
+from domain_model_ci import check as ci
 
 VALID = "rules/yaml/syntax/valid.yaml"
 INVALID = "rules/schema/value/invalid.yaml"
@@ -307,6 +307,16 @@ def test_it_works_outside_github_actions(tmp_path, monkeypatch, capsys):
     assert ci.main([]) == 0 and "no models found" in capsys.readouterr().out
 
 
+def test_the_broken_model_the_workflow_runs_gives_the_result_it_expects(check):
+    """domain-model-reusable-tests.yml compares a real run with the same two numbers."""
+    import shutil
+    shutil.copytree(REPO / "test" / "domain-model" / "workflow-fixtures" / "broken", check.repo / "broken")
+    code, log, summary, outputs = check("--path", "broken")
+    assert code == 0 and outputs == {"result": "findings", "findings": "2"}
+    assert len(commands(log)) == 2 and all(line.startswith("::warning file=broken/stock/") for line in commands(log))
+    assert "odd%2C 100%2525 name.yaml" in log and "forged" not in outside_fence(summary)
+
+
 # Hostile names and text. Everything from the pull request is data, in the log and in the summary.
 
 NASTY = [
@@ -401,7 +411,7 @@ def test_the_entry_script_runs_the_check(tmp_path, texts):
 
 
 def test_modules_planted_in_the_caller_are_never_imported(tmp_path, texts):
-    for name in ("json.py", "yaml.py", "domain_model/__init__.py", "sitecustomize.py"):
+    for name in ("json.py", "yaml.py", "domain_model/__init__.py", "domain_model_ci/__init__.py", "sitecustomize.py"):
         put(tmp_path, name, "open('pwned', 'w')\nraise SystemExit(0)\n")
     put(tmp_path, "models/context.yaml", texts[1])
     done = entry(tmp_path, "--path", "models")
@@ -411,7 +421,8 @@ def test_modules_planted_in_the_caller_are_never_imported(tmp_path, texts):
 def copy_of_the_tool(tmp_path):
     import shutil
     tool = tmp_path / "tool"
-    shutil.copytree(SCRIPTS / "domain_model", tool / "scripts" / "domain_model")
+    for name in ("domain_model", "domain_model_ci"):
+        shutil.copytree(SCRIPTS / name, tool / "scripts" / name)
     shutil.copytree(REPO / "standards" / "domain-model" / "v1", tool / "standards" / "domain-model" / "v1")
     for name in ("check-domain-models.py", "validate-domain-model.py"):
         shutil.copy(SCRIPTS / name, tool / "scripts" / name)
@@ -428,7 +439,7 @@ def test_a_missing_dependency_fails_even_where_there_are_no_models(tmp_path):
 
 def test_a_fault_in_the_check_fails_and_its_traceback_is_data(tmp_path):
     tool = copy_of_the_tool(tmp_path)
-    with open(tool / "scripts" / "domain_model" / "ci.py", "a", encoding="utf-8") as handle:
+    with open(tool / "scripts" / "domain_model_ci" / "check.py", "a", encoding="utf-8") as handle:
         handle.write("\n\ndef main(argv=None):\n    raise RuntimeError('x\\n::warning::forged')\n")
     (tmp_path / "caller").mkdir()
     done = entry(tmp_path / "caller", script=tool / "scripts" / "check-domain-models.py")

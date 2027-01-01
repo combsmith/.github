@@ -1,0 +1,6 @@
+# Broken on purpose, and hostile: domain-model-reusable-tests.yml runs the
+# reusable workflow on this folder and expects exactly two problems, one for
+# each file. Their text must show up as text in the annotations and the summary.
+language: "1.0"
+context: stock
+"</details>``` ::error::forged ##[error]forged [link](https://example.invalid) %0A::error::forged": true

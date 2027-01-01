@@ -1,0 +1,104 @@
+# Tests for the reusable domain model check (#1877): the workflow's contract in
+# bats, and real runs of the reusable on a broken model and on a repo without
+# models at the default path. The `results` job fails when a real run does not
+# report what it must. This repo's caller, domain-model.yml, runs the samples.
+# The check's own logic is tested by domain-model-tests.yml.
+#
+# The broken model is a fixture: its annotations on a pull request are expected.
+name: Domain Model Check Tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/domain_model/**'
+      - 'scripts/domain_model_ci/**'
+      - 'scripts/check-domain-models.py'
+      - 'scripts/validate-domain-model.py'
+      - 'scripts/domain-model-requirements.txt'
+      - 'standards/domain-model/**'
+      - 'standards/workflows/domain-model.yml'
+      - 'test/domain-model/workflow-fixtures/**'
+      - 'test/workflows/domain-model/**'
+      - '.github/workflows/domain-model.yml'
+      - '.github/workflows/domain-model-reusable.yml'
+      - '.github/workflows/domain-model-reusable-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/domain_model/**'
+      - 'scripts/domain_model_ci/**'
+      - 'scripts/check-domain-models.py'
+      - 'scripts/validate-domain-model.py'
+      - 'scripts/domain-model-requirements.txt'
+      - 'standards/domain-model/**'
+      - 'standards/workflows/domain-model.yml'
+      - 'test/domain-model/workflow-fixtures/**'
+      - 'test/workflows/domain-model/**'
+      - '.github/workflows/domain-model.yml'
+      - '.github/workflows/domain-model-reusable.yml'
+      - '.github/workflows/domain-model-reusable-tests.yml'
+
+permissions: {}
+
+concurrency:
+  group: domain-model-reusable-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Workflow contract (bats)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install bats (yq is preinstalled on the runner)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if timeout 120 sudo apt-get update -qq \
+              && timeout 120 sudo apt-get install -y --no-install-recommends bats; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Apt install failed after 3 attempts" >&2
+              exit 1
+            fi
+            sleep $((attempt * 2))
+          done
+
+      - name: bats
+        run: bats --print-output-on-failure test/workflows/domain-model/
+
+  broken-model:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/domain-model-reusable.yml
+    with:
+      path: test/domain-model/workflow-fixtures/broken
+
+  no-models:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/domain-model-reusable.yml
+
+  results:
+    name: Real runs reported correctly
+    needs: [broken-model, no-models]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Compare the results
+        env:
+          BROKEN: ${{ needs.broken-model.outputs.result }} ${{ needs.broken-model.outputs.findings }}
+          NO_MODELS: ${{ needs.no-models.outputs.result }} ${{ needs.no-models.outputs.findings }}
+        run: |
+          echo "broken model: ${BROKEN}; no models: ${NO_MODELS}"
+          [ "${BROKEN}" = "findings 2" ]
+          [ "${NO_MODELS}" = "none 0" ]

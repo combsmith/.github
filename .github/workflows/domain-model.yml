@@ -1,0 +1,27 @@
+name: domain-model
+
+# This repo's own caller of the domain model check (#1877), on the sample models.
+# Same triggers and concurrency as the stub other repos copy,
+# standards/workflows/domain-model.yml. It calls the reusable by a local ref, so a
+# change to the check runs on its own pull request. Report only, and not a
+# required check; domain-model-tests.yml is what fails when a sample is invalid.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: domain-model-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+jobs:
+  domain-model:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/domain-model-reusable.yml  # local ref, always current
+    with:
+      path: standards/domain-model/examples
