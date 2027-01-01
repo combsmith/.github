@@ -1,0 +1,2 @@
+rules/case/issuer-role-not-covered/invalid.yaml:118:33: case/issuer-role-not-covered: no state change case shows AddNote accepted when the role 'caller' issues it; add one with that issuer, or remove the role from 'issued_by' (at /commands/AddNote/issued_by/roles/1)
+invalid: problems found: 1

@@ -1,0 +1,2 @@
+rules/yaml/float/invalid.yaml:214:62: yaml/float: '12.50' is a floating-point number; write a decimal as a quoted string (at /slices/open-ticket/cases/0/when/price)
+invalid: problems found: 1

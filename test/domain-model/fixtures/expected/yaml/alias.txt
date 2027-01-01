@@ -1,0 +1,3 @@
+rules/yaml/alias/invalid.yaml:12:13: yaml/anchor: anchor '&phases' is not allowed (at /enums/Phase/values)
+rules/yaml/alias/invalid.yaml:14:13: yaml/alias: alias '*phases' is not allowed (at /enums/Urgency/values)
+invalid: problems found: 2

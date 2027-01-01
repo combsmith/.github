@@ -1,0 +1,19 @@
+language: "1.0"
+context: lending-library
+slice: loan-borrowers
+type: state-view
+read_model: LoanBorrowers
+cases:
+  - name: the-borrower-stays-listed-after-the-return
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: CopyReturned
+        with: { loan_id: loan-1, returned_on: "2026-03-12", condition: good, fee: "0.00" }
+    then:
+      rows:
+        - { loan_id: loan-1, member_id: member-1 }

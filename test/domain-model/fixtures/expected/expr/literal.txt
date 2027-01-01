@@ -1,0 +1,2 @@
+rules/expr/literal/invalid.yaml:61:46: expr/literal: '2026-02-30' is not a calendar date (at /aggregates/Ticket/invariants/1/rule/unwrap/then/gte/1/date)
+invalid: problems found: 1

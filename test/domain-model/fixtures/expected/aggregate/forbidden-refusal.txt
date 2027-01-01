@@ -1,0 +1,2 @@
+rules/aggregate/forbidden-refusal/invalid.yaml:84:7: aggregate/forbidden-refusal: 'Queue' has no command that restricts who may issue it, so no issuer is refused; remove 'forbidden' (at /aggregates/Queue/refusals/forbidden)
+invalid: problems found: 1

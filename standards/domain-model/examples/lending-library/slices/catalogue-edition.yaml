@@ -1,0 +1,27 @@
+language: "1.0"
+context: lending-library
+slice: catalogue-edition
+type: state-change
+command: CatalogueEdition
+cases:
+  - name: an-edition-is-catalogued
+    issuer: { role: librarian }
+    when: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+    then:
+      events:
+        - event: EditionCatalogued
+          with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+      state: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+  - name: an-edition-is-catalogued-once
+    given:
+      - event: EditionCatalogued
+        with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+    issuer: { role: librarian }
+    when: { edition_id: edition-1, isbn: "9780000000019", name: "Moths" }
+    then:
+      rejected: EditionAlreadyCatalogued
+  - name: a-borrower-catalogues-nothing
+    issuer: { role: borrower }
+    when: { edition_id: edition-2, isbn: "9780000000026", name: "Ferns" }
+    then:
+      rejected: EditionChangeNotPermitted

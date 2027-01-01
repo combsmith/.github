@@ -1,0 +1,2 @@
+rules/case/then-mismatch/invalid.yaml:301:11: case/then-mismatch: case 'a-closed-ticket-is-marked': rows: the case expects [{"is_closed": false, "label": "printer jam", "ticket_id": "t-1"}], the rules give [{"is_closed": true, "label": "printer jam", "ticket_id": "t-1"}] (at /slices/ticket-list/cases/0/then/rows)
+invalid: problems found: 1

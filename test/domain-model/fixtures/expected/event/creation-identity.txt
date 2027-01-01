@@ -1,0 +1,2 @@
+rules/event/creation-identity/invalid.yaml:80:11: event/creation-identity: 'ticket_id' is the identity; a creating event sets it from its own: { ref: event.ticket_id } (at /events/TicketOpened/changes/0/set)
+invalid: problems found: 1

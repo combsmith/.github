@@ -1,0 +1,2 @@
+rules/source/unknown-field/invalid.yaml:184:7: source/unknown-field: command CloseTicket has no field 'colour' (at /policies/CloseTicketOnRequest/with/colour)
+invalid: problems found: 1

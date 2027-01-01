@@ -1,0 +1,2 @@
+rules/name/duplicate/invalid.yaml:27:3: name/duplicate: 'Phase' is already declared in enums (at /values/Phase)
+invalid: problems found: 1

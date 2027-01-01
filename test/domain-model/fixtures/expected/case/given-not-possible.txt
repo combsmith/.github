@@ -1,0 +1,2 @@
+rules/case/given-not-possible/invalid.yaml:294:9: case/given-not-possible: case 'a-closed-ticket-is-marked': the given events are not a possible history: no transition from 'shut' on TicketClosed is allowed (at /slices/ticket-list/cases/0)
+invalid: problems found: 1

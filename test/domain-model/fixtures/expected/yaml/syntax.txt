@@ -1,0 +1,2 @@
+rules/yaml/syntax/invalid.yaml:3:12: yaml/syntax: expected ',' or ']', but got ':' (at /)
+invalid: problems found: 1

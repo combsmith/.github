@@ -1,0 +1,40 @@
+language: "1.0"
+context: lending-library
+slice: suspend-membership
+type: state-change
+command: SuspendMembership
+cases:
+  - name: an-active-member-is-suspended
+    given:
+      - event: MembershipOpened
+        with: { member_id: member-1, joined_on: "2026-01-05" }
+    issuer: { role: librarian }
+    when: { member_id: member-1, suspended_on: "2026-06-01" }
+    then:
+      events:
+        - event: MembershipSuspended
+          with: { member_id: member-1, suspended_on: "2026-06-01" }
+      state: { member_id: member-1, joined_on: "2026-01-05", standing: suspended, suspended_on: "2026-06-01" }
+  - name: a-suspension-dated-before-joining-is-refused
+    given:
+      - event: MembershipOpened
+        with: { member_id: member-1, joined_on: "2026-01-05" }
+    issuer: { role: librarian }
+    when: { member_id: member-1, suspended_on: "2026-01-01" }
+    then:
+      rejected: SuspensionBeforeJoining
+  - name: a-member-is-suspended-once
+    given:
+      - event: MembershipOpened
+        with: { member_id: member-1, joined_on: "2026-01-05" }
+      - event: MembershipSuspended
+        with: { member_id: member-1, suspended_on: "2026-06-01" }
+    issuer: { automation: true }
+    when: { member_id: member-1, suspended_on: "2026-06-02" }
+    then:
+      rejected: MemberAlreadySuspended
+  - name: a-borrower-suspends-nobody
+    issuer: { role: borrower }
+    when: { member_id: member-1, suspended_on: "2026-06-01" }
+    then:
+      rejected: MembershipChangeNotPermitted

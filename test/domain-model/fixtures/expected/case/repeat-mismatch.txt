@@ -1,0 +1,2 @@
+rules/case/repeat-mismatch/invalid.yaml:273:9: case/repeat-mismatch: case 'a-ticket-is-closed': CloseTicket declares that a repeat is accepted with no event, by nature, but issued again after this case the rules give the rejection TicketIsShut (at /slices/close-ticket/cases/1)
+invalid: problems found: 1

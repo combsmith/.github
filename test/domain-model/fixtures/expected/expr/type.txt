@@ -1,0 +1,2 @@
+rules/expr/type/invalid.yaml:55:45: expr/type: operands of lte must have one type, found decimal and int (at /aggregates/Ticket/invariants/0/rule/lte/1)
+invalid: problems found: 1

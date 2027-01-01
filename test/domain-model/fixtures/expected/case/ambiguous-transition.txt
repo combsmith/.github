@@ -1,0 +1,3 @@
+rules/case/ambiguous-transition/invalid.yaml:280:9: case/ambiguous-transition: case 'a-ticket-is-closed': 2 transitions from 'open' on TicketClosed can fire; their guards overlap (at /slices/close-ticket/cases/1)
+rules/case/ambiguous-transition/invalid.yaml:301:9: case/ambiguous-transition: case 'a-closed-ticket-is-marked': 2 transitions from 'open' on TicketClosed can fire; their guards overlap (at /slices/ticket-list/cases/0)
+invalid: problems found: 2

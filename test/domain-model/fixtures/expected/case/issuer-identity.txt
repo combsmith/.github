@@ -1,0 +1,2 @@
+rules/case/issuer-identity/invalid.yaml:245:9: case/issuer-identity: case 'a-caller-signs-for-another': a rule of AddNote that applies to 'caller' reads the issuer's identity; give 'id' (at /slices/add-note/cases/2/issuer)
+invalid: problems found: 1

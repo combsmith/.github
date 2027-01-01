@@ -1,0 +1,2 @@
+rules/yaml/tag/invalid.yaml:2:10: yaml/tag: explicit tag 'tag:yaml.org,2002:str' is not allowed (at /context)
+invalid: problems found: 1

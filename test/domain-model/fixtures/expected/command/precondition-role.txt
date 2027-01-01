@@ -1,0 +1,2 @@
+rules/command/precondition-role/invalid.yaml:129:15: command/precondition-role: 'caller' is not a role that may issue AddNote, so this precondition never applies; name it in 'issued_by' or take it out of 'for' (at /commands/AddNote/requires/1/for/0)
+invalid: problems found: 1

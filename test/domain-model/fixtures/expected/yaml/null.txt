@@ -1,0 +1,2 @@
+rules/yaml/null/invalid.yaml:3:13: yaml/null: null or empty value is not allowed (at /description)
+invalid: problems found: 1

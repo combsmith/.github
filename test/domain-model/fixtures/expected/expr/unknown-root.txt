@@ -1,0 +1,2 @@
+rules/expr/unknown-root/invalid.yaml:55:25: expr/unknown-root: 'event' is not in scope here; in scope: state (at /aggregates/Ticket/invariants/0/rule/lte/0/ref)
+invalid: problems found: 1

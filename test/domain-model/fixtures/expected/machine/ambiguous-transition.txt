@@ -1,0 +1,2 @@
+rules/machine/ambiguous-transition/invalid.yaml:63:11: machine/ambiguous-transition: another transition from 'open' on NoteAdded can fire at the same time; give each a guard that excludes the other (at /aggregates/Ticket/lifecycle/transitions/2)
+invalid: problems found: 1

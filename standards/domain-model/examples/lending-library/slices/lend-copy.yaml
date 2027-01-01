@@ -1,0 +1,57 @@
+language: "1.0"
+context: lending-library
+slice: lend-copy
+type: state-change
+description: A librarian lends a copy to a member.
+command: LendCopy
+cases:
+  - name: a-copy-is-lent-for-two-weeks
+    issuer: { role: librarian }
+    when:
+      loan_id: loan-1
+      member_id: member-1
+      isbn: "9780000000019"
+      lent_on: "2026-03-02"
+      loan_days: 14
+    then:
+      events:
+        - event: CopyLent
+          with:
+            loan_id: loan-1
+            member_id: member-1
+            isbn: "9780000000019"
+            period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      state:
+        loan_id: loan-1
+        member_id: member-1
+        isbn: "9780000000019"
+        stage: on_loan
+        period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+        fee_charged: "0.00"
+  - name: a-loan-id-is-used-once
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
+    when:
+      loan_id: loan-1
+      member_id: member-2
+      isbn: "9780000000026"
+      lent_on: "2026-03-03"
+      loan_days: 7
+    then:
+      rejected: LoanAlreadyExists
+  - name: a-borrower-does-not-lend-a-copy-to-themselves
+    issuer: { role: borrower }
+    when:
+      loan_id: loan-2
+      member_id: member-1
+      isbn: "9780000000026"
+      lent_on: "2026-03-03"
+      loan_days: 7
+    then:
+      rejected: LoanChangeNotPermitted

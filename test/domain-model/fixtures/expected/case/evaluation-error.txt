@@ -1,0 +1,2 @@
+rules/case/evaluation-error/invalid.yaml:307:9: case/evaluation-error: case 'a-request-closes-the-ticket': add_days leaves the range of dates (2026-02-03 plus 4000000 days) (at /slices/close-ticket-on-request/cases/0)
+invalid: problems found: 1

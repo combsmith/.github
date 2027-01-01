@@ -1,0 +1,2 @@
+rules/slice/rejection-not-covered/invalid.yaml:222:5: slice/rejection-not-covered: no case shows the rejection 'NoteIsEmpty' (at /slices/add-note/cases)
+invalid: problems found: 1

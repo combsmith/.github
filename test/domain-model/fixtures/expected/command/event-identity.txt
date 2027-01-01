@@ -1,0 +1,2 @@
+rules/command/event-identity/invalid.yaml:135:11: command/event-identity: 'ticket_id' is the identity of Ticket; an emitted event takes it from the command: { ref: command.ticket_id } (at /commands/AddNote/emits/0/with/ticket_id)
+invalid: problems found: 1

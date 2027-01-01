@@ -32,12 +32,16 @@ jobs:
       - name: Install pytest and dependencies
         run: 'pip install --quiet --require-hashes --only-binary :all: -r scripts/pytest-requirements.txt'
 
+      # jsonschema and PyYAML, for the domain model validator's tests (#1877).
+      - name: Install domain model validator dependencies
+        run: 'pip install --quiet --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt'
+
       - name: Generate coverage report
         env:
           COVERAGE_XML: ${{ runner.temp }}/sonar-coverage/coverage.xml
         run: |
           set -euo pipefail
-          python3 -m pytest test/feature-ideation/test_validate_signals.py \
+          python3 -m pytest test/feature-ideation/test_validate_signals.py test/domain-model \
             --cov --cov-report="xml:${COVERAGE_XML}"
 
       - name: Upload coverage report

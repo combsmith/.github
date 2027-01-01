@@ -1,0 +1,2 @@
+rules/case/foreign-event/invalid.yaml:310:13: case/foreign-event: 'QueueCreated' is not an event of Ticket, the aggregate CloseTicket acts on (at /slices/close-ticket/cases/1/given/1/event)
+invalid: problems found: 1

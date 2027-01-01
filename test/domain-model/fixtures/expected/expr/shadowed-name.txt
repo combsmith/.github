@@ -1,0 +1,2 @@
+rules/expr/shadowed-name/invalid.yaml:60:13: expr/shadowed-name: 'state' is already in scope; choose another name (at /aggregates/Ticket/invariants/1/rule/all/as)
+invalid: problems found: 1

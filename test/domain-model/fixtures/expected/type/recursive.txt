@@ -1,0 +1,2 @@
+rules/type/recursive/invalid.yaml:27:3: type/recursive: record type 'Span' contains itself (at /values/Span)
+invalid: problems found: 1
