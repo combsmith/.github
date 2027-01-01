@@ -2468,7 +2468,10 @@ org-level workflows that run across all repositories:
 - **Token Requirements (`ORG_SCORECARD_TOKEN`):** Must be a Fine-Grained Personal Access
   Token with **Repository access** set to "All repositories" (or specific audit targets).
   It requires **Administration: Read-only**, **Metadata: Read-only**, **Contents: Read-only**,
-  and **Issues: Read and write**. Additionally, it requires **Organization: Metadata (Read-only)**
+  and **Issues: Read and write**. The compliance audit's health survey also needs
+  **Dependabot alerts: Read-only** (see
+  [push-protection.md](push-protection.md#token-scope-requirement)).
+  Additionally, it requires **Organization: Metadata (Read-only)**
   to list repositories in the organization.
 - **Behavior:** Creates/updates GitHub Issues with findings, auto-closes resolved findings
 - **Skip list:** CII-Best-Practices, Contributors, Fuzzing, Maintained, Packaging, Signed-Releases

@@ -12,6 +12,8 @@
 # the feature is off for the repo, or CodeQL has never analysed it. Those stay 0.
 # The code-scanning case mirrors alerts_error_kind() in scripts/codeql-audit.sh.
 #
+#   health_survey_repos      — pure: the repos to survey (empty repos left out)
+#   health_empty_repos       — pure: the empty repos left out, as a JSON array
 #   health_alert_error_kind  — pure: classify a failed read (none | error)
 #   health_alert_page_count  — pure: count alerts in `gh api --paginate` output
 #   health_alert_count       — the one gh call: echo a count, or `null`
@@ -20,12 +22,32 @@
 #   health_dependabot_preflight      — one gh call: probe one repo's Dependabot alerts
 #   health_dependabot_read_summary   — pure: fleet Dependabot read figures from the report
 #   health_preflight_failure_message — pure: the survey's failure line after a 403 probe
+#   health_preflight_issue           — gh calls: open or refresh the 403 tracking issue
 #   health_survey_status             — pure: the report's `partial` / `errors` fields
 #   health_branch_protection_json    — pure: classic protection + effective rules
 #   health_branch_protection         — two gh calls: read both for one branch
 #   health_branch_protection_missing — pure: `true` only for confirmed-absent protection
 #
 # This library is `set -euo pipefail`-safe and does not call `set` itself.
+
+# ── Repo discovery (#1898) ──────────────────────────────────────────────────
+# An empty repo (no commits) has no default branch: its code-scanning read
+# answers 404 "no default branch found" and it has no runs, rules or alerts to
+# survey. It is left out, and named in the report so the gap is visible.
+
+# health_survey_repos <repo_list_json>
+#   <repo_list_json> — `gh repo list --json name,isEmpty` output. Echo the names
+#   of the repos to survey, one per line. Only a confirmed `isEmpty: true` is
+#   left out. Fails when the list is not JSON.
+health_survey_repos() {
+  jq -r '.[] | select(.isEmpty != true) | .name' <<< "$1"
+}
+
+# health_empty_repos <repo_list_json>
+#   Echo (compact) the names health_survey_repos leaves out.
+health_empty_repos() {
+  jq -c '[.[] | select(.isEmpty == true) | .name]' <<< "$1"
+}
 
 # health_alert_error_kind <kind> <message>
 #   <kind>    — dependabot | secret-scanning | code-scanning
@@ -189,6 +211,49 @@ health_preflight_failure_message() {
     + "\($s.unreadable) of \($s.scanned) scanned repos"
     + (if $s.unreadable > 0 then " (\($s.unreadable_repos | join(", ")))" else "" end)
     + ", readable in \($s.readable)."'
+}
+
+# ── Preflight tracking issue (#1898) ────────────────────────────────────────
+# The 403 needs an org admin, so it is tracked in one issue, written as soon as
+# the probe fails: it does not wait for the survey loop or the analysis.
+
+# The open issue is found by this title prefix, which also matches the issues
+# the analysis filed by hand (#1616, #1898).
+HEALTH_PREFLIGHT_ISSUE_PREFIX="fix: health survey cannot read Dependabot alerts"
+HEALTH_PREFLIGHT_ISSUE_TITLE="$HEALTH_PREFLIGHT_ISSUE_PREFIX (ORG_SCORECARD_TOKEN 403)"
+
+# health_preflight_issue <issue_repo> <probed_repo> <run_url> <dry_run>
+#   Comment on the oldest open tracking issue in <issue_repo>, or create one.
+#   <dry_run> `true` makes no gh call. An unreadable issue list creates nothing,
+#   so a read error cannot cause a duplicate. Always returns 0: a failed write is
+#   a ::warning::, and the survey job still fails on the 403 itself.
+health_preflight_issue() {
+  local issue_repo="$1" probed="$2" run_url="$3" dry_run="$4" list number body out
+  if [[ "$dry_run" == "true" ]]; then
+    echo "Dependabot alerts preflight issue: dry run, not written" >&2
+    return 0
+  fi
+  if ! list=$(gh issue list --repo "$issue_repo" --state open --label security \
+      --limit 500 --json number,title 2>&1) \
+    || ! number=$(jq -r --arg p "$HEALTH_PREFLIGHT_ISSUE_PREFIX" \
+      '[.[] | select(.title | startswith($p)) | .number] | min // empty' <<< "$list" 2>/dev/null); then
+    echo "::warning::Dependabot alerts preflight issue: cannot list issues in $issue_repo, none written: $(printf '%s' "$list" | tr '\r\n' '  ' | cut -c1-200)" >&2
+    return 0
+  fi
+  body="The health survey's Dependabot alerts preflight got HTTP 403 on \`$probed\`, the one repository it probes.
+
+**Fix (org admin):** grant the token behind \`ORG_SCORECARD_TOKEN\` **Dependabot alerts: Read-only** with repository access set to **All repositories**, then re-run the audit. No pull request can fix this.
+
+Until then, unreadable Dependabot counts are unknown (\`null\`), not 0. The run lists the affected repositories: $run_url"
+  if [[ -n "$number" ]]; then
+    out=$(gh issue comment "$number" --repo "$issue_repo" --body "$body" 2>&1) \
+      || { echo "::warning::Dependabot alerts preflight issue: cannot comment on $issue_repo#$number: $(printf '%s' "$out" | tr '\r\n' '  ' | cut -c1-200)" >&2; return 0; }
+  else
+    out=$(gh issue create --repo "$issue_repo" --title "$HEALTH_PREFLIGHT_ISSUE_TITLE" \
+      --label security --label ci --body "$body" 2>&1) \
+      || { echo "::warning::Dependabot alerts preflight issue: cannot create one in $issue_repo: $(printf '%s' "$out" | tr '\r\n' '  ' | cut -c1-200)" >&2; return 0; }
+  fi
+  echo "Dependabot alerts preflight issue: $out" >&2
 }
 
 # ── Report completeness (#1719) ─────────────────────────────────────────────
