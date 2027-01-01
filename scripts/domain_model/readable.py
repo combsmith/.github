@@ -168,7 +168,7 @@ class Reader:
         name, arg = operator(rule)
         while name == "to_decimal":
             name, arg = operator(arg)
-        return "(%s)" % text if name in ("add", "sub", "if", "match", "unwrap", "or_else") else text
+        return "(%s)" % text if name in ("add", "sub", "if", "match", "unwrap") else text
 
     def _value_int(self, arg, scope, owner):
         return str(arg)
@@ -232,7 +232,7 @@ class Reader:
         return "the total, over every %s in %s, of %s" % (name, items, self.value(arg["of"], inner, owner))
 
     def _value_or_else(self, arg, scope, owner):
-        return "%s, or %s when it is not filled in" % (self.value(arg[0], scope, owner), self.value(arg[1], scope, owner))
+        return "%s (or %s when it is not filled in)" % (self.value(arg[0], scope, owner), self.value(arg[1], scope, owner))
 
     def _value_record(self, arg, scope, owner):
         parts = "; ".join("%s: %s" % (quoted(words(name)), self.value(rule, scope, owner)) for name, rule in arg["fields"].items())

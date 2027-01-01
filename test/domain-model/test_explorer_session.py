@@ -44,7 +44,7 @@ def test_a_model_is_described_in_words(sample, monkeypatch):
 
 def test_the_description_of_a_command(library):
     command = next(c for c in library.model({})["model"]["commands"] if c["name"] == "RenewLoan")
-    assert command["who"] == "borrower or librarian" and not command["new"]
+    assert command["who"] == "a borrower or a librarian" and not command["new"]
     assert [rule["rejection"] for rule in command["requires"]] == ["Loan held by another borrower", "Renewal limit reached", "Loan already due"]
     assert command["requires"][0]["only"] == "Only for: borrower"
     assert command["examples"][0]["accepted"] and command["examples"][0]["data"]["extra_days"] == "7"
@@ -106,9 +106,9 @@ def test_each_kind_of_refusal_says_why(library):
     by = why("MarkLoanOverdue", LIBRARIAN, {"loan_id": "loan-1", "as_of": "2026-03-17"})
     assert by["why"] == "Only an automation may do this."
     missing = why("RenewLoan", LIBRARIAN, dict(RENEW["data"], loan_id="loan-9"))
-    assert missing["why"] == "There is no loan loan-9 yet."
+    assert missing["why"] == "There is no loan “loan-9” yet."
     lend = {"loan_id": "loan-1", "member_id": "m", "isbn": "9780000000019", "lent_on": "2026-03-02", "loan_days": "14"}
-    assert why("LendCopy", LIBRARIAN, lend)["why"] == "There is a loan loan-1 already, and this makes a new one."
+    assert why("LendCopy", LIBRARIAN, lend)["why"] == "There is a loan “loan-1” already, and this makes a new one."
     early = why("WriteOffLoan", LIBRARIAN, {"loan_id": "loan-1", "written_off_on": "2026-03-17"})
     assert early["why"] == "The loan is “on loan”. “Loan written off” can happen only when it is “overdue”."
 
@@ -182,7 +182,7 @@ def test_a_record_that_does_not_fit_says_what_is_wrong_inside_it(monkeypatch, tm
     api = base(monkeypatch, tmp_path)
     note = {"command": "AddNote", "who": {"automation": True}, "data": {"ticket_id": "t-1", "added_on": "2026-01-01", "note": {"note_id": "", "extra": "1"}}}
     problems = last(api.play({"steps": [note]}))["problems"]
-    assert problems[0]["field"] == "note" and "has no field 'extra'" in problems[0]["message"] and "needs the field 'note_id'" in problems[0]["message"]
+    assert problems[0]["field"] == "note" and "has no field “extra”" in problems[0]["message"] and "needs the field “note id”" in problems[0]["message"]
 
 
 def test_typed_values_are_read_the_way_people_write_them(monkeypatch, tmp_path):
@@ -212,7 +212,7 @@ def test_an_identity_is_asked_for_only_when_a_rule_reads_it(library):
 
 def test_what_a_role_may_do_now(library):
     answer = library.play({"start": LENT, "who": {"role": "borrower", "id": "member-1"}, "focus": {"aggregate": "Loan", "id": "loan-1"}})
-    assert action(answer, "LendCopy")["why"] == "Only librarian may do this."
+    assert action(answer, "LendCopy")["why"] == "Only a librarian may do this."
     renew = action(answer, "RenewLoan")
     assert (renew["verdict"], renew["target"]) == ("depends", "loan-1")
     assert renew["depends"] == ["The given “renewed on” is on or before the loan's “period › due on”"]

@@ -82,7 +82,7 @@ def test_a_condition_reads_as_a_sentence(reader, rule, expected):
     ({"add_days": [ON, DAYS]}, "the given “on” plus the given “days” in days"),
     ({"add_days": [ON, {"int": 7}]}, "the given “on” plus 7 days"),
     ({"days_between": [ON, DUE]}, "the number of days from the given “on” to the loan's “period › due on”"),
-    ({"or_else": [{"ref": "command.extra"}, {"text": "none"}]}, "the given “extra”, or “none” when it is not filled in"),
+    ({"or_else": [{"ref": "command.extra"}, {"text": "none"}]}, "the given “extra” (or “none” when it is not filled in)"),
     ({"record": {"type": "LoanPeriod", "fields": {"starts_on": ON, "due_on": DUE}}},
      "a loan period with “starts on”: the given “on”; “due on”: the loan's “period › due on”"),
     ({"bool": True}, "yes"),

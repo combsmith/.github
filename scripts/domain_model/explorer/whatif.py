@@ -13,7 +13,7 @@ from ..model import ORDERED, Model
 from ..readable import Reader
 from ..values import Dec
 from .play import Player
-from .wording import capital, outcome_line, quoted, rule_id, title, who_may, words
+from .wording import capital, in_words, outcome_line, quoted, rule_id, title, who_may, words
 from .workspace import Loaded, RequestError, Texts
 
 _ORDERS = {"lt": ("is less than", "is before"), "lte": ("is at most", "is on or before"), "eq": ("is", "is"), "ne": ("is not", "is not"),
@@ -263,7 +263,7 @@ def _played(model: Model, start: Optional[dict], steps: List[dict]) -> List[dict
     try:
         world = player.start(start)
     except Problem as broken:
-        broken_start = {"label": "", "who": "", "result": "broken", "headline": "The history is not possible under these rules", "why": str(broken),
+        broken_start = {"label": "", "who": "", "result": "broken", "headline": "The history is not possible under these rules", "why": in_words(model, str(broken)),
                         "facts": [], "events": [], "changes": [], "rule": None, "problems": []}
         return [dict(broken_start, label=title(str(step.get("command")))) for step in steps]
     return [turn.shown for turn in player.turns(world, steps)]
@@ -289,7 +289,7 @@ def _told(model: Model, body: dict, gave: Tuple[str, object]) -> Dict[str, objec
     kind, result = gave
     reader = Reader(model)
     if kind == "problem":
-        return {"result": "broken", "headline": "The rules break here, or the case no longer fits", "lines": [str(result)]}
+        return {"result": "broken", "headline": "The rules break here, or the case no longer fits", "lines": [capital(in_words(model, str(result)))]}
     if kind == "rows":
         fields = model.fields("read_models", body["read_model"])
         return {"result": "rows", "headline": "%d %s" % (len(result), "row" if len(result) == 1 else "rows"), "lines": [reader.shown_record(row, fields) for row in result]}

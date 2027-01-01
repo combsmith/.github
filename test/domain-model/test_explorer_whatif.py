@@ -30,7 +30,7 @@ def test_a_changed_limit_changes_the_session_and_is_shown_as_yaml(monkeypatch, t
     found = api.compare({"start": TWICE, "steps": [third], "edits": [edit]})
     (pair,) = found["session"]
     assert (pair["before"]["result"], pair["after"]["result"], pair["same"]) == ("refused", "broken", False)
-    assert "at-most-two-renewals" in pair["after"]["why"]
+    assert "after loan renewed: the always-true rule “at most two renewals” of loan does not hold" in pair["after"]["why"]
     assert found["difference"].count("\n-") == 1 + found["difference"].count("\n---")
     assert "{ int: 3 }" in found["difference"]
     assert files(tmp_path) == before, "trying a change writes nothing"
@@ -88,7 +88,7 @@ def test_a_limit_of_a_value_changes_which_cases_still_fit(monkeypatch, tmp_path)
     found = api.compare({"edits": [literal(entry, 1, "6")]})
     assert found["cases"]["changed"] and any(c["after"]["result"] == "broken" for c in found["cases"]["changed"])
     fee = rule(api, "values/Fee")
-    assert 'max: "20.00"' in api.compare({"edits": [literal(fee, 2 if fee["controls"][1]["label"] == "Highest allowed" and False else 1, "20")]})["difference"]
+    assert 'max: "20.00"' in api.compare({"edits": [literal(fee, 1, "20")]})["difference"]
 
 
 def test_a_history_that_the_change_makes_impossible_is_told_in_the_comparison(monkeypatch, tmp_path):
@@ -101,10 +101,10 @@ def test_a_history_that_the_change_makes_impossible_is_told_in_the_comparison(mo
 def test_every_kind_of_outcome_is_compared(monkeypatch, tmp_path):
     api = copied(monkeypatch, tmp_path)
     context = tmp_path / "model" / "context.yaml"
-    edit = {"file": "model/context.yaml", "path": ["read_models", "OpenLoans", "projections", 0, "set", "is_overdue"], "kind": "rule", "value": "{ bool: true }"}
+    edit = {"file": "model/context.yaml", "path": ["read_models", "OpenLoans", "projections", 0, "set", "member_id"], "kind": "rule", "value": "{ ref: event.loan_id }"}
     rows = api.compare({"edits": [edit]})["cases"]["changed"]
-    assert rows and rows[0]["before"]["headline"].endswith(("row", "rows")) and "is overdue yes" in rows[0]["after"]["lines"][0]
-    assert context.read_text().count("is_overdue: { bool: false }") == 1
+    assert rows and rows[0]["before"]["headline"].endswith(("row", "rows")) and "member id loan-" in rows[0]["after"]["lines"][0]
+    assert "member_id: { ref: event.loan_id }" not in context.read_text()
     sends = {"file": "model/context.yaml", "path": ["translations", "RecordDropBoxReturn", "with", "condition"], "kind": "rule",
              "value": "{ enum: CopyCondition.good }"}
     (case,) = api.compare({"edits": [sends]})["cases"]["changed"]
@@ -136,11 +136,11 @@ def test_every_part_that_can_be_changed_is_a_place_in_the_file(sample, monkeypat
 def test_controls_reach_into_every_kind_of_rule(monkeypatch, tmp_path):
     deep = ("        rule: { gt: [{ length: { ref: command.note.body } }, { int: 0 }] }", """        rule:
           and:
-            - { all: { in: { ref: state.notes }, as: n, holds: { ne: [{ ref: n.body }, { text: a }] } } }
+            - { all: { in: { ref: state.notes }, as: it, holds: { ne: [{ ref: it.body }, { text: a }] } } }
             - { unwrap: { of: { ref: state.closed_on }, as: c, then: { gt: [{ ref: c }, { date: "2026-01-01" }] }, else: { bool: true } } }
             - { one_of: { value: { ref: state.urgency }, of: [{ enum: Urgency.low }, { enum: Urgency.high }] } }
             - { if: { cond: { bool: true }, then: { bool: true }, else: { bool: false } } }
-            - { gte: [{ sum: { in: { ref: state.notes }, as: n, of: { add: [{ int: 1 }, { int: 2 }] } } }, { int: 0 }] }
+            - { gte: [{ sum: { in: { ref: state.notes }, as: it, of: { add: [{ int: 1 }, { int: 2 }] } } }, { int: 0 }] }
             - { lte: [{ ref: self_price }, { ref: self_price }] }""".replace("self_price", "state.price"))
     entry = rule(base(monkeypatch, tmp_path, deep), "commands/AddNote/requires/0/rule")
     labels = [control["label"] for control in entry["controls"]]

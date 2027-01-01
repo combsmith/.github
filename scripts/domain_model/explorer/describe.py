@@ -7,7 +7,7 @@ from typing import Dict, List
 from ..model import FieldT, Model
 from ..readable import Reader
 from .play import Player
-from .wording import as_form, capital, creates, quoted, title, who_may, words
+from .wording import article, as_form, capital, creates, quoted, title, who_may, words
 
 _KINDS = {"state-change": "command", "state-view": "read_model", "automation": "policy", "translation": "translation"}
 
@@ -25,7 +25,7 @@ class _Describer:
     def all(self) -> dict:
         document = self.model.document
         told = {"name": document["context"], "label": title(document["context"]), "description": document.get("description", ""),
-                "roles": [self._named(name, role) for name, role in self.model.section("roles").items()],
+                "roles": [dict(self._named(name, role), one=article(words(name))) for name, role in self.model.section("roles").items()],
                 "identified": self._identified(), "slices": self._slices()}
         sections = {"aggregates": self._aggregate, "commands": self._command, "events": self._event, "read_models": self._read_model,
                     "queries": self._query, "policies": self._policy, "translations": self._translation, "externals": self._external,

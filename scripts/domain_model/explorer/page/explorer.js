@@ -13,7 +13,7 @@ const state = {
   edits: [], rule: null, search: "", compared: null, error: "",
 };
 let token = "";
-let newest = 0;
+let last = Promise.resolve();
 
 // Building the page.
 
@@ -75,8 +75,14 @@ async function ask(call, request) {
   return answer;
 }
 
-// Runs a task that talks to the server, and shows what went wrong if it fails.
-async function attempt(task) {
+// Runs a task that talks to the server, and shows what went wrong if it fails. Tasks run one after the other, in the
+// order the person asked for them, so that a slow answer never undoes a later choice.
+function attempt(task) {
+  last = last.then(() => run(task));
+  return last;
+}
+
+async function run(task) {
   state.error = "";
   try {
     await task();
@@ -92,9 +98,7 @@ function session(steps) {
 }
 
 async function play() {
-  const turn = ++newest;
   const answer = await ask("play", session());
-  if (turn !== newest) return;
   state.answer = answer;
   if (!answer.playable) return;
   const things = answer.now.things;
@@ -102,6 +106,7 @@ async function play() {
   if (!held) state.focus = things.length ? key(things[things.length - 1]) : null;
 }
 
+const capital = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
 const key = (thing) => ({ aggregate: thing.aggregate, id: thing.id });
 const same = (one, other) => one.aggregate === other.aggregate && one.id === other.id;
 
@@ -328,7 +333,7 @@ function stands() {
     el("div", { class: "pick", role: "group", "aria-label": "Look at" }, things.map((item) => el("button", {
       type: "button", id: `thing-${item.aggregate}-${item.id}`, "aria-pressed": String(item === thing),
       on: { click: () => attempt(async () => { state.focus = key(item); state.chosen = null; await play(); }) },
-    }, `${item.label} ${item.id}`))),
+    }, `${item.label}: ${item.id}`))),
     thing.state && el("p", {}, "It is ", el("strong", {}, thing.state_label), "."),
     aggregate.lifecycle && machine(aggregate, thing.state),
     el("dl", { class: "facts" }, thing.fields.map((field) => [el("dt", {}, field.label),
@@ -341,7 +346,7 @@ function can() {
   const groups = [["yes", "Can do now"], ["depends", "Depends on what is filled in"], ["no", "Not now, and why"]];
   const role = state.model.roles.find((entry) => entry.name === state.who.role);
   return el("section", { class: "sheet", "aria-label": "What can be done" },
-    el("h2", {}, "What ", role ? role.label.toLowerCase() : state.who.automation ? "an automation" : "someone with no role", " can do"),
+    el("h2", {}, "What ", role ? role.one : state.who.automation ? "an automation" : "someone with no role", " can do"),
     role && role.description && el("p", { class: "quiet small" }, role.description),
     groups.map(([verdict, label]) => {
       const found = actions.filter((action) => action.verdict === verdict);
@@ -351,7 +356,7 @@ function can() {
 
 function actionItem(action) {
   const chosen = state.chosen === action.name;
-  const on = action.new ? `Makes a new ${action.aggregate.toLowerCase()}` : action.target ? `On ${action.aggregate.toLowerCase()} ${action.target}` : `On a ${action.aggregate.toLowerCase()}`;
+  const on = action.new ? `Makes a new ${action.aggregate.toLowerCase()}` : action.target ? `Acts on ${action.target}` : `Acts on a ${action.aggregate.toLowerCase()}`;
   return el("li", { class: "act" + (chosen ? " chosen" : "") },
     el("button", { type: "button", id: "act-" + action.name, "aria-expanded": String(chosen), on: { click: () => choose(action.name) } },
       el("strong", {}, action.label),
@@ -441,7 +446,7 @@ function happened() {
   if (turn) {
     fill(sheet, [el("section", { class: "stack" },
       el("div", { class: "verdict tight " + turn.result, id: "verdict" },
-        el("p", { class: "quiet" }, `${turn.who}: ${turn.label.toLowerCase()} ${turn.instance}`),
+        el("p", { class: "quiet" }, `${turn.who}: ${turn.label.toLowerCase()}, ${turn.instance}`),
         el("h3", {}, turn.headline), turn.why && el("p", {}, turn.why)),
       turn.rule && ruleCard(turn.rule),
       turn.facts.length > 0 && el("div", {}, el("h4", {}, "What the rule looked at"),
@@ -526,8 +531,9 @@ function savePart(turn) {
 function machine(aggregate, here) {
   const { states, transitions } = aggregate.lifecycle;
   const label = (name) => states.find((entry) => entry.name === name).label;
-  const inWords = el("ul", { class: states.length > MOST_STATES ? "rules small" : "unseen" }, transitions.map((way) =>
-    el("li", {}, `${label(way.from)}: ${way.label} leads to ${label(way.to)}${way.guard ? `, if: ${way.guard}` : ""}`)));
+  const list = el("ul", { class: "rules small" }, transitions.map((way) =>
+    el("li", {}, `${capital(label(way.from))}: ${way.label} leads to ${label(way.to)}${way.guard ? `. Only if: ${way.guard}` : ""}.`)));
+  const inWords = el("details", { open: states.length > MOST_STATES }, el("summary", {}, "The same in words, with every “if”"), list);
   if (states.length > MOST_STATES) return inWords;
   const wide = (text, size) => text.length * size;
   const line = 21, boxHeight = 26, left = 1;
@@ -603,7 +609,7 @@ function modelPage() {
     model.read_models.length > 0 && el("section", { class: "sheet" }, el("h2", {}, "Lists people look at"), el("div", { class: "cards" }, model.read_models.map((list) =>
       el("div", { class: "tight" }, el("h3", {}, list.label), list.description && el("p", { class: "quiet" }, list.description),
         el("p", { class: "small" }, "Shows: ", list.fields.map((field) => field.label.toLowerCase()).join(", ")),
-        el("ul", { class: "rules small" }, list.projections.map((part) => el("li", {}, `${part.label} ${part.does}`))),
+        el("ul", { class: "rules small" }, list.projections.map((part) => el("li", {}, `${part.label}: ${part.does}`))),
         model.queries.filter((query) => query.read_model === list.label).map((query) => el("p", { class: "small" }, el("strong", {}, query.label), `: ${query.where}`)))))),
     model.values.length + model.enums.length > 0 && el("section", { class: "sheet" }, el("h2", {}, "Limits and fixed choices"), el("dl", { class: "facts" },
       model.values.map((value) => [el("dt", {}, value.label, value.description && el("span", { class: "small" }, ` ${value.description}`)),
@@ -630,8 +636,8 @@ function flowRow(entry) {
   const slice = model.slices.find((item) => item.type === "state-change" && item.about === entry.name);
   const follows = entry.emits.flatMap((emit) => [
     ...model.policies.filter((policy) => policy.event === emit.event).map((policy) => `${policy.label} acts`),
-    ...model.read_models.flatMap((list) => list.projections.filter((part) => part.event === emit.event).map((part) => `${list.label} ${part.does}`))]);
-  return [el("div", { class: "quiet" }, entry.who),
+    ...model.read_models.flatMap((list) => list.projections.filter((part) => part.event === emit.event).map((part) => `${list.label}: ${part.does}`))]);
+  return [el("div", { class: "quiet" }, capital(entry.who)),
     el("div", { class: "tight" }, el("h3", {}, entry.label), entry.description && el("p", { class: "small quiet" }, entry.description),
       entry.requires.length > 0 && el("details", {}, el("summary", {}, `Refused unless ${plural(entry.requires.length, "rule")} ${entry.requires.length === 1 ? "is" : "are"} met`),
         el("ul", { class: "rules small" }, entry.requires.map((rule) => el("li", {}, `${rule.text}.`, el("p", { class: "quiet" }, [rule.only, `Otherwise: ${rule.rejection.toLowerCase()}`].filter(Boolean).join(". ")))))),
@@ -700,6 +706,13 @@ function editor(rule) {
   const make = (path, kind, value) => attempt(() => change({ file: rule.file, path, kind, value }));
   const now = (control) => { const found = edits.find((edit) => place(edit) === `${rule.file}#${control.path.join("/")}`); return found ? found.value : control.value; };
   const whole = edits.find((edit) => place(edit) === rule.id);
+  // A rule with one comparison needs no more than "Comparison" and "Value"; in a longer one each says which part it is in.
+  const parts = new Set(rule.controls.filter((control) => control.kind === "operator").map((control) => control.label));
+  const named = (control) => {
+    if (!parts.has(control.label)) return control.label;
+    const kind = control.kind === "operator" ? "Comparison" : "Value";
+    return parts.size === 1 ? kind : `${kind} in: ${control.label}`;
+  };
   return el("section", { class: "sheet stack", "aria-label": "Change the rule" },
     el("div", { class: "tight" }, el("p", { class: "quiet" }, rule.group), el("h2", {}, rule.title), rule.description && el("p", { class: "quiet" }, rule.description)),
     el("div", { class: "rule" }, el("h4", {}, "In the model now"), el("p", { class: "says" }, rule.text + ".")),
@@ -707,7 +720,7 @@ function editor(rule) {
     rule.permission && permission(rule, whole ? whole.value : rule.permission, make),
     rule.controls.length > 0 && el("div", {}, rule.controls.map((control, index) => {
       const id = "control-" + index;
-      return el("div", { class: "control" }, el("label", { for: id }, control.kind === "operator" ? "The comparison in: " : "", control.label),
+      return el("div", { class: "control" }, el("label", { for: id }, named(control)),
         control.type === "choice" ? select(control.options, now(control), (value) => make(control.path, control.kind, value), { id })
           : el("input", { id, type: control.type === "date" ? "date" : "text", value: now(control), on: { change: (event) => make(control.path, control.kind, event.target.value) } }));
     })),
@@ -750,7 +763,7 @@ function comparison() {
     const heads = () => [el("p", { class: "head" }, "Before: the model as it is"), el("p", { class: "head" }, "After: with your change")];
     parts.push(el("section", {}, el("h3", {}, "Your session"),
       pairs.length ? [el("div", { class: "twin" }, heads()), pairs.map((pair, index) => el("div", { class: "pair" + (pair.same ? " same" : ""), id: "pair-" + index },
-        el("h4", {}, `${index + 1}. ${pair.who}: ${pair.label.toLowerCase()}${pair.same ? " (no difference)" : ""}`), el("div", { class: "twin" }, side(pair.before), side(pair.after))))]
+        el("h4", {}, `${index + 1}. ${pair.who}: ${pair.label.toLowerCase()}${pair.same ? " (no difference)" : ""}`), pair.same ? side({ ...pair.before, changes: [], why: "" }) : el("div", { class: "twin" }, side(pair.before), side(pair.after))))]
         : el("p", { class: "quiet" }, "You have not done anything yet under “Try it”. Do something there to see it compared here.")));
     parts.push(el("section", {}, el("h3", { id: "cases-changed" }, `The model's own cases: ${comparedLine()}`),
       cases.changed.length > 0 && el("div", { class: "twin" }, heads()),

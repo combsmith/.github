@@ -177,3 +177,23 @@ def test_the_script_starts_and_prints_its_address(tmp_path):
         process.terminate()
         process.wait(timeout=10)
         process.stdout.close()
+
+
+def _light(colour):
+    parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+@pytest.mark.parametrize("scheme", [0, 1], ids=["light", "dark"])
+def test_text_and_controls_stand_out_enough(scheme):
+    """WCAG 2.1 AA: 4.5 to 1 for text, 3 to 1 for the edges of controls."""
+    block = re.findall(r":root \{(.*?)\}", (PAGE / "explorer.css").read_text(), flags=re.S)[scheme]
+    colour = dict(re.findall(r"--([a-z-]+): (#[0-9a-f]{6})", block))
+    grounds = ["ground", "sheet", "tint"]
+    pairs = [(text, ground, 4.5) for text in ("ink", "quiet", "accent", "yes", "no", "gap") for ground in grounds]
+    pairs += [("yes", "yes-tint", 4.5), ("no", "no-tint", 4.5), ("gap", "gap-tint", 4.5), ("ink", "gap-tint", 4.5), ("ink", "no-tint", 4.5),
+              ("on-accent", "accent", 4.5)] + [("edge", ground, 3) for ground in grounds]
+    for front, back, least in pairs:
+        high, low = sorted((_light(colour[front]), _light(colour[back])), reverse=True)
+        assert (high + 0.05) / (low + 0.05) >= least, (front, back)

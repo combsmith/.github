@@ -82,14 +82,18 @@ input[type="checkbox"], input[type="radio"] { min-height: 0; width: 18px; height
 .pick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .pick button { border: 1px solid var(--edge); background: none; border-radius: 6px; padding: 4px 10px; min-height: 32px; }
 .pick button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); font-weight: 600; }
-.facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 0 14px; }
+.facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.facts dt { padding-right: 14px; }
+.book .facts { grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); }
 .facts > * { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .facts dt { color: var(--quiet); }
 .facts .new { font-weight: 600; color: var(--yes); }
 .empty { padding: 14px; border: 1px dashed var(--edge); border-radius: 8px; color: var(--quiet); }
 
 /* What can be done. */
-.group + .group { margin-top: 18px; }
+.group { margin-top: 18px; }
+figure { margin: 12px 0 16px; }
+.index input { width: 100%; }
 .group > h3 { display: flex; gap: 8px; align-items: baseline; padding-bottom: 6px; }
 .group > h3::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--edge); flex: none; }
 .group.yes > h3::before { background: var(--yes); border-color: var(--yes); }
@@ -127,7 +131,7 @@ th, td { text-align: left; padding: 5px 14px 5px 0; border-top: 1px solid var(--
 th { color: var(--quiet); font-weight: 600; border-top: 0; }
 details > summary { cursor: pointer; padding: 5px 0; color: var(--accent); }
 details > summary h3, details > summary h4 { display: inline; }
-.sheet section + section { margin-top: 20px; }
+.sheet section + section, .empty + section { margin-top: 20px; }
 
 /* State diagram. */
 .machine { display: block; max-width: 100%; height: auto; font: 13px var(--sans); }
@@ -147,6 +151,7 @@ details > summary h3, details > summary h4 { display: inline; }
 
 /* The model. */
 .book { padding: 22px 24px 48px; max-width: 1400px; display: grid; gap: 20px; }
+.sheet > .lead { margin-bottom: 16px; font-size: 16px; }
 .lead { max-width: 74ch; font: 18px/1.5 var(--serif); }
 .chapter { display: grid; grid-template-columns: minmax(290px, 400px) minmax(0, 1fr); gap: 20px 32px; }
 .flow { display: grid; grid-template-columns: minmax(96px, .75fr) minmax(0, 1.9fr) minmax(0, 1.15fr) minmax(0, 1.25fr); }

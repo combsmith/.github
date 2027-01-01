@@ -15,7 +15,7 @@ from ..findings import Report, Src
 from ..foresee import foresee
 from ..model import ISSUER, FieldT, Fields, Model
 from ..readable import Reader
-from .wording import (Facts, as_form, capital, creates, outcome_line, quoted, raw_record, rule_id, thing, title, transitions_from,
+from .wording import (Facts, as_form, capital, creates, in_words, outcome_line, quoted, raw_record, rule_id, thing, title, transitions_from,
                       who_is, who_may, words)
 from .workspace import RequestError
 
@@ -101,7 +101,7 @@ class Player:
             messages = self._taken()
             if decoded is None:
                 whole = kind.element[0] == "record" or kind.is_list
-                said = "; ".join(messages) if whole and given is not None else "needs " + self.reader.hint(kind)
+                said = in_words(self.model, "; ".join(messages)) if whole and given is not None else "needs " + self.reader.hint(kind)
                 problems.append({"field": field, "label": title(field), "message": capital(said)})
             else:
                 record.update(decoded)
@@ -131,7 +131,7 @@ class Player:
             outcome = self.engine.decide(name, data, state, creates(self.model, name), issuer)
         except (Problem, EvalError) as broken:
             shown.update(result="broken", headline="The rules break here", why="No rule refuses this command, and carrying it out breaks the model: %s. "
-                         "This is a gap in the rules, not a refusal." % broken)
+                         "This is a gap in the rules, not a refusal." % in_words(self.model, str(broken)))
             return Turn(name, issuer, data, None, world, world, shown)
         shown["headline"] = outcome_line(outcome)
         if outcome.rejected:
@@ -246,7 +246,7 @@ class Player:
             rows = self.engine.project(name, list(world.events)).values()
             told["rows"] = [[self.reader.shown(row.get(field), kind) for field, kind in fields.items()] for row in rows]
         except (Problem, EvalError) as broken:
-            told["problem"] = str(broken)
+            told["problem"] = in_words(self.model, str(broken))
         return told
 
     def reactions(self, world: World, count: int) -> List[dict]:
@@ -265,7 +265,7 @@ class Player:
             rows = self.engine.project(policy["reads"]["read_model"], events) if "reads" in policy else None
             outcome, commands = self.engine.react(name, record, rows)
         except (Problem, EvalError) as broken:
-            return dict(told, why="The rules break here: %s" % broken)
+            return dict(told, why="The rules break here: %s" % in_words(self.model, str(broken)))
         if outcome == ISSUED:
             command, data = commands[0]
             fields = self.model.fields("commands", command)

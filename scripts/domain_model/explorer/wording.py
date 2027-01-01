@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional, Tuple
 
 from ..cases import Outcome
 from ..expr import EvalError, Evaluator, Scope, operator
-from ..model import FieldT, Fields, Model
+from ..model import SECTIONS, FieldT, Fields, Model
 from ..readable import Reader, article, capital, quoted, words
 from ..values import Dec
 
@@ -21,7 +22,7 @@ def who_may(model: Model, command: str) -> str:
     allowed = model.section("commands")[command]["issued_by"]
     if "anyone" in allowed:
         return "anyone"
-    who = [words(role) for role in allowed.get("roles", [])] + (["an automation"] if "automation" in allowed else [])
+    who = [article(words(role)) for role in allowed.get("roles", [])] + (["an automation"] if "automation" in allowed else [])
     return ", ".join(who[:-1]) + " or " + who[-1] if len(who) > 1 else who[0]
 
 
@@ -124,12 +125,21 @@ def outcome_line(outcome: Outcome) -> str:
 
 
 def thing(aggregate: str, identity: Optional[str]) -> str:
-    return words(aggregate) if identity is None else "%s %s" % (words(aggregate), identity)
+    return words(aggregate) if identity is None else "%s %s" % (words(aggregate), quoted(identity))
+
+
+def in_words(model: Model, message: str) -> str:
+    """A message of the validator with the names in it as words. What is not a name of the model stays as it is."""
+    declared = {name for section in SECTIONS for name in model.section(section)}
+    message = re.sub(r"^case '[^']*': ", "", message)
+    message = re.sub(r"'([a-z][a-z0-9]*(?:[-_][a-z0-9]+)*)'", lambda found: quoted(words(found.group(1))), message)
+    message = re.sub(r"\b[A-Z][A-Za-z0-9]*\b", lambda found: words(found.group(0)) if found.group(0) in declared else found.group(0), message)
+    return message.replace("invariant ", "the always-true rule ")
 
 
 def transitions_from(lifecycle: dict, state: str, event: str) -> List[Tuple[int, dict]]:
     return [(index, t) for index, t in enumerate(lifecycle["transitions"]) if t["from"] == state and t["event"] == event]
 
 
-__all__ = ["Facts", "article", "as_form", "capital", "creates", "outcome_line", "quoted", "raw_record", "rule_id", "thing", "title",
+__all__ = ["Facts", "article", "as_form", "capital", "creates", "in_words", "outcome_line", "quoted", "raw_record", "rule_id", "thing", "title",
            "transitions_from", "who_is", "who_may", "words"]
