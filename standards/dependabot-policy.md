@@ -21,8 +21,14 @@ security posture than chasing every minor/patch release.
    [codeowners-standard.md](codeowners-standard.md)), so they satisfy
    `require_code_owner_review` without any bypass. Eligible updates:
    - **GitHub Actions**: all version bumps including major (SHA-pinned, no runtime impact)
-   - **App ecosystems**: patch and minor security updates only (major requires human review)
-   - **Indirect (transitive) dependencies**: all updates regardless of version bump
+   - **App ecosystems** (npm and every other ecosystem): patch and minor security
+     updates only. A **major always needs a person**, for a direct and for an
+     indirect (transitive) dependency alike. One major in a grouped PR makes the
+     whole PR ineligible, and so does an update whose size cannot be read from
+     Dependabot's metadata.
+
+   Both workflows apply this rule: `dependabot-automerge` before it approves, and
+   `dependabot-rebase` again before it merges.
    Uses `gh pr merge --auto` to wait for required checks before merging.
 5. **Vulnerability audit CI check** runs on every PR and push to `main`, failing the
    build if any dependency has a known advisory. This is a required status check.
@@ -177,8 +183,15 @@ Behavior:
 - Fetches Dependabot metadata to determine update type and ecosystem
 - For **GitHub Actions**: approves and auto-merges all version bumps including
   major, since actions are SHA-pinned and CI catches breaking interface changes
-- For **app ecosystems**: approves **patch** and **minor** updates (and indirect
-  dependency updates); **major** updates are left for human review
+- For **app ecosystems**: approves **patch** and **minor** updates, direct or
+  indirect; **major** updates are left for human review
+- The size comes from the metadata in Dependabot's commit message: its update type
+  or, for security updates, which carry none, the old and new versions. Missing or
+  unreadable metadata, a dependency with no old version, and versions that do not
+  compare (digests) all mean not eligible
+- Auto-merge a person turned on for an ineligible PR is left alone. It waits for
+  the branch rules, including the review, like on any other PR;
+  `dependabot-rebase` does not act on it
 - Uses `gh pr merge --auto --squash` so the merge only happens after CI passes
 - **Provenance gate:** Dependabot metadata describes only Dependabot's commit, so
   before approving, every commit on the PR must be from Dependabot (or a branch
@@ -239,8 +252,9 @@ This workflow fires on every push to `main` (and can be triggered manually via
    commit from `main` onto the PR branch. CI triggers normally because the
    APP_TOKEN is a GitHub App installation token, not `GITHUB_TOKEN`.
 2. **Merges ready PRs** — directly merges any Dependabot PR that is up-to-date,
-   has auto-merge enabled, is `MERGEABLE`, and passes the merge gate (see
-   *Merge-readiness check* below). The merge is bound to the verified head SHA.
+   has auto-merge enabled, is an [eligible update](#policy), has no reviewer
+   requesting changes and no `needs-human-review` label, is `MERGEABLE`, and
+   passes the merge gate (see *Merge-readiness check* below). The merge is bound to the verified head SHA.
 
 **Where `main` requires a merge queue** (GraphQL `isMergeQueueEnabled`;
 merge-queue ADR §4.3, `docs/initiatives/merge-queue-adr.md`, #1836), the App has
@@ -333,6 +347,12 @@ requirement. Before each direct merge the workflow requires, for the PR's
 current head commit:
 
 - auto-merge requested and `mergeable` is `MERGEABLE`;
+- the update is one the [policy](#policy) lets automation merge, whoever turned
+  auto-merge on. An ineligible update is reviewed and merged by a person under
+  the branch rules;
+- no reviewer's latest review requests changes, and the PR does not have the
+  `needs-human-review` label. To hand a held PR back to automation, a person
+  has the review updated or dismissed, or removes the label;
 - **every** check run concluded `success`, `neutral` or `skipped` and every
   commit status is `success` — a failed, cancelled, timed-out, action-required,
   stale or still-pending check (required or not) keeps the PR out of the

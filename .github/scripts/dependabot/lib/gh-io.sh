@@ -12,11 +12,12 @@
 
 # dependabot_fetch_pr_state REPO PR_NUMBER
 #   Prints the GraphQL pullRequest object (headRefOid, baseRefName, mergeable,
-#   autoMergeRequest and the head commit's check rollup). Returns 1 on failure.
+#   autoMergeRequest, the reviews and labels dependabot_hold_gate reads, and the
+#   head commit's check rollup). Returns 1 on failure.
 dependabot_fetch_pr_state() {
   local repo="$1" pr="$2" out
   # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
-  local query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid baseRefName mergeable autoMergeRequest{enabledAt} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{databaseId name status conclusion checkSuite{app{slug databaseId} workflowRun{event workflow{databaseId}}}} ... on StatusContext{context state}}}}}}}}}}'
+  local query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid baseRefName mergeable autoMergeRequest{enabledAt} reviewDecision latestOpinionatedReviews(first:100){pageInfo{hasNextPage} nodes{state author{login}}} labels(first:100){pageInfo{hasNextPage} nodes{name}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{databaseId name status conclusion checkSuite{app{slug databaseId} workflowRun{event workflow{databaseId}}}} ... on StatusContext{context state}}}}}}}}}}'
 
   out=$(gh api graphql -f query="$query" -f owner="${repo%%/*}" \
       -f name="${repo#*/}" -F number="$pr" 2>/dev/null) || return 1
@@ -116,9 +117,28 @@ dependabot_provenance_check() {
   [[ -n "$DEPENDABOT_GATE_SHA" ]]
 }
 
+# dependabot_update_check REPO PR_NUMBER
+#   Applies dependabot_update_gate to the live PR: may automation approve and
+#   merge this update? Sets DEPENDABOT_GATE_REASON.
+#   Returns 0 eligible, 1 needs a person, 2 the PR could not be read (no verdict).
+dependabot_update_check() {
+  local repo="$1" pr="$2" ref commits_json
+  DEPENDABOT_GATE_REASON=""
+  if ! ref=$(dependabot_fetch_pr "$repo" "$pr" | jq -er '.head.ref' 2>/dev/null); then
+    DEPENDABOT_GATE_REASON="could not read the pull request"
+    return 2
+  fi
+  if ! commits_json=$(dependabot_fetch_pr_commits "$repo" "$pr"); then
+    DEPENDABOT_GATE_REASON="could not read the pull request's commits"
+    return 2
+  fi
+  DEPENDABOT_GATE_REASON=$(dependabot_update_gate "$ref" "$commits_json")
+}
+
 # dependabot_merge_gate REPO PR_NUMBER TRUSTED_MERGE_LOGIN
-#   Decides whether the merger may merge the PR now: auto-merge requested,
-#   MERGEABLE, every check on the head commit other than agent jobs successful
+#   Decides whether the merger may merge the PR now: auto-merge requested (by
+#   anyone: it starts the merge, it does not make an update eligible), no hold
+#   by a reviewer or label, an update automation may merge, MERGEABLE, every check on the head commit other than agent jobs successful
 #   (incl. every check the base branch's rules require), and every commit from Dependabot (or a branch
 #   update by TRUSTED_MERGE_LOGIN) — all bound to one head SHA.
 #   Sets DEPENDABOT_GATE_REASON, and DEPENDABOT_GATE_SHA on pass.
@@ -134,6 +154,10 @@ dependabot_merge_gate() {
   fi
   if [[ "$(jq -r '.autoMergeRequest != null' <<<"$state")" != "true" ]]; then
     DEPENDABOT_GATE_REASON="auto-merge not enabled"
+    return 1
+  fi
+  if ! reason=$(dependabot_hold_gate "$state"); then
+    DEPENDABOT_GATE_REASON="$reason"
     return 1
   fi
   if [[ "$(jq -r '.mergeable // "UNKNOWN"' <<<"$state")" != "MERGEABLE" ]]; then
@@ -155,6 +179,12 @@ dependabot_merge_gate() {
     return 1
   fi
   if ! dependabot_provenance_check "$repo" "$pr" "$trusted" "$head"; then
+    DEPENDABOT_GATE_SHA=""
+    return 1
+  fi
+  reason="${reason}; ${DEPENDABOT_GATE_REASON}"
+  # If the head moves before this read, the merge, bound to $head, is refused.
+  if ! dependabot_update_check "$repo" "$pr"; then
     DEPENDABOT_GATE_SHA=""
     return 1
   fi
