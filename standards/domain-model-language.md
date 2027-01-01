@@ -302,7 +302,7 @@ events:
               due_on: { ref: event.renewal.due_on }
 ```
 
-A command names its aggregate, who may issue it, its fields, its preconditions and the events it emits. Every field of an emitted event
+A command names its aggregate, who may issue it, how it handles a repeat, its fields, its preconditions and the events it emits. Every field of an emitted event
 is given a value by a rule over the command and the state, so every event field has a source. The identity of an
 emitted event is always the command's own: `{ ref: command.<identity> }`.
 
@@ -311,6 +311,7 @@ commands:
   RenewLoan:
     aggregate: Loan
     issued_by: { roles: [borrower, librarian] }   # required: see "Who may issue a command"
+    repeat: { by: key }                           # required: see "When a command is sent twice"
     fields:
       loan_id: { type: id }
       renewal_id: { type: id }
@@ -395,6 +396,7 @@ commands:
   RenewLoan:
     aggregate: Loan
     issued_by: { roles: [borrower, librarian] }
+    repeat: { by: key }
     fields:
       loan_id: { type: id }
     requires:
@@ -438,6 +440,61 @@ mistake is found this way: someone has to write down that the role does this, an
 - `anyone: true` lists no role, so no role needs a case. The slice still needs one accepted case, by any issuer.
 - `automation: true` needs no accepted case of its own. Only the listed roles do. A case may still show one, with
   `issuer: { automation: true }`.
+
+## When a command is sent twice
+
+Delivery is at least once, so a service can receive the same command twice. A **repeat** is the same command id, sent
+again by the same issuer. Every command says how it handles one, with `repeat`. Leaving it out is an error
+(`schema/missing-field`); there is no default.
+
+| `repeat` | What a repeat does | What the validator does |
+|---|---|---|
+| `{ by: key }` | The service records the command id. A repeat returns the first result and stores no new event | Nothing is run: the record answers, not a rule |
+| `{ by: nature }` | The state already shows the result. The repeat is accepted and emits nothing | Runs the repeat and expects acceptance with no event |
+| `{ by: refusal, rejection: LoanAlreadyExists }` | The state refuses the repeat with that rejection | Runs the repeat and expects that rejection |
+
+```yaml
+commands:
+  ShelveEdition:
+    aggregate: Edition
+    issued_by: { roles: [librarian] }
+    repeat: { by: nature }
+    fields:
+      edition_id: { type: id }
+      shelf: { type: text }
+    emits:
+      - event: EditionShelved         # nothing is emitted when the edition is on that shelf already
+        when: { ne: [{ or_else: [{ ref: state.shelf }, { text: "" }] }, { ref: command.shelf }] }
+        with:
+          edition_id: { ref: command.edition_id }
+          shelf: { ref: command.shelf }
+```
+
+**No repeat case is written.** The validator derives it. After every state change case whose command is accepted
+and emits an event, it issues the same command again, by the same issuer, on the state the case left, and holds the
+outcome to the declaration (`case/repeat-mismatch`). A command declared safe by nature that would emit an event the
+second time fails, as does a refusal that names another rejection than the rules give. Deriving the repeat was chosen
+over a written case because a written one adds nothing the validator does not know: its `given` is the accepted
+case, its `when` is the same command, and its `then` is the declaration.
+
+- Every accepted case is repeated, not one chosen case, so a declaration must hold wherever a case shows the command
+  accepted. The finding points at the case.
+- A case that is accepted and emits nothing is not repeated: the state is unchanged, so the repeat is the first
+  command again.
+- The repeat is not a case. It covers no transition and no role.
+- A step of the repeat that breaks an invariant or a constraint is a mismatch too. The command needs `by: key`, or a
+  precondition that refuses the repeat.
+
+**What the service does, and the model does not say.** These belong to the
+event-driven services standard, and nothing in a model expresses them:
+
+- The same command id with different content is an error, not a repeat.
+- Only an accepted command is recorded. A rejected command may be sent again and is decided again.
+- A command issued by an automation gets a stable id from the id of the event that triggered it and the name of the
+  automation, so a redelivered event gives the same command id. A policy reacts to one event and issues at most one
+  command, so those two are enough and the language adds nothing for it. A translation does the same with the
+  identity of the input it translates.
+- Where the record of command ids is kept, what a key looks like, how long it is kept and how a command travels.
 
 ## Read models, queries, policies and translations
 
@@ -560,7 +617,8 @@ cases:
 - The `given` events must be a history the rules allow, for every aggregate instance they mention.
 - Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case,
   a case for each rejection its command declares, an accepted case for each role the command lists and, when the
-  command is restricted, a case in which the issuer is refused.
+  command is restricted, a case in which the issuer is refused. The repeat of a command needs no case: the validator
+  [derives it](#when-a-command-is-sent-twice).
 
 ### Every transition and every policy outcome needs a case
 
@@ -709,6 +767,7 @@ lookahead closes that in both.
 | `case/policy-outcome-not-covered` | Every outcome of a policy is shown by an automation case. |
 | `case/issuer-identity` | A case gives the issuer's identity exactly when a rule that applies to the issuer reads it. |
 | `case/issuer-refusal-not-covered` | Every command that restricts who may issue it has a case in which the issuer is refused. |
+| `case/repeat-mismatch` | A command issued again after a case accepts it does what its 'repeat' declares. |
 | `case/issuer-role-not-covered` | Every role that may issue a command has a case in which that role issues it and it is accepted. |
 
 ## What is not checked
@@ -742,6 +801,16 @@ The validator proves what the table above says and no more.
 - **Automations are one kind of issuer.** A command permits every automation or none. The validator does not tell
   one policy from another, and does not ask that a command marked `automation: true` is issued by a policy or
   translation in the model.
+- **A repeat is shown on the cases, and `by: key` is not shown at all.** For `by: nature` and `by: refusal` the
+  validator runs the repeat straight after each accepted case. It does not run a repeat that arrives later, after
+  other commands have changed the state: a command that is safe by nature may then act again. For `by: key` it
+  checks only that the declaration is there. That the service records the command id, returns the first result,
+  stores no new event, treats the same id with other content as an error and records only accepted commands is code,
+  and no case runs it. The validator does not ask why a command that could be refused or is safe by nature says
+  `by: key`.
+- **Command ids are not in the model.** A case has no command id, so "the same id" is always taken to mean the same
+  command by the same issuer. How an id is made, for a person or for an automation, how long a record is kept, and
+  where, are outside the language.
 - **Who may read is not modelled.** A query and a read model declare no roles. No case runs a query, so a read
   permission would be declared and never checked; it is left out until queries are run.
 - **Names are checked by shape.** It knows past forms by their ending and a fixed word list. It cannot tell that a
@@ -750,8 +819,9 @@ The validator proves what the table above says and no more.
 - **One step at a time.** A policy is checked from event to command. Chains across aggregates, ordering between
   instances, timing and delivery are not modelled.
 - **One context.** A model cannot refer to another context.
-- **No runtime concerns.** The event envelope (`event_id`, `correlation_id` and the rest in `cqrs.md`), storage,
-  versions of stored events and idempotency are outside the language.
+- **No runtime concerns.** The event envelope (`event_id`, `correlation_id` and the rest in `cqrs.md`), storage
+  and versions of stored events are outside the language. Idempotency is inside it only as far as
+  [a command's `repeat`](#when-a-command-is-sent-twice) goes.
 - **Patterns** are matched by the validator's own matcher on the subset above. Another engine may differ on an edge
   case, such as what `\w` or `.` accepts.
 - **Numbers have no size limit.** Overflow in the language a service is written in is not modelled.

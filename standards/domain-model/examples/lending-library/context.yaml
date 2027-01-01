@@ -250,6 +250,7 @@ commands:
   LendCopy:
     aggregate: Loan
     issued_by: { roles: [librarian] }
+    repeat: { by: refusal, rejection: LoanAlreadyExists }
     fields:
       loan_id: { type: id }
       member_id: { type: id }
@@ -271,6 +272,7 @@ commands:
   RenewLoan:
     aggregate: Loan
     issued_by: { roles: [borrower, librarian] }
+    repeat: { by: key }                # a second renewal would be a real one, so the command id is recorded
     fields:
       loan_id: { type: id }
       renewal_id: { type: id }
@@ -302,6 +304,7 @@ commands:
   MarkLoanOverdue:
     aggregate: Loan
     issued_by: { automation: true }
+    repeat: { by: refusal, rejection: LoanStageForbidsThis }   # the nightly run may send it twice
     fields:
       loan_id: { type: id }
       as_of: { type: date }
@@ -319,6 +322,7 @@ commands:
       The fee is a charge for the copy's condition plus 0.25 for each day late.
     aggregate: Loan
     issued_by: { roles: [librarian], automation: true }
+    repeat: { by: refusal, rejection: LoanStageForbidsThis }
     fields:
       loan_id: { type: id }
       returned_on: { type: date }
@@ -351,6 +355,7 @@ commands:
   SettleFee:
     aggregate: Loan
     issued_by: { roles: [librarian] }
+    repeat: { by: refusal, rejection: LoanStageForbidsThis }
     fields:
       loan_id: { type: id }
       amount: { type: Fee }
@@ -368,6 +373,7 @@ commands:
   WriteOffLoan:
     aggregate: Loan
     issued_by: { roles: [librarian] }
+    repeat: { by: refusal, rejection: LoanStageForbidsThis }
     fields:
       loan_id: { type: id }
       written_off_on: { type: date }
@@ -379,6 +385,7 @@ commands:
   OpenMembership:
     aggregate: Membership
     issued_by: { anyone: true }
+    repeat: { by: refusal, rejection: MemberAlreadyExists }
     fields:
       member_id: { type: id }
       joined_on: { type: date }
@@ -390,6 +397,7 @@ commands:
   SuspendMembership:
     aggregate: Membership
     issued_by: { roles: [librarian], automation: true }
+    repeat: { by: refusal, rejection: MemberAlreadySuspended }
     fields:
       member_id: { type: id }
       suspended_on: { type: date }
@@ -405,6 +413,7 @@ commands:
   CatalogueEdition:
     aggregate: Edition
     issued_by: { roles: [librarian] }
+    repeat: { by: refusal, rejection: EditionAlreadyCatalogued }
     fields:
       edition_id: { type: id }
       isbn: { type: Isbn }
@@ -418,6 +427,7 @@ commands:
   ShelveEdition:
     aggregate: Edition
     issued_by: { roles: [librarian] }
+    repeat: { by: nature }             # shelving on the shelf it is on changes nothing
     fields:
       edition_id: { type: id }
       shelf: { type: text }
@@ -427,6 +437,7 @@ commands:
         rejection: ShelfNotNamed
     emits:
       - event: EditionShelved
+        when: { ne: [{ or_else: [{ ref: state.shelf }, { text: "" }] }, { ref: command.shelf }] }
         with:
           edition_id: { ref: command.edition_id }
           shelf: { ref: command.shelf }

@@ -557,6 +557,70 @@
         }
       ]
     },
+    "repeat": {
+      "description": "How a command handles a repeat: the same command sent again by the same issuer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "enum": [
+            "key",
+            "nature",
+            "refusal"
+          ]
+        },
+        "rejection": {
+          "$ref": "#/$defs/pascalName"
+        }
+      },
+      "required": [
+        "by"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "const": "refusal"
+              }
+            },
+            "required": [
+              "by"
+            ]
+          },
+          "then": {
+            "required": [
+              "rejection"
+            ]
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "enum": [
+                  "key",
+                  "nature"
+                ]
+              }
+            },
+            "required": [
+              "by"
+            ]
+          },
+          "then": {
+            "not": {
+              "type": "object",
+              "required": [
+                "rejection"
+              ]
+            }
+          }
+        }
+      ]
+    },
     "issuer": {
       "description": "Who issues the command of a case: someone in a role, an automation, or someone with no role.",
       "type": "object",
@@ -940,6 +1004,9 @@
         "issued_by": {
           "$ref": "#/$defs/issuedBy"
         },
+        "repeat": {
+          "$ref": "#/$defs/repeat"
+        },
         "fields": {
           "type": "object",
           "propertyNames": {
@@ -1017,6 +1084,7 @@
       "required": [
         "aggregate",
         "issued_by",
+        "repeat",
         "fields",
         "emits"
       ]

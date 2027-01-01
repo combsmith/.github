@@ -91,6 +91,7 @@ commands:
   StoreParcel:
     aggregate: Parcel
     issued_by: { roles: [courier] }
+    repeat: { by: refusal, rejection: ParcelAlreadyStored }
     fields:
       parcel_id: { type: id }
       compartment: { type: Compartment }
@@ -109,6 +110,7 @@ commands:
     description: Whoever has the code may collect. The code is the check, so anyone may issue this.
     aggregate: Parcel
     issued_by: { anyone: true }
+    repeat: { by: refusal, rejection: ParcelNoLongerStored }
     fields:
       parcel_id: { type: id }
       pickup_code: { type: PickupCode }
@@ -128,6 +130,7 @@ commands:
   ExpireParcel:
     aggregate: Parcel
     issued_by: { automation: true }
+    repeat: { by: refusal, rejection: ParcelNoLongerStored }
     fields:
       parcel_id: { type: id }
       as_of: { type: instant }

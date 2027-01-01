@@ -453,7 +453,34 @@ class CaseRunner:
             self.refused.add(name)
         if outcome.rejected is None and "role" in issuer:
             self.accepted.add((name, issuer["role"]))
+        before = len(self.report)
         self._compare_outcome(case, src, then, outcome, expected_events, expected_state)
+        if outcome.events and len(self.report) == before:
+            self._repeat(name, case, src, (data, outcome.state, bool(first.get("creates")), issuer))
+
+    def _repeat(self, name: str, case: dict, src: Src, again: tuple) -> None:
+        """Issue the accepted command of a case once more, on the state it left, and hold the result to 'repeat'.
+
+        A command recorded by key is not issued again: the record, not a rule, answers its repeat.
+        """
+        declared = self.model.section("commands")[name]["repeat"]
+        if declared["by"] == "key":
+            return
+        try:
+            outcome = self.engine.decide(name, *again)
+        except (Problem, EvalError) as stopped:
+            actual = "a step the rules do not allow (%s)" % stopped
+        else:
+            if declared["by"] == "nature" and not outcome.rejected and not outcome.events:
+                return
+            if declared["by"] == "refusal" and outcome.rejected == declared["rejection"]:
+                return
+            actual = ("the rejection %s" % outcome.rejected if outcome.rejected
+                      else "acceptance with %s" % (render(self._named(outcome.events, "event")) if outcome.events else "no event"))
+        expected = ("accepted with no event, by nature" if declared["by"] == "nature"
+                    else "refused with %s" % declared["rejection"])
+        self.report.add(src, "case/repeat-mismatch", "case '%s': %s declares that a repeat is %s, but issued again after this case "
+                        "the rules give %s" % (case["name"], name, expected, actual))
 
     def _issuer(self, command: str, case: dict, src: Src) -> Optional[dict]:
         """The issuer of a case, with its identity decoded. None means a problem was reported."""

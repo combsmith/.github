@@ -34,6 +34,8 @@ description only; and the schema must be generic, with a sample domain to prove 
    `description` changes a result.
 8. **Every command says who may issue it.** A context declares roles; a command names the roles that may issue it,
    or an automation, or anyone. Leaving it out is an error. Detail under "Decided by the Maintainer on 2027-01-01".
+9. **Every command says how it handles a repeat.** `repeat` is by key, by nature or by refusal. The validator derives
+   the repeat from each accepted case and runs it. Detail under "Decided by the Maintainer on 2027-01-01".
 
 Limits: the validator does not prove that invariants hold in every reachable state, or that guards never overlap. The
 reference lists what is not checked.
@@ -93,7 +95,7 @@ requires us to avoid.
 
 ## Consequences
 
-- We own a language: about 2,800 lines of Python, a schema and 85 rules, each with a valid and an invalid fixture.
+- We own a language: about 2,800 lines of Python, a schema and 86 rules, each with a valid and an invalid fixture.
 - A model needs more cases than before: one for each transition, each policy outcome, each restricted command and
   each role a command lists. Both samples already had an accepted case for every listed role.
   Writing them for the sample found two transitions that no case had shown.
@@ -161,6 +163,34 @@ Later the same day the Maintainer decided the first open question below:
 
 This adds one rule and no field.
 
+The Maintainer also decided that every command declares how it handles a repeat, and that a case shows it. The model
+of a repeat is the one in the event-driven services standard: the same command id, sent again by the same issuer,
+handled in exactly one of three ways.
+
+- **The field is `repeat`, with `by`.** `{ by: key }`: the command id is recorded and a repeat returns the first
+  result. `{ by: nature }`: the state already shows the result, so the repeat is accepted and emits nothing.
+  `{ by: refusal, rejection: Name }`: the state refuses the repeat with that rejection. It is required and has no
+  default, like `issued_by`.
+- **The repeat is derived, not written.** After each accepted case that emits an event, the validator issues the
+  same command again by the same issuer on the state the case left, and compares the outcome with the declaration
+  (`case/repeat-mismatch`). A written repeat case would restate an accepted case and the declaration, and could be
+  left out or written for the easy case only. Derived, every accepted case is repeated and cases stay as short as
+  they were.
+- **A wrong declaration fails.** A command declared safe by nature that emits again, or that is refused, fails. So
+  does a refusal that names a rejection other than the one the rules give.
+- **By key is declared and not shown.** Recording the id and returning the first result happen in code. The
+  validator runs nothing for such a command, and the reference says so under "What is not checked". It would be
+  dishonest to run a repeat against a record the model does not have.
+- **No command id in the model.** A case has one command and one issuer, which is all "the same id by the same
+  issuer" needs. That the same id with other content is an error, that only accepted commands are recorded, and how
+  an automation's command gets its id (from the triggering event's id and the automation's name) are rules for the
+  service. A policy issues at most one command for an event, so the language needs nothing more for that id.
+- **Left out:** storage, the form of a key, how long a record is kept, and transport.
+
+This adds one rule and makes one field required: `repeat` on a command. In the full sample one command is safe by
+nature, one is recorded by key and eight refuse a repeat; its `ShelveEdition` gained a condition and a case to be
+safe by nature. The three commands of the second sample refuse a repeat.
+
 ## Open for the Maintainer
 
 - The name. "Domain model language" covers more than the event model; the services standard calls it the event model
@@ -175,5 +205,9 @@ This adds one rule and no field.
 - Whether a command marked `automation: true` should need a policy or translation in the model, or an accepted case
   issued by an automation, as each listed role now does. It needs neither now, because a scheduled run outside the
   model is also an automation.
+- Whether a repeat should also be run later than straight after the accepted case, for example after every other
+  command a case shows. It is not now, so a command safe by nature is shown safe only while the state stands still.
+- Whether a command that the rules already make safe should be allowed to say `by: key`. It is allowed now, since
+  recording the id is never wrong, only more than is needed.
 - Whether a case should also be required where a policy reads a row that does not exist. It is not required now,
   because in some models no possible history gives that outcome.

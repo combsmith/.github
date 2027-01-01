@@ -61,6 +61,8 @@ def _describe(error):
         message = _exactly_one(error)
         if message:
             return "schema/value", (), message
+    if keyword == "not" and len(error.validator_value.get("required", [])) == 1:
+        return "schema/value", (), "this field cannot be used here: " + error.validator_value["required"][0]
     if keyword == "not" and "required" in error.validator_value:
         return "schema/value", (), "these fields cannot be used together: " + ", ".join(error.validator_value["required"])
     if keyword in ("minProperties", "maxProperties") and error.schema.get("$comment") == "expression":

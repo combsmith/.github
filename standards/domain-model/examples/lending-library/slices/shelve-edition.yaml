@@ -18,6 +18,17 @@ cases:
         - event: EditionShelved
           with: { edition_id: edition-1, shelf: "oversize 1" }
       state: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths", shelf: "oversize 1" }
+  - name: an-edition-already-on-the-shelf-stays-there
+    description: The command is accepted and emits nothing. This is what makes a repeat safe by nature.
+    given:
+      - event: EditionCatalogued
+        with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+      - event: EditionShelved
+        with: { edition_id: edition-1, shelf: "oversize 1" }
+    issuer: { role: librarian }
+    when: { edition_id: edition-1, shelf: "oversize 1" }
+    then:
+      events: []
   - name: an-edition-that-was-never-catalogued-is-not-shelved
     issuer: { role: librarian }
     when: { edition_id: edition-9, shelf: "oversize 1" }
