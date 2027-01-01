@@ -2,6 +2,11 @@ language: "1.0"
 context: help-desk
 description: A small model used by the validator's tests.
 
+roles:
+  agent:
+    description: Works at the desk.
+  caller: {}
+
 enums:
   Phase:
     values: [open, shut]
@@ -59,6 +64,7 @@ aggregates:
       absent: TicketMissing
       present: TicketExists
       transition: TicketIsShut
+      forbidden: TicketOffLimits
 
 events:
   TicketOpened:
@@ -93,6 +99,7 @@ events:
 commands:
   OpenTicket:
     aggregate: Ticket
+    issued_by: { anyone: true }
     fields:
       ticket_id: { type: id }
       label: { type: Label }
@@ -107,6 +114,7 @@ commands:
           urgency: { ref: command.urgency }
   AddNote:
     aggregate: Ticket
+    issued_by: { roles: [agent, caller], automation: true }
     fields:
       ticket_id: { type: id }
       added_on: { type: date }
@@ -115,6 +123,10 @@ commands:
       - name: the-note-has-text
         rule: { gt: [{ length: { ref: command.note.body } }, { int: 0 }] }
         rejection: NoteIsEmpty
+      - name: a-caller-signs-their-own-note
+        for: [caller]
+        rule: { eq: [{ ref: issuer.id }, { ref: command.note.note_id }] }
+        rejection: NoteSignedForAnother
     emits:
       - event: NoteAdded
         with:
@@ -123,6 +135,7 @@ commands:
           note: { ref: command.note }
   CloseTicket:
     aggregate: Ticket
+    issued_by: { roles: [agent], automation: true }
     fields:
       ticket_id: { type: id }
       closed_on: { type: date }
@@ -194,6 +207,7 @@ slices:
     command: OpenTicket
     cases:
       - name: a-ticket-is-opened
+        issuer: { anyone: true }
         when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
         then:
           events:
@@ -207,6 +221,7 @@ slices:
         given:
           - event: TicketOpened
             with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        issuer: { role: agent }
         when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }
         then:
           events:
@@ -216,17 +231,37 @@ slices:
         given:
           - event: TicketOpened
             with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        issuer: { role: agent }
         when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "" } }
         then:
           rejected: NoteIsEmpty
+      - name: a-caller-signs-for-another
+        given:
+          - event: TicketOpened
+            with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        issuer: { role: caller, id: c-1 }
+        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: c-2, body: "tray two" } }
+        then:
+          rejected: NoteSignedForAnother
+      - name: a-stranger-adds-no-note
+        issuer: { anyone: true }
+        when: { ticket_id: t-7, added_on: "2026-02-07", note: { note_id: n-7, body: "hello" } }
+        then:
+          rejected: TicketOffLimits
   close-ticket:
     type: state-change
     command: CloseTicket
     cases:
+      - name: a-caller-closes-nothing
+        issuer: { role: caller }
+        when: { ticket_id: t-9, closed_on: "2026-02-09" }
+        then:
+          rejected: TicketOffLimits
       - name: a-ticket-is-closed
         given:
           - event: TicketOpened
             with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }
+        issuer: { role: agent }
         when: { ticket_id: t-1, closed_on: "2026-02-04" }
         then:
           events:

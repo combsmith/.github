@@ -47,3 +47,19 @@ def test_the_record_names_the_licence_of_each_source_it_draws_on():
     assert len(rows) >= 10
     for row in rows:
         assert re.search(r"Apache-2\.0|MIT|W3C|OMG", row.split("|")[-2]), row
+
+
+def test_the_reference_says_who_may_issue_a_command_and_what_it_leaves_out():
+    assert "## Who may issue a command" in REFERENCE
+    limits = REFERENCE.split("## What is not checked")[1]
+    assert "Who may read is not modelled" in limits
+    assert "No authentication" in limits
+
+
+def test_the_reference_says_that_every_event_lists_its_changes():
+    events = REFERENCE.split("## Events and commands")[1].split("## Read models")[0]
+    assert "`changes` is required on every event" in events
+
+
+def test_the_record_dates_the_decision_on_issuers():
+    assert "## Decided by the Maintainer on 2027-01-01" in RECORD

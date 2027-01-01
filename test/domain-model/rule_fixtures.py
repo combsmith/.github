@@ -76,6 +76,7 @@ commands:
 """),
     ("\nread_models:\n", """  CreateQueue:
     aggregate: Queue
+    issued_by: { anyone: true }
     fields:
       queue_id: { type: id }
     emits:
@@ -92,6 +93,7 @@ read_models:
     command: CreateQueue
     cases:
       - name: a-queue-is-created
+        issuer: { anyone: true }
         when: { queue_id: q-1 }
         then:
           events:
@@ -159,6 +161,7 @@ rule("aggregate/identity-missing", [
     ("      - event: NoteAdded\n        with:\n          ticket_id: { ref: command.ticket_id }", "      - event: NoteAdded\n        with:\n          ticket: { ref: command.ticket_id }"),
     ("      ticket_id: { ref: event.ticket_id }\n      closed_on: { ref: event.added_on }", "      ticket_id: { ref: event.ticket }\n      closed_on: { ref: event.added_on }")])
 rule("aggregate/transition-refusal", [("      transition: TicketIsShut\n", "")])
+rule("aggregate/forbidden-refusal", EXTRA + [("      transition: QueueIsFixed\n", "      transition: QueueIsFixed\n      forbidden: QueueOffLimits\n")], valid=EXTRA)
 rule("aggregate/no-creating-event", [("    creates: true\n", "")])
 rule("machine/field", [("field: phase", "field: label")])
 rule("machine/unreachable-state", [("values: [open, shut]", "values: [open, shut, parked]")])
@@ -183,6 +186,8 @@ rule("event/change-target", [(APPEND, APPEND + "      - { clear: label }\n")], v
 rule("command/creation-order", [("      - event: TicketOpened\n        with:\n          ticket_id: { ref: command.ticket_id }", "      - event: TicketOpened\n        when: { bool: true }\n        with:\n          ticket_id: { ref: command.ticket_id }")])
 rule("command/foreign-event", EXTRA + [("          closed_on: { ref: command.closed_on }\n", "          closed_on: { ref: command.closed_on }\n      - event: QueueCreated\n        with:\n          queue_id: { ref: command.ticket_id }\n")], valid=EXTRA)
 rule("command/event-identity", [("          ticket_id: { ref: command.ticket_id }\n          added_on: { ref: command.added_on }", "          ticket_id: { ref: command.note.note_id }\n          added_on: { ref: command.added_on }")])
+rule("command/precondition-role", [("issued_by: { roles: [agent, caller], automation: true }", "issued_by: { roles: [agent], automation: true }")])
+rule("command/automation-not-permitted", [("issued_by: { roles: [agent], automation: true }", "issued_by: { roles: [agent] }")])
 rule("source/missing-field", [("      closed_on: { ref: event.added_on }\n", "")])
 rule("source/unknown-field", [("      closed_on: { ref: event.added_on }\n", "      closed_on: { ref: event.added_on }\n      colour: { text: \"red\" }\n")])
 rule("source/unsourced-field", [("      closed_on: { type: date, optional: true }\n", "      closed_on: { type: date, optional: true }\n      owner: { type: text, optional: true }\n")])
@@ -197,7 +202,8 @@ rule("slice/rejection-not-covered", "CUT:refused")
 rule("case/duplicate-name", [("      - name: an-empty-note-is-refused", "      - name: a-note-is-added")])
 rule("case/data", [('when: { ticket_id: t-1, closed_on: "2026-02-04" }', 'when: { ticket_id: t-1, closed_on: "2026-02-31" }')])
 rule("case/unknown-rejection", [("rejected: NoteIsEmpty", "rejected: TicketGone")])
-rule("case/foreign-event", EXTRA + [(OPEN_GIVEN + '        when: { ticket_id: t-1, closed_on', OPEN_GIVEN + "          - event: QueueCreated\n            with: { queue_id: q-1 }\n" + '        when: { ticket_id: t-1, closed_on')], valid=EXTRA)
+AGENT = "        issuer: { role: agent }\n"
+rule("case/foreign-event", EXTRA + [(OPEN_GIVEN + AGENT + '        when: { ticket_id: t-1, closed_on', OPEN_GIVEN + "          - event: QueueCreated\n            with: { queue_id: q-1 }\n" + AGENT + '        when: { ticket_id: t-1, closed_on')], valid=EXTRA)
 TC_GIVEN = '          - event: TicketClosed\n            with: { ticket_id: t-1, closed_on: "2026-02-04" }\n'
 rule("case/given-not-possible", [(TC_GIVEN, TC_GIVEN + TC_GIVEN)])
 BY_PRICE = GUARDED('{ lt: [{ ref: state.price }, { decimal: "100.00" }] }', '{ gte: [{ ref: state.price }, { decimal: "100.00" }] }')
@@ -208,6 +214,7 @@ DEAR_CASE = (CLOSE_END, """            closed_on: "2026-02-04"
         given:
           - event: TicketOpened
             with: { ticket_id: t-2, label: "new desk", price: "150.00", urgency: low }
+        issuer: { role: agent }
         when: { ticket_id: t-2, closed_on: "2026-02-05" }
         then:
           events:
@@ -220,6 +227,8 @@ rule("case/ambiguous-transition",
      valid=[BY_PRICE, DEAR_CASE])
 rule("case/transition-not-covered", [BY_PRICE], valid=[BY_PRICE, DEAR_CASE])
 rule("case/policy-outcome-not-covered", "CUT:nothing")
+rule("case/issuer-identity", [("issuer: { role: caller, id: c-1 }", "issuer: { role: caller }")])
+rule("case/issuer-refusal-not-covered", "CUT:forbidden")
 rule("case/invariant-violated", [('        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '        when: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }'),
                                  ('              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }', '              with: { ticket_id: t-1, label: "printer jam", price: "600.00", urgency: low }')])
 PROJ = "      - event: TicketClosed\n        action: update\n"
@@ -243,7 +252,9 @@ def build(name, edits, invalid=False):
     if edits == "CUT:nothing":
         return cut(BASE, "      - name: any-other-note-closes-nothing\n", "  file-mail-as-note:\n")
     if edits == "CUT:refused":
-        return cut(BASE, "      - name: an-empty-note-is-refused\n", "  close-ticket:\n")
+        return cut(BASE, "      - name: an-empty-note-is-refused\n", "      - name: a-caller-signs-for-another\n")
+    if edits == "CUT:forbidden":
+        return cut(BASE, "      - name: a-caller-closes-nothing\n", "      - name: a-ticket-is-closed\n")
     text = edit(BASE, edits)
     if name == "yaml/multiple-documents" and invalid:
         text += "---\n" + TINY % "second-desk"
