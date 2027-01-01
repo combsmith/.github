@@ -140,11 +140,9 @@ def find_models(path: str) -> List[str]:
 
 def run_validator(target: str) -> Tuple[int, str, str]:
     """Validate one model in a process of its own; return its exit code, output and error output."""
-    # A target that starts with "-" gets "./" so it can never be read as an option, even apart from the "--".
-    safe_target = os.path.join(".", target) if target.startswith("-") else target
-    command = [sys.executable, "-I", _VALIDATOR, "--format", "json", "--", safe_target]
+    command = [sys.executable, "-I", _VALIDATOR, "--format", "json", "--", target]
     try:
-        done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="backslashreplace",  # NOSONAR: fixed argv, target after "--" and never starts with "-"
+        done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="backslashreplace",
                               timeout=_TIMEOUT_SECONDS, check=False)
     except subprocess.TimeoutExpired:
         return EXIT_FAULT, "", "stopped after %d seconds" % _TIMEOUT_SECONDS
