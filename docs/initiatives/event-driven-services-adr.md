@@ -26,8 +26,11 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
    not need a new database.
 3. **Portable core.** Domain code sees Postgres-backed ports and a publisher port. Cloud services are adapters.
 4. **Models live in git, in a language of our own.** It is a declarative DSL in YAML with a JSON Schema and a validator. It
-   says what the service does, never how. Rules are formal and checked by script, never prose, and no domain is built in. The standard lists what it must do; the schema is a later change.
+   says what the service does, never how. Rules are formal and checked by script, never prose, and no
+   domain is built in. The standard lists what it must do; the schema is a later change.
 5. **Business rules shared by several slices stay in the aggregate.** Slices do not copy them.
+6. **Every event-sourced context uses mutation testing or formal verification** on its domain logic. Mutation testing is
+   the default; tools such as TLA+, Quint, Alloy, Lean and Kani are the advanced option.
 
 ## Consequences
 
@@ -35,6 +38,7 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 - Repos that hold no service are out of scope. software-factory keeps its own rule that state is derived and never stored.
 - broodly and markets were designed before this. Their architectures need a revision before their backends are built:
   broodly names Google Cloud as its sole host, and markets publishes after its write with no outbox.
+- Mutation runs cost CI time and formal methods cost skill. Both are limited to domain logic to keep that cost down.
 - We own a language: its schema, validator, versions and documentation need upkeep. The pilot tests whether it earns that.
 - We do not copy the [Eventmodelers build kits](https://github.com/Nebulit-GmbH/Eventmodelers-Build-Kits). Their licence
   is CC BY-NC 4.0, which is non-commercial.
@@ -45,6 +49,7 @@ Maintainer chose the full bundle for complex work, on experience with it in comp
 The proposed pilot is vendor check-in and checkout in markets. The Maintainer confirms it before it starts.
 
 - **Passes if** each story maps to one slice, the slice's given/when/then cases are its acceptance tests, killing the
-  service between write and publish loses no event, and every projection rebuilds from the stored events.
+  service between write and publish loses no event, every projection rebuilds from the stored events,
+  and no unexplained mutant survives in the domain logic.
 - **Fails if** a slice needs edits to another slice to ship, or planning takes longer without fewer review rounds. A
   failure reopens this record.

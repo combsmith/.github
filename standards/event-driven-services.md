@@ -152,6 +152,58 @@ The reference is one append-only Postgres table for each context, behind an even
   key to erase it. Choose before the first event is stored.
 - **Snapshots:** add them only after measuring a slow load.
 
+## Test: prove the rules are checked
+
+Stored events cannot be corrected later, so a wrong rule leaves wrong facts for good. Passing tests and line coverage do not
+show that a test would notice a broken rule.
+
+**Every event-sourced context MUST use mutation testing or formal verification on its domain logic,** before it stores its
+first production event. This is on top of the [CQRS tests](../docs/agents/cqrs.md#testing-cqrs) and the model's cases.
+
+Domain logic here means: command decisions, invariants, guards and state transitions, applying events to state, converting
+old event shapes, and projections.
+
+### Mutation testing: the default
+
+A tool makes small breaks in the code and checks that a test fails for each one.
+
+- Every mutant in domain logic MUST be killed, or recorded as equivalent with a reason a reviewer accepts. A percentage
+  score is not enough, because it hides which rule is untested.
+- A timeout, a crash of the tool or a flaky test does not count as a kill.
+- Run it on changed domain logic in each pull request, and on all of it on a schedule. The pull request run MUST be able to
+  fail the check; `continue-on-error` does not meet this rule.
+- Start with Stryker (TypeScript), mutmut (Python), Gremlins (Go) or cargo-mutants (Rust).
+
+### Formal verification: the advanced option
+
+A tool checks a stated property over every case within its bounds, or proves it outright. Use it where the risk is in the
+order of things: concurrent commands, retries, duplicate or late events, processes across aggregates, and money or safety
+rules.
+
+| Tool | What it checks | Good for |
+|---|---|---|
+| TLA+, Quint | A model of the design, over its reachable states | Concurrency, ordering, retries, progress |
+| Alloy | A model of the design, within a chosen size | Structure and relationships, finding counterexamples |
+| Lean | A proof, checked by machine | Rules that must hold for every input, when the effort is justified |
+| Kani | The Rust code itself, within bounds | Rust domain logic |
+
+- State the properties: at least every invariant in the event model, and that no forbidden state is reachable.
+- Record the bounds and assumptions. A bounded check is not a proof beyond its bounds.
+- Keep the specification in git beside the event model, and run it in CI when either one changes.
+- **A verified design does not verify the code.** When the tool checks a model and not the code, tests MUST also replay the
+  model's traces or cases against the real domain logic. Where that link is missing, use mutation testing as well.
+
+### Which to choose
+
+| The context has | Use |
+|---|---|
+| Rules within one aggregate | Mutation testing |
+| Concurrent or multi-step processes across aggregates | Mutation testing, and consider TLA+ or Quint for the process |
+| Rules where one failure is unacceptable, such as money or safety | Both |
+
+Record the choice in the architecture document. The event model validator does not replace either one: it checks the model
+against its own cases, not the code and not every reachable state.
+
 ## Third-party assets
 
 - Do not copy the Eventmodelers build kits or skills. Their licence, CC BY-NC 4.0, is non-commercial.

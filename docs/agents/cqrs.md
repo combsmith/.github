@@ -107,6 +107,8 @@ This prevents dual-write problems.
 
 ## Testing CQRS
 
+- **Event-sourced contexts** also need mutation testing or formal verification:
+  see [Event-Driven Services](../../standards/event-driven-services.md#test-prove-the-rules-are-checked).
 - **Commands:** Test handlers in isolation with in-memory repositories. Verify correct events are produced, state changes are persisted, and invariants are enforced. Include idempotency tests.
 - **Queries:** Test against a pre-populated read store. Seed known data, assert query results.
 - **Event handlers:** Feed events and assert side effects. Test idempotency (same event twice = same result). Test ordering if handler depends on sequence.
