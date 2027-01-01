@@ -70,13 +70,15 @@ accepts commands or consumes events, simple or complex. It makes the rule in
 | Way | What a repeat does | Use when |
 |---|---|---|
 | By key | Returns the first result; stores no new event | The command adds something each time, such as renewing a loan |
-| By nature | Is accepted and changes nothing | The state already shows the result, such as setting a value |
+| By nature | Is accepted and changes nothing | The state already shows the result for good, such as closing an account |
 | Refused | Returns a named rejection | The caller must learn that it was already done |
 
 - **By key:** record the command id and its result in the same transaction as the state change, under a unique constraint. Of
   two copies that arrive together, one wins and the other returns the recorded result.
 - A recorded id belongs to one issuer and one command. The same id from another issuer, or with different content, is an
   error and never returns the recorded result.
+- **By nature and refused** are safe only if no later command can make the repeat act again. A late repeat of "move to shelf A"
+  undoes a newer "move to shelf B", and a late repeat of "suspend" suspends a member who has since been reinstated. Use by key there.
 - Record accepted commands only, so that a rejected one can be tried again.
 - Keep recorded ids for longer than any caller may retry, offline devices included. Write that period in the architecture
   document.
@@ -92,9 +94,9 @@ accepts commands or consumes events, simple or complex. It makes the rule in
 
 ### Tests for repeats
 
-Send each command twice in a row and twice at once, deliver each event twice, and stop the service between the change and the
-reply. None of these may add a second event or change, or a second outside effect unless the architecture document says it
-can happen.
+Send each command twice in a row, twice at once, and again after later commands have changed the state. Deliver each event
+twice, and stop the service between the change and the reply. None of these may add a second event or change, or a second
+outside effect unless the architecture document says it can happen.
 
 ## Design: the event model
 
