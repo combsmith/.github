@@ -313,6 +313,27 @@ _edit_state() {
   [ -z "$(_merge_calls)" ]
 }
 
+@test "rebase: a hold that arrives while the gate runs still stops the merge" {
+  local edit
+  for edit in '.labels.nodes += [{name:"needs-human-review"}]' '.reviewDecision = "CHANGES_REQUESTED"' 'del(.labels)'; do
+    _seed_update 1.2.3 1.2.4
+    jq -c ".data.repository.pullRequest |= (${edit})" "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/held.json"
+    # The hold lands right after the gate reads the commits.
+    [ -e "${TT_BIN}/gh-inner" ] || mv "${TT_BIN}/gh" "${TT_BIN}/gh-inner"
+    cat > "${TT_BIN}/gh" <<WRAP
+#!/usr/bin/env bash
+"${TT_BIN}/gh-inner" "\$@"; rc=\$?
+case "\$*" in *"pulls/5/commits"*) cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json" ;; esac
+exit \$rc
+WRAP
+    chmod +x "${TT_BIN}/gh"
+    _run_merge_step
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping"* ]] || { echo "$edit: $output"; return 1; }
+    [ -z "$(_merge_calls)" ] || { echo "merged: $edit"; return 1; }
+  done
+}
+
 @test "rebase: the state query reads the review decision, the reviews and the labels" {
   _seed_update 1.2.3 1.2.4
   _run_merge_step

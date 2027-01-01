@@ -33,7 +33,7 @@ failure fails closed.
 
 | Function | Does |
 |----------|------|
-| `dependabot_merge_gate REPO PR APP_LOGIN` | Auto-merge requested (by anyone) + hold gate + `MERGEABLE` + checks gate + provenance gate + update gate, all bound to one head SHA. Sets `DEPENDABOT_GATE_SHA` / `DEPENDABOT_GATE_REASON`. Used by the merger before every direct merge and every enqueue. |
+| `dependabot_merge_gate REPO PR APP_LOGIN` | Auto-merge requested (by anyone) + `MERGEABLE` + checks gate + provenance gate + update gate, all bound to one head SHA, then the hold gate on a fresh read. Sets `DEPENDABOT_GATE_SHA` / `DEPENDABOT_GATE_REASON`. Used by the merger before every direct merge and every enqueue. |
 | `dependabot_fetch_queue_state REPO PR` | Prints `QUEUE QUEUED NODE_ID` from GraphQL: `isMergeQueueEnabled` (ruleset or classic protection), whether the PR has a `mergeQueueEntry`, and its node id. Returns `1` when unreadable or malformed. |
 | `dependabot_enqueue_pr NODE_ID SHA` | `enqueuePullRequest` with `expectedHeadOid=SHA`, so GitHub refuses it if the head moved after the gate ran. Succeeds only when the answer carries a queue entry. The queue builds the squash commit from the repository's squash settings and ignores a body given at merge time (trial T4, merge-queue ADR §6.2), so the fixed body (#1572) does not apply there: see the standing rule in `standards/dependabot-policy.md`. |
 | `dependabot_provenance_check REPO PR APP_LOGIN [SHA]` | Provenance gate on the live PR. Returns `0` pass, `1` block (sets `DEPENDABOT_GATE_STALE=true` when the head moved past `SHA`), `2` state unreadable. Reads the head again after the commit list and returns `2` if it moved in between. |
