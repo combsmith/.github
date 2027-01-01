@@ -66,10 +66,21 @@
   effective strict reads `false`. The repo rulesets are created by
   `apply-rulesets.sh --repo combsmith/<repo> merge-queue` after the dry run; the
   rollback is in §8. T3 still gates the rest of the fleet.
+- **Update 2027-01-01 (Maintainer decision: `merge-queue-rule-missing` is an error):**
+  with `include` past ring 0, the audit's `merge-queue-rule-missing` is raised from
+  warning to error, as §7 planned. It fires only on a repo `merge-queue.json`'s
+  `include` names that has no live `merge_queue` rule on its default branch; a repo
+  `include` does not name gets no finding. On 2027-01-01 all four listed repos carry
+  the rule (`.github-private` 30659310, `.github` 30858381, `TalkTerm` 31043164,
+  `bmad-bgreat-suite` 31043165), so it reports nothing today. It is a finding of the
+  weekly audit (`compliance-audit-and-improvement.yml`): it counts as an error in the
+  report and opens or updates a `Compliance: merge-queue-rule-missing` issue labelled
+  `dev-lead:hands-off` (category `rulesets`). It does not fail the job or block a PR.
+  Code change: `scripts/compliance-audit.sh` and its tests.
 - **Issue:** [combsmith/.github-private#2998](https://github.com/combsmith/.github-private/issues/2998),
   root cause in [issuecomment-8112158861](https://github.com/combsmith/.github-private/issues/2998#issuecomment-8112158861)
 - **Scope of this record:** documentation only (the original record; the 2026-12-27
-  update above also changes code). **No** ruleset JSON, workflow or script
+  update and the 2027-01-01 `merge-queue-rule-missing` update above also change code). **No** ruleset JSON, workflow or script
   is changed here. The standards amended alongside it (§10) describe the target state
   and say that it takes effect at the strict flip (§6, step 4).
 
@@ -536,7 +547,7 @@ So the queue is delivered one repo at a time:
 
 | Finding | Severity | When |
 |---|---|---|
-| `merge-queue-rule-missing` | warning | A repo `merge-queue` targets has no live `merge_queue` rule. Raise to error once `include` widens past ring 0 (step 3): with per-repo delivery (§5) a missed apply is the likeliest fault. The error then also shows between a widening PR merging and that repo's apply |
+| `merge-queue-rule-missing` | error (warning until 2027-01-01) | A repo `merge-queue` targets has no live `merge_queue` rule. Raised to error once `include` widened past ring 0 (step 3, see the 2027-01-01 update): with per-repo delivery (§5) a missed apply is the likeliest fault. The error also shows between a widening PR merging and that repo's apply. A repo `include` does not name gets nothing |
 | `merge-queue-parameter-drift` | error | A live parameter differs from `merge-queue.json` (one finding per parameter) |
 | `strict-off-without-merge-queue` | **error** | strict is off on a default branch with no queue |
 | `strict-enabled-with-merge-queue` | warning | strict is still on where the queue is live (expected only between steps 2 and 4 of §6.1; consider error in the flip PR) |
