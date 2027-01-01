@@ -111,7 +111,7 @@ invariants:
 |---|---|---|
 | Syntax | The plain YAML rules above, checked while loading, before a parser can drop a duplicate key or expand an alias | Strict YAML loader in the validator script |
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
-| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case; every command states who may issue it, and a case shows others refused | Validator script |
+| Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case; every command states who may issue it, and where that leaves someone out, a case shows them refused | Validator script |
 
 - The schema and the validator live together in this repo and are released together with
   [standards versioning](standards-versioning.md). Other repos use them and do not keep edited copies.
@@ -210,7 +210,8 @@ that move money or can hurt someone.
 | Concurrent or multi-step processes across aggregates | Mutation testing, and consider TLA+ or Quint for the process |
 | A service that itself moves or holds money, or whose failure could hurt someone | Both, required |
 
-Showing a price or recording an amount is not moving money: mutation testing is enough there.
+Showing a price or recording a sum of money is not moving money: mutation testing is enough there, unless the service's
+failure could hurt someone.
 
 Record the choice in the architecture document. The event model validator does not replace either one: it checks the model
 against its own cases, not the code and not every reachable state.

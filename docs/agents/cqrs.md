@@ -55,6 +55,7 @@ Strategies: idempotency key from client, natural idempotency ("set X" not "appen
 
 - **Structural/syntactic validation** on the command object before it reaches the handler (required fields, format, lengths). This can be middleware.
 - **Domain/business validation** inside the aggregate/entity (e.g., "user has sufficient balance"). MUST NOT be in the handler or middleware.
+  The exception above for a rule only one slice needs applies here too.
 - Return validation errors as typed, structured responses — not exceptions for flow control.
 
 ## Query Patterns
