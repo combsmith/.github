@@ -102,6 +102,8 @@ def test_a_part_that_was_worked_out_in_one_branch_only_is_not_the_same_as_one_al
     choice = {"if": {"cond": FLAG, "then": late, "else": {"bool": True}}}
     assert compare({"and": [choice, lt(X, TWO)]}, {"or": [late, lt(X, TWO)]}) == UNCLEAR
     assert compare({"and": [choice, lt(X, TWO)]}, choice) == LOOSER
+    spare = lt({"or_else": [{"ref": "a.maybe_day"}, {"add_days": [{"ref": "a.day"}, ONE]}]}, {"date": "9999-12-31"})
+    assert compare(spare, {"or": [spare, late]}) == UNCLEAR and compare(spare, {"or": [spare, FLAG]}) == LOOSER
 
 
 def test_two_rules_exclude_each_other_only_with_a_proof():
