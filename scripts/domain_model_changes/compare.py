@@ -440,7 +440,8 @@ class Comparison:
         for field, (index, (_, kind, rule)) in after.items():
             message = "what %s does to '%s'" % (name, field)
             if field not in old_state:
-                self._here(here + (index,), "event/effect-added", "%s sets '%s', which is new" % (name, field))
+                fits = self._fits(rule, new_state[field], {"event": new["fields"], "state": new_state}) if kind in ("set", "append") else not looser.may_fail(rule)
+                self._here(here + (index,), "event/effect-added" if fits else "field/value-may-not-fit", "%s sets '%s', which is new" % (name, field))
             elif field not in before or before[field][1][1] != kind:
                 self._here(here + (index,), "event/effect-changed", "%s changed" % message)
             else:
@@ -448,6 +449,23 @@ class Comparison:
         for field, (index, _) in before.items():
             if field not in after and field in new_state:
                 self._gone(here + (index,), "event/effect-changed", "%s no longer changes '%s'" % (name, field))
+
+    def _fits(self, rule: dict, target: dict, scope: Dict[str, dict]) -> bool:
+        """Whether a new field can hold every value its rule gives: its type has no limits, or the value has that type already."""
+        if looser.may_fail(rule):
+            return False
+        model, name = self.new, target["type"]
+        if name not in model.section("values") and name not in model.section("entities"):
+            return True
+        if "ref" not in rule or (name in model.section("entities") and target.get("list")):  # entities in a list need their own identity
+            return False
+        root, *steps = rule["ref"].split(".")
+        fields, source = scope.get(root, {}), {}
+        for step in steps:
+            source = fields.get(step, {})
+            fields = next((model.section(section)[source["type"]].get("fields", {}) for section in ("values", "entities")
+                           if source.get("type") in model.section(section)), {})
+        return source.get("type") == name
 
     # Commands.
     def _permitted(self, command: dict) -> Set[str]:
@@ -497,13 +515,16 @@ class Comparison:
                 self._here(path, "command/precondition-issuer-removed", "%s no longer holds for %s" % (shown, ", ".join(sorted(less))))
             if a.get("for") != b.get("for") and not more and not less:
                 self._here(path, "rule/rewritten", "%s names its roles differently and holds for the same issuers" % shown)
-        for place, (old_index, new_index) in enumerate(common):
-            if any(later[0] < old_index and after[later[1]]["rejection"] != after[new_index]["rejection"] for later in common[place + 1:]):
-                self._here(here, "command/precondition-order-changed", "%s checks its preconditions in another order" % name)
-                return
+        swapped = [(one, other) for one, other in itertools.combinations(common, 2) if other[0] < one[0]]
+        if any(before[one[0]]["rejection"] != before[other[0]]["rejection"] or after[one[1]]["rejection"] != after[other[1]]["rejection"]
+               or any(looser.may_fail(rule["rule"]) for rule in (before[one[0]], before[other[0]], after[one[1]], after[other[1]])) for one, other in swapped):
+            self._here(here, "command/precondition-order-changed", "%s checks its preconditions in another order" % name)
+        elif swapped:
+            self._here(here, "order/changed", "%s checks its preconditions in another order, with the same outcome" % name)
 
     def _emits(self, name: str, old: dict, new: dict) -> None:
         here = ("commands", name, "emits")
+        scope = {"command": new["fields"], "state": self.new.section("aggregates")[new["aggregate"]]["state"]}
         before, after = (_numbered(decl["emits"], lambda emit: emit["event"]) for decl in (old, new))
         for key, index in before.items():
             if key not in after:
@@ -516,16 +537,17 @@ class Comparison:
             common.append(before[key])
             a, b = old["emits"][before[key]], new["emits"][index]
             self._value(_rule_of(a, "when"), _rule_of(b, "when"), here + (index,), "command/emit-condition-changed", "the condition on which %s emits %s" % (name, key[0]))
-            self._mapping(a["with"], b["with"], ("events", key[0]), here + (index, "with"), "command/emit-value", "the value %s gives to %s" % (name, key[0]))
+            self._mapping(a["with"], b["with"], ("events", key[0]), scope, here + (index, "with"), "command/emit-value", "the value %s gives to %s" % (name, key[0]))
         if common != sorted(common):
             self._here(here, "command/emit-order-changed", "%s emits its events in another order" % name)
 
-    def _mapping(self, old: dict, new: dict, target: Tuple[str, str], here: Tuple[object, ...], prefix: str, what: str) -> None:
+    def _mapping(self, old: dict, new: dict, target: Tuple[str, str], scope: Dict[str, dict], here: Tuple[object, ...], prefix: str, what: str) -> None:
         """The rules that give the fields of ``target`` their values. A field that is new or gone is reported as a field."""
         before, after = (model.section(target[0]).get(target[1], {"fields": {}})["fields"] for model in (self.old, self.new))
         for field in new:
             if field not in before:
-                self._here(here + (field,), prefix + "-added", "%s.%s, which is new" % (what, field))
+                fits = self._fits(new[field], after[field], scope)
+                self._here(here + (field,), prefix + "-added" if fits else "field/value-may-not-fit", "%s.%s, which is new" % (what, field))
             elif field not in old:
                 self._here(here + (field,), prefix + "-changed", "%s.%s was not given before" % (what, field))
             else:
@@ -556,7 +578,8 @@ class Comparison:
                     self._here(path + ("action",), "read-model/projection-changed", "%s was %s and is now %s" % (shown, a["action"], b["action"]))
                 self._value(a["key"], b["key"], path + ("key",), "read-model/projection-changed", "%s, the row it picks," % shown)
                 if a["action"] == b["action"]:
-                    self._mapping(a.get("set", {}), b.get("set", {}), ("read_models", name), path + ("set",), "read-model/projection-value", "%s:" % shown)
+                    self._mapping(a.get("set", {}), b.get("set", {}), ("read_models", name),
+                                  {"event": self.new.section("events")[key[0]]["fields"], "row": new["fields"]}, path + ("set",), "read-model/projection-value", "%s:" % shown)
 
     def _queries(self) -> None:
         for name in self._names("queries", "query", "query"):
@@ -571,7 +594,11 @@ class Comparison:
             if old[key] != new[key]:
                 self._here(here + (key,), prefix + "/rewired", "'%s' of %s was %s and is now %s" % (key, name, old[key], new[key]))
         if old["issues"] == new["issues"]:
-            self._mapping(old["with"], new["with"], ("commands", new["issues"]), here + ("with",), prefix + "/value", "the value %s gives to %s" % (name, new["issues"]))
+            root = "event" if source == "event" else "external"
+            scope = {root: self.new.section(root + "s")[new[source]]["fields"]}
+            if "reads" in new:
+                scope["row"] = self.new.section("read_models")[new["reads"]["read_model"]]["fields"]
+            self._mapping(old["with"], new["with"], ("commands", new["issues"]), scope, here + ("with",), prefix + "/value", "the value %s gives to %s" % (name, new["issues"]))
 
     def _policies(self) -> None:
         for name in self._names("policies", "policy", "policy"):

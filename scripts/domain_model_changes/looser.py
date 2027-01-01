@@ -252,3 +252,8 @@ def compare(old: dict, new: dict) -> str:
 def exclusive(one: dict, other: dict) -> bool:
     """Whether a proof was found that two rules are never true together."""
     return _Prover().implies(normal(one), negated(normal(other)))
+
+
+def may_fail(expr: dict) -> bool:
+    """Whether working out a rule or a value can end without one."""
+    return bool(_may_fail(normal(expr)))

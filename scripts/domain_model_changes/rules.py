@@ -113,6 +113,9 @@ RULES: Dict[str, ChangeRule] = {
     "event/effect-added": _rule(SAFE, "", "The event also sets a state field that is new."),
     "event/effect-changed": _rule(UNDECIDED, "stored-events instances", "The event changes the state differently, so replaying stored events may give another state.",
                                   _NEW_EVENT),
+    "field/value-may-not-fit": _rule(UNDECIDED, "stored-events callers readers reactions",
+                                     "A new field gets a value that its type may refuse, or that may not exist. Then what worked until now stops.",
+                                     "Give the field the type of the value it gets, or a type without limits."),
     # Commands.
     "command/added": _rule(SAFE, "", "A command is new."),
     "command/removed": _rule(BREAKING, "callers", "A command is gone.", _ADD_BESIDE),
@@ -244,7 +247,8 @@ def _field(position: str) -> Dict[str, Tuple[str, ...]]:
 
 _IDENTITY = _shaped("field-type-changed") + ("type/unused-changed",)
 _INVARIANT = ("invariant/added", "invariant/removed", "rule/rewritten")
-_EFFECT = ("event/effect-changed", "event/effect-added")
+_UNFIT = "field/value-may-not-fit"
+_EFFECT = ("event/effect-changed", "event/effect-added", _UNFIT)
 _TRANSITION = ("transition/added", "transition/removed")
 _PROJECTION = ("read-model/projection-changed", "read-model/projection-added", "read-model/projection-removed", "read-model/projection-for-new-event")
 
@@ -302,18 +306,18 @@ CONSTRUCTS: Dict[str, Tuple[str, ...]] = {
     "commands.*.issued_by.anyone": ("command/issuer-added", "command/issuer-removed"),
     "commands.*.repeat.by": ("command/repeat-changed",),
     "commands.*.repeat.rejection": ("command/repeat-changed",),
-    "commands.*.requires[].name": ("command/precondition-added", "command/precondition-removed", "command/precondition-order-changed", "rule/rewritten"),
+    "commands.*.requires[].name": ("command/precondition-added", "command/precondition-removed", "command/precondition-order-changed", "order/changed", "rule/rewritten"),
     "commands.*.requires[].for[]": ("command/precondition-issuer-added", "command/precondition-issuer-removed", "rule/rewritten"),
     "commands.*.requires[].rule": ("command/precondition-loosened", "command/precondition-tightened", "command/precondition-unclear", "rule/rewritten"),
     "commands.*.requires[].rejection": ("command/rejection-changed",),
     "commands.*.emits[].event": ("command/emit-added", "command/emit-removed", "command/emit-order-changed"),
     "commands.*.emits[].when": ("command/emit-condition-changed", "rule/rewritten"),
-    "commands.*.emits[].with.*": ("command/emit-value-changed", "command/emit-value-added", "rule/rewritten"),
+    "commands.*.emits[].with.*": ("command/emit-value-changed", "command/emit-value-added", _UNFIT, "rule/rewritten"),
     "read_models.*.key": ("read-model/key-changed", "read-model/added", "read-model/removed"),
     "read_models.*.projections[].event": _PROJECTION,
     "read_models.*.projections[].action": _PROJECTION,
     "read_models.*.projections[].key": _PROJECTION + ("rule/rewritten",),
-    "read_models.*.projections[].set.*": ("read-model/projection-value-changed", "read-model/projection-value-added", "rule/rewritten"),
+    "read_models.*.projections[].set.*": ("read-model/projection-value-changed", "read-model/projection-value-added", _UNFIT, "rule/rewritten"),
     "queries.*.read_model": ("query/read-model-changed", "query/added", "query/removed"),
     "queries.*.where": ("query/filter-changed", "rule/rewritten"),
     "policies.*.event": ("policy/rewired", "policy/added", "policy/removed"),
@@ -321,10 +325,10 @@ CONSTRUCTS: Dict[str, Tuple[str, ...]] = {
     "policies.*.reads.read_model": ("policy/lookup-changed",),
     "policies.*.reads.key": ("policy/lookup-changed", "rule/rewritten"),
     "policies.*.when": ("policy/condition-changed", "rule/rewritten"),
-    "policies.*.with.*": ("policy/value-changed", "policy/value-added", "rule/rewritten"),
+    "policies.*.with.*": ("policy/value-changed", "policy/value-added", _UNFIT, "rule/rewritten"),
     "translations.*.from": ("translation/rewired", "translation/added", "translation/removed"),
     "translations.*.issues": ("translation/rewired",),
-    "translations.*.with.*": ("translation/value-changed", "translation/value-added", "rule/rewritten"),
+    "translations.*.with.*": ("translation/value-changed", "translation/value-added", _UNFIT, "rule/rewritten"),
 }
 for _section, _key, _position in (("aggregates", "state", "state"), ("events", "fields", "event"), ("commands", "fields", "command"),
                                   ("read_models", "fields", "read-model"), ("queries", "parameters", "query"), ("externals", "fields", "external")):

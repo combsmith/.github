@@ -199,6 +199,7 @@ constructs from the language's schema and fails when one has no rule.
 | `external/type-narrowed` | **breaking** | senders | A type that allows less is used in an external input. |
 | `external/type-unclear` | **undecided** | senders | A type whose limits cannot be compared is used in an external input. |
 | `external/type-widened` | safe | nobody | A type that allows more is used in an external input. |
+| `field/value-may-not-fit` | **undecided** | stored-events, callers, readers, reactions | A new field gets a value that its type may refuse, or that may not exist. Then what worked until now stops. |
 | `head/invalid` | **undecided** | stored-events, consumers, callers, readers, roles, instances | The new version is not a valid model, so the comparison is missing or incomplete. |
 | `invariant/added` | **breaking** | instances, callers | An invariant is new. An existing instance may break it already. |
 | `invariant/loosened` | safe | nobody | An invariant allows everything it did, and more. |
