@@ -63,3 +63,9 @@ def test_the_reference_says_that_every_event_lists_its_changes():
 
 def test_the_record_dates_the_decision_on_issuers():
     assert "## Decided by the Maintainer on 2027-01-01" in RECORD
+
+
+def test_the_workflow_runs_when_a_document_these_tests_read_changes():
+    workflow = (REPO / ".github" / "workflows" / "domain-model-tests.yml").read_text(encoding="utf-8")
+    for path in ("standards/domain-model-language.md", "docs/initiatives/domain-model-language-adr.md"):
+        assert workflow.count("- '%s'" % path) == 2, path

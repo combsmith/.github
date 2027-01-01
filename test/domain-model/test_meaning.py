@@ -26,7 +26,9 @@ def test_the_base_model_is_valid(findings_for):
 # Names.
 
 @pytest.mark.parametrize("word,past", [("Closed", True), ("Sent", True), ("Paid", True), ("Close", False),
-                                       ("Feed", False), ("Need", False), ("Ticket", False)])
+                                       ("Feed", False), ("Need", False), ("Ticket", False),
+                                       ("Cut", True), ("Hit", True), ("Let", True), ("Cast", True), ("Hurt", True),
+                                       ("Bet", True), ("Bid", True)])
 def test_past_forms(word, past):
     assert is_past(word) is past
 
@@ -35,13 +37,14 @@ def test_past_forms(word, past):
                                      ("Close", False), ("TicketClosed", False), ("ClosedTicket", False),
                                      ("GetTicket", False), ("ListTickets", False), ("SentMail", False),
                                      ("SetPrice", True), ("RunJob", True), ("PutItem", True), ("SplitOrder", True),
-                                     ("PriceSet", False)])
+                                     ("PriceSet", False), ("CutPrice", True), ("LetRoom", True), ("PriceCut", False)])
 def test_command_names(name, ok):
     assert (Declarations._command_form(name) is None) is ok
 
 
 @pytest.mark.parametrize("name,ok", [("TicketClosed", True), ("GuestCheckedIn", True), ("MailSent", True),
-                                     ("CloseTicket", False), ("Closed", False), ("ClosedTicket", False)])
+                                     ("CloseTicket", False), ("Closed", False), ("ClosedTicket", False),
+                                     ("PriceCut", True), ("LimitHit", True), ("RoomLet", True), ("CutPrice", False)])
 def test_event_names(name, ok):
     assert (Declarations._event_form(name) is None) is ok
 
@@ -55,6 +58,11 @@ def test_query_names(name, ok):
 def test_a_rejection_cannot_take_the_name_of_a_declared_thing(findings_for):
     assert rules(findings_for(edited(("rejection: NoteIsEmpty", "rejection: TicketList")))) == ["name/duplicate"]
     assert rules(findings_for(edited(("absent: TicketMissing", "absent: Ticket")))) == ["name/duplicate"]
+
+
+def test_a_decimal_literal_that_ends_in_a_newline_is_reported_not_evaluated(findings_for):
+    found = findings_for(edited(('{ decimal: "500.00" }', '{ decimal: "500.00\\n" }')))
+    assert found == [("expr/literal", "'500.00\n' is not a decimal number")]
 
 
 # Value types.

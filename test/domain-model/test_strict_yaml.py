@@ -51,6 +51,7 @@ def test_null_and_empty_are_reported(text):
     ("a: !!str 1\n", "yaml/tag"),
     ("a: !custom {b: 1}\n", "yaml/tag"),
     ("a: !!seq [b]\n", "yaml/tag"),
+    ("a: ! 12\n", "yaml/tag"),
     ("a: {<<: {b: 1}}\n", "yaml/merge-key"),
     ("1: a\n", "yaml/non-string-key"),
     ("true: a\n", "yaml/non-string-key"),

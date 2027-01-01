@@ -47,6 +47,24 @@ def test_exit_2_for_a_missing_path(run_cli):
     assert run_cli("nowhere/model.yaml") == (2, "", "error: nowhere/model.yaml: no such file or directory\n")
 
 
+def test_exit_2_for_a_path_through_a_regular_file(run_cli, tmp_path):
+    (tmp_path / "model.yaml").write_text("context: a\n")
+    code, out, err = run_cli("model.yaml/inner.yaml", cwd=tmp_path)
+    assert (code, out) == (2, "") and err.startswith("error: model.yaml/inner.yaml: cannot be read")
+
+
+def test_exit_2_for_a_folder_that_cannot_be_listed(run_cli, tmp_path):
+    folder = tmp_path / "model"
+    folder.mkdir()
+    (folder / "context.yaml").write_text("context: a\n")
+    folder.chmod(0)
+    try:
+        code, out, err = run_cli("model", cwd=tmp_path)
+    finally:
+        folder.chmod(0o700)
+    assert (code, out) == (2, "") and err.startswith("error: model: cannot be read")
+
+
 def test_exit_2_for_a_folder_with_no_model(run_cli, tmp_path):
     assert run_cli(".", cwd=tmp_path) == (2, "", "error: .: no .yaml files found\n")
 
