@@ -89,8 +89,11 @@ accepts commands or consumes events, simple or complex. It makes the rule in
 
 - Record the event as processed in the same transaction as the change it causes, once for each consumer. Recording it before
   or after that transaction loses or repeats work after a crash.
-- For an effect outside the database, such as a message or a payment, send a key that stays the same on every attempt. If
-  the receiver takes no key, the effect can happen twice: say so in the architecture document.
+- For an effect outside the database, such as a message or a payment, store the intent to do it (what to send, and its key)
+  in the same transaction as the change and the processed record. A separate sender then delivers it and retries until the
+  receiver confirms. Without the stored intent, a crash after the commit loses the effect, because the event now counts as
+  processed. Send a key that stays the same on every attempt: it stops a duplicate, but it does not make the effect happen.
+  If the receiver takes no key, the effect can happen twice: say so in the architecture document.
 
 ### Tests for repeats
 
@@ -114,7 +117,7 @@ Model before writing stories, in this order:
 | State change | Command → events |
 | State view | Events → read model |
 | Automation | Events → read model → processor → command |
-| Translation | External input → command or event |
+| Translation | External input → command |
 
 One slice is one story, and its cases are the story's acceptance criteria. The model is written in the language below.
 
@@ -222,6 +225,9 @@ server is run.
   stays append-only. A relay MUST NOT rely only on "position greater than the last one seen": transactions can commit out
   of order, and such a relay skips events. The same holds for a projection that reads the event table.
 - **Delivery:** publishing is at least once, so consumers MUST be [idempotent](#idempotency-the-same-request-twice).
+  Deduplication does not keep order. A consumer whose result depends on order, such as a projection that applies
+  `OrderCancelled` after `OrderPlaced`, MUST use ordered delivery for each aggregate, or apply events by `sequence_number`
+  and hold back or re-read on a gap. A stale or repeated event MUST NOT overwrite newer state.
 - **Boundaries:** other contexts receive published events, never reads of the event table. Published events are a contract.
 - **Versions:** an event carries `schema_version`; a missing value means 1. Adding an optional field raises it; any
   other change is a new event type. Old events are never rewritten: convert them to the current shape when reading.
