@@ -79,7 +79,8 @@ class _Run:
         if "role" in issuer and "id" not in issuer and self.model.permits(name, issuer) and self.model.reads_issuer(name, issuer["role"]):
             raise _NotComparable("a rule now reads the identity of the issuer, which the case does not give")
         state = self.engine.history(given).get((aggregate, data[self.model.section("aggregates")[aggregate]["identity"]]))
-        creating = bool(self.model.section("events")[command["emits"][0]["event"]].get("creates"))
+        emits = command.get("emits") or []
+        creating = bool(emits and self.model.section("events")[emits[0]["event"]].get("creates"))
         outcome = self.engine.decide(name, data, state, creating, issuer)
         if outcome.rejected:
             return {"rejected": outcome.rejected, "permitted": not outcome.forbidden}

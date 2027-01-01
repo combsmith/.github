@@ -8,7 +8,7 @@ never "the same". The proof assumes that a field means the same in both versions
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import Dict, FrozenSet, List, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from domain_model.expr import operator
 from domain_model.values import Dec
@@ -99,8 +99,10 @@ def negated(form: Form) -> Form:
     return ("not", form)
 
 
-def normal(expr: dict, bound: Dict[str, str] = {}) -> Form:  # noqa: B006 - never changed
+def normal(expr: dict, bound: Optional[Dict[str, str]] = None) -> Form:
     """The normal form: one spelling for rules that plainly mean the same. Bound names are replaced by their depth."""
+    if bound is None:
+        bound = {}
     name, arg = operator(expr)
     if name == "bool":
         return TRUE if arg else FALSE

@@ -56,8 +56,11 @@ def _run(args: argparse.Namespace) -> int:
     if args.annotations:
         sys.stdout.write(report.annotations(changes, "error" if blocking else "warning"))
     if args.summary:
-        with open(args.summary, "a", encoding="utf-8") as handle:
-            handle.write(report.summary(body, blocking))
+        try:
+            with open(args.summary, "a", encoding="utf-8") as handle:
+                handle.write(report.summary(body, blocking))
+        except OSError as error:
+            raise ReadError("cannot write summary to %s: %s" % (args.summary, error.strerror)) from None
     return EXIT_BLOCKED if blocking and any(change.blocks for change in changes) else EXIT_FINE
 
 

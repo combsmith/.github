@@ -69,7 +69,7 @@ def _unordered(node):
     """The document with every list whose order means nothing in one order."""
     if isinstance(node, dict):
         return {key: sorted((_unordered(item) for item in value), key=repr) if key in _UNORDERED and isinstance(value, list) else _unordered(value)
-                for key, value in node.items()}
+                for key, value in sorted(node.items())}
     return [_unordered(item) for item in node] if isinstance(node, list) else node
 
 
@@ -198,7 +198,7 @@ class Comparison:
     # Fields and types.
     def _users(self, model: Model) -> Dict[str, Dict[str, Set[str]]]:
         """For each type, the fields that hold it, directly or inside another type, by position."""
-        inside = {name: {spec["type"] for spec in decl.get("fields", {}).values()} for section in ("values", "entities") for name, decl in model.section(section).items()}
+        inside = {name: {spec["type"] for spec in (decl.get("fields") or {}).values()} for section in ("values", "entities") for name, decl in model.section(section).items()}
         users: Dict[str, Dict[str, Set[str]]] = {}
         for section, key, position in _FIELDED:
             for owner, decl in model.section(section).items():
@@ -412,7 +412,7 @@ class Comparison:
 
     def _effects(self, name: str, old: dict, new: dict, here: Tuple[object, ...]) -> None:
         old_state, new_state = (model.section("aggregates").get(new["aggregate"], {"state": {}})["state"] for model in (self.old, self.new))
-        before, after = ({_effect(change)[0]: (index, _effect(change)) for index, change in enumerate(decl["changes"])} for decl in (old, new))
+        before, after = ({_effect(change)[0]: (index, _effect(change)) for index, change in enumerate(decl.get("changes") or [])} for decl in (old, new))
         for field, (index, (_, kind, rule)) in after.items():
             message = "what %s does to '%s'" % (name, field)
             if field not in old_state:
