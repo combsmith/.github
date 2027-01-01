@@ -6,6 +6,8 @@
 #   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt
 #   - standards/domain-model/** (schema and sample domains)
 #   - test/domain-model/** (tests and rule fixtures)
+#   - standards/domain-model-language.md and
+#     docs/initiatives/domain-model-language-adr.md (test_docs.py reads both)
 #   - .github/workflows/domain-model-tests.yml
 #
 # Gates:
@@ -30,6 +32,8 @@ on:
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
+      - 'standards/domain-model-language.md'
+      - 'docs/initiatives/domain-model-language-adr.md'
       - '.github/workflows/domain-model-tests.yml'
   push:
     branches:
@@ -41,6 +45,8 @@ on:
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
+      - 'standards/domain-model-language.md'
+      - 'docs/initiatives/domain-model-language-adr.md'
       - '.github/workflows/domain-model-tests.yml'
 
 permissions:

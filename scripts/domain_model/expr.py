@@ -97,6 +97,9 @@ class Checker:
         return INT
 
     def _op_decimal(self, arg, src, scope):
+        if Dec.parse(arg) is None:
+            self.report.add(src, "expr/literal", "'%s' is not a decimal number" % arg)
+            return None
         return DECIMAL
 
     def _op_text(self, arg, src, scope):

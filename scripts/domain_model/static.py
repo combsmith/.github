@@ -16,9 +16,10 @@ _WORD = re.compile(r"[A-Z][a-z0-9]*")
 QUERY_PREFIXES = ("Get", "List", "Search", "Count")
 # Past forms that do not end in "ed". English, not taken from any model.
 IRREGULAR_PAST = frozenset((
-    "Became", "Become", "Began", "Begun", "Bought", "Broken", "Brought", "Built", "Caught", "Chosen", "Come",
-    "Done", "Drawn", "Driven", "Fallen", "Felt", "Forgotten", "Found", "Frozen", "Given", "Gone", "Grown",
-    "Heard", "Held", "Hidden", "Kept", "Known", "Laid", "Left", "Lent", "Lost", "Made", "Meant", "Met",
+    "Became", "Become", "Began", "Begun", "Bet", "Bid", "Bought", "Broken", "Brought", "Built", "Cast", "Caught",
+    "Chosen", "Come", "Cut", "Done", "Drawn", "Driven", "Fallen", "Felt", "Forgotten", "Found", "Frozen", "Given",
+    "Gone", "Grown", "Heard", "Held", "Hidden", "Hit", "Hurt", "Kept", "Known", "Laid", "Left", "Lent", "Let", "Lost",
+    "Made", "Meant", "Met",
     "Paid", "Put", "Read", "Risen", "Run", "Seen", "Sent", "Set", "Shown", "Shut", "Sold", "Spent", "Split",
     "Stolen", "Sworn", "Taken", "Taught", "Told", "Thrown", "Understood", "Withdrawn", "Won", "Worn", "Written",
 ))
@@ -26,7 +27,7 @@ IRREGULAR_PAST = frozenset((
 NOT_PAST = frozenset(("Bed", "Bleed", "Breed", "Creed", "Deed", "Embed", "Exceed", "Feed", "Greed", "Heed", "Hundred",
                       "Need", "Proceed", "Red", "Reed", "Seed", "Speed", "Succeed", "Weed"))
 # Past forms spelled like the imperative: "SetPrice" is a command, "PriceSet" an event.
-IMPERATIVE_TOO = frozenset(("Put", "Read", "Run", "Set", "Shut", "Split"))
+IMPERATIVE_TOO = frozenset(("Bet", "Bid", "Cast", "Cut", "Hit", "Hurt", "Let", "Put", "Read", "Run", "Set", "Shut", "Split"))
 _CONSTRAINTS = {
     "int": ("min", "max"),
     "decimal": ("scale", "min", "max"),

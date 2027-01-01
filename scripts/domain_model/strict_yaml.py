@@ -68,7 +68,8 @@ class _Reader:
             self._problem(event, "yaml/anchor", "anchor '&%s' is not allowed" % event.anchor, path)
         tag = getattr(event, "tag", None)
         implicit = getattr(event, "implicit", True)
-        explicit = tag is not None and (implicit is False or implicit == (False, False))
+        # A bare "!" is the non-specific tag: written down, though the parser calls it implicit.
+        explicit = tag is not None and (tag == "!" or implicit is False or implicit == (False, False))
         if explicit:
             self._problem(event, "yaml/tag", "explicit tag '%s' is not allowed" % tag, path)
 

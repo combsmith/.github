@@ -40,8 +40,11 @@ def _listed(root: str, relative: str, shown: str) -> str:
     if relative == os.curdir:
         return current
     for part in relative.split(os.sep):
-        with os.scandir(current) as entries:
-            found = next((entry.path for entry in entries if entry.name == part), None)
+        try:
+            with os.scandir(current) as entries:
+                found = next((entry.path for entry in entries if entry.name == part), None)
+        except OSError as error:
+            raise ReadError("%s: cannot be read: %s" % (_posix(shown), error.strerror)) from None
         if found is None:
             raise ReadError("%s: no such file or directory" % _posix(shown))
         current = found
@@ -73,7 +76,11 @@ def model_files(path: str) -> List[str]:
     files = []
     for shown, folder in ((path, real), (os.path.join(path, "slices"), os.path.join(real, "slices"))):
         if os.path.isdir(folder):
-            files += [os.path.join(shown, name) for name in sorted(os.listdir(folder)) if name.endswith(_SUFFIXES)]
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError as error:
+                raise ReadError("%s: cannot be read: %s" % (_posix(shown), error.strerror)) from None
+            files += [os.path.join(shown, name) for name in names if name.endswith(_SUFFIXES)]
     if not files:
         raise ReadError("%s: no .yaml files found" % _posix(path))
     return files
