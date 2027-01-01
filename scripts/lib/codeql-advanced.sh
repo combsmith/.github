@@ -79,6 +79,9 @@
 #   prettypleaseprint
 #                    — public fork, cut over when it joined the org; its stub PR is
 #                      prettypleaseprint#2.
+#   prettypleaseprint-next
+#                    — the new working repository for prettypleaseprint; carries
+#                      the stub on `main` since it was created.
 CODEQL_ADVANCED_EXCEPTIONS=(
   ".github"
   ".github-private"
@@ -97,6 +100,7 @@ CODEQL_ADVANCED_EXCEPTIONS=(
   "cloudalbumsync"
   "ledgercomb"
   "prettypleaseprint"
+  "prettypleaseprint-next"
 )
 
 # Listed repos that keep their own inline codeql.yml (the merge-queue
@@ -145,6 +149,10 @@ CODEQL_STUB_WORKFLOW="codeql.yml"
 #   prettypleaseprint — on 2026-12-28 default setup was `not-configured` and its
 #                      stub PR (prettypleaseprint#2) reported `CodeQL / CodeQL`.
 #                      Listed before that PR merges, which is the order above.
+#   prettypleaseprint-next — the new working repository. On 2027-01-01 default
+#                      setup was `not-configured`, the stub was on `main`, and
+#                      its first pull requests (prettypleaseprint-next#1,
+#                      prettypleaseprint-next#2) reported `CodeQL / CodeQL`.
 CODEQL_REUSABLE_RULESET_REPOS=(
   "broodminder-data"
   "worldchest"
@@ -160,6 +168,7 @@ CODEQL_REUSABLE_RULESET_REPOS=(
   "cloudalbumsync"
   "ledgercomb"
   "prettypleaseprint"
+  "prettypleaseprint-next"
 )
 
 # The ruleset name those repos get, in place of code-quality. Read by the
