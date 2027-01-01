@@ -302,6 +302,9 @@ class Reader:
     def lines(self, record: Dict[str, object], fields: Dict[str, FieldT]) -> List[Tuple[str, str]]:
         return [line for name, field in fields.items() for line in self.rows(record.get(name), field, words(name))]
 
+    def shown_record(self, record: Dict[str, object], fields: Dict[str, FieldT]) -> str:
+        return ", ".join("%s %s" % line for line in self.lines(record, fields))
+
 
 def moment(text: str) -> str:
     return text.replace("T", " ").replace("Z", " UTC")
