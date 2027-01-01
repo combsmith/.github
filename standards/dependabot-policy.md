@@ -189,6 +189,12 @@ Behavior:
   or, for security updates, which carry none, the old and new versions. Missing or
   unreadable metadata, a dependency with no old version, and versions that do not
   compare (digests) all mean not eligible
+- The size check only asks whether an update is a **major**: two different
+  versions with the same leading number count as minor, so a downgrade
+  (1.5.0 to 1.2.0) or a tag-variant change (1.2-bookworm to 1.2-alpine) is
+  eligible when no update type is present. Required checks still gate the merge.
+  A change of leading number, such as a calendar version 2025.1 to 2026.1,
+  reads as major and waits for a person
 - Auto-merge a person turned on for an ineligible PR is left alone. It waits for
   the branch rules, including the review, like on any other PR;
   `dependabot-rebase` does not act on it
@@ -376,6 +382,10 @@ merges it once the branch rules are met. A label added after a PR enters a merge
 queue does not take it out of the queue. To hold an eligible PR, turn its auto-merge
 off as well, and remove it from the queue if it is there. The next push to the PR
 runs `dependabot-automerge` again, which can turn auto-merge back on.
+
+The hold and the final checks are best-effort: the gate reads them last, but the
+merge is bound only to the head SHA. A review or label that lands in the seconds
+between that last read and the merge call is not honoured; a bad merge can be reverted.
 
 **Under a merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow was built on `strict: true`. Since the strict flip

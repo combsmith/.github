@@ -315,7 +315,7 @@ _edit_state() {
 
 @test "rebase: a hold that arrives while the gate runs still stops the merge" {
   local edit
-  for edit in '.labels.nodes += [{name:"needs-human-review"}]' '.reviewDecision = "CHANGES_REQUESTED"' 'del(.labels)' '.autoMergeRequest = null'; do
+  for edit in '.labels.nodes += [{name:"needs-human-review"}]' '.reviewDecision = "CHANGES_REQUESTED"' 'del(.labels)' '.autoMergeRequest = null' '.mergeable = "CONFLICTING"' '.headRefOid = "3333333333333333333333333333333333333333"'; do
     _seed_update 1.2.3 1.2.4
     jq -c ".data.repository.pullRequest |= (${edit})" "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/held.json"
     # The hold lands right after the second read of the commits, the one for

@@ -198,6 +198,23 @@ dependabot_merge_gate() {
     DEPENDABOT_GATE_REASON="auto-merge was turned off"
     return 1
   fi
+  # A check can be re-run on the same commit while the gate runs, so the fresh
+  # read is judged on the head, mergeable state and checks too, not only holds.
+  if [[ "$(jq -r '.headRefOid // empty' <<<"$state")" != "$head" ]]; then
+    DEPENDABOT_GATE_SHA=""
+    DEPENDABOT_GATE_REASON="the head moved while the gate ran"
+    return 1
+  fi
+  if [[ "$(jq -r '.mergeable // "UNKNOWN"' <<<"$state")" != "MERGEABLE" ]]; then
+    DEPENDABOT_GATE_SHA=""
+    DEPENDABOT_GATE_REASON="not mergeable on the final read ($(jq -r '.mergeable // "UNKNOWN"' <<<"$state"))"
+    return 1
+  fi
+  if ! dependabot_checks_gate "$state" "$required" "$head" >/dev/null; then
+    DEPENDABOT_GATE_SHA=""
+    DEPENDABOT_GATE_REASON="a check was re-run or failed on the final read"
+    return 1
+  fi
   if ! DEPENDABOT_GATE_REASON=$(dependabot_hold_gate "$state"); then
     DEPENDABOT_GATE_SHA=""
     return 1
