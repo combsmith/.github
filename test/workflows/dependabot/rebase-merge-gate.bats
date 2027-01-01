@@ -256,6 +256,86 @@ WRAP
   grep -E '^TOKEN=read-token .*pr list' "${FIX_DIR}/calls.log"
 }
 
+# ── what automation may merge: eligibility and a person's hold ──────────────
+
+# _seed_update FROM TO [HEAD_REF] — a green PR, auto-merge on, updating foo.
+_seed_update() {
+  tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" \
+    "[$(tt_commit "$HEAD_SHA" 'dependabot[bot]' web-flow true 1 "$(tt_dep_message "$1" "$2" foo indirect)")]" \
+    "$(_rules_requiring CodeQL)"
+  tt_fixture "repos/owner/repo/pulls/5" "$(tt_pr_rest "$HEAD_SHA" 1 true "${3:-dependabot/npm_and_yarn/foo}")"
+}
+
+# _edit_state JQ — change the GraphQL state the merger reads.
+_edit_state() {
+  jq -c ".data.repository.pullRequest |= ($1)" "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/g.tmp"
+  mv "${FIX_DIR}/g.tmp" "${FIX_DIR}/graphql_5.json"
+}
+
+@test "rebase: a major app update is not merged, even with auto-merge on" {
+  _seed_update 1.2.3 2.0.0
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping"*"major update of foo"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "rebase: a major GitHub Actions update is merged" {
+  _seed_update 1.2.3 2.0.0 dependabot/github_actions/foo
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$(_merge_calls)" == *"sha=${HEAD_SHA}"* ]]
+}
+
+@test "rebase: a Dependabot commit without metadata is not merged" {
+  tt_seed_pr "$(tt_pr_state "$(_green_nodes)")" "[$(tt_commit "$HEAD_SHA" 'dependabot[bot]' web-flow true 1 "Update foo")]"
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "rebase: a PR with requested changes is not merged" {
+  _seed_update 1.2.3 1.2.4
+  _edit_state '.latestOpinionatedReviews.nodes = [{state:"CHANGES_REQUESTED",author:{login:"alice"}}]'
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping"*"changes requested"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "rebase: a PR labelled needs-human-review is not merged" {
+  _seed_update 1.2.3 1.2.4
+  _edit_state '.labels.nodes += [{name:"needs-human-review"}]'
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Skipping"*"needs-human-review"* ]]
+  [ -z "$(_merge_calls)" ]
+}
+
+@test "rebase: the state query reads the review decision, the reviews and the labels" {
+  _seed_update 1.2.3 1.2.4
+  _run_merge_step
+  [ "$status" -eq 0 ]
+  grep -E 'graphql.*reviewDecision.*latestOpinionatedReviews.*labels' "${FIX_DIR}/calls.log"
+}
+
+@test "queue: an ineligible or held PR is not enqueued" {
+  local case
+  for case in major label review; do
+    if [ "$case" = major ]; then _seed_update 1.2.3 2.0.0; else _seed_update 1.2.3 1.2.4; fi
+    _edit_state '.isMergeQueueEnabled = true'
+    if [ "$case" = label ]; then _edit_state '.labels.nodes += [{name:"needs-human-review"}]'; fi
+    if [ "$case" = review ]; then _edit_state '.reviewDecision = "CHANGES_REQUESTED"'; fi
+    _enqueue_ok
+    _run_merge_step
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping"* ]] || { echo "$case: $output"; return 1; }
+    [ -z "$(_enqueue_calls)" ] || { echo "enqueued: $case"; return 1; }
+    [ -z "$(_merge_calls)" ]
+  done
+}
+
 # ── merge queue (merge-queue ADR §4.3) ──────────────────────────────────────
 #
 # Where the base requires a merge queue, the App has no bypass on it: no

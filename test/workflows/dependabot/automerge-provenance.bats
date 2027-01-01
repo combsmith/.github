@@ -391,3 +391,52 @@ HOOK
   [ "$status" -eq 0 ]
   [ -z "$(printf '%s\n' "$output" | grep -v '^TOKEN=read-token ')" ]
 }
+
+# ── which updates are eligible ───────────────────────────────────────────────
+
+# _run_eligible_step FROM TO [HEAD_REF] — the real eligibility step; prints its
+#   output and leaves the verdict in $ELIGIBLE.
+_run_eligible_step() {
+  local script="${TT_TMP}/eligible.sh"
+  _seed "[$(tt_commit "$HEAD_SHA" 'dependabot[bot]' web-flow true 1 "$(tt_dep_message "$1" "$2" foo indirect)")]"
+  tt_fixture "repos/owner/repo/pulls/5" "$(tt_pr_rest "$HEAD_SHA" 1 false "${3:-dependabot/npm_and_yarn/foo}")"
+  if [ -n "${BREAK_READ:-}" ]; then tt_fixture "$BREAK_READ" '{"message":"Server Error"}' 1; fi
+  tt_extract_run "$REUSABLE" dependabot "Determine if auto-merge eligible" > "$script"
+  cd "$TT_WORK" || return 1
+  : > "${TT_TMP}/out"
+  REPO="owner/repo" PR_NUMBER=5 READ_TOKEN="read-token" GH_TOKEN="read-token" GITHUB_OUTPUT="${TT_TMP}/out" \
+    run bash -eo pipefail "$script"
+  ELIGIBLE="$(sed -n 's/^eligible=//p' "${TT_TMP}/out")"
+}
+
+@test "eligible: an indirect npm major needs a person" {
+  _run_eligible_step 1.2.3 2.0.0
+  [ "$status" -eq 0 ]
+  [ "$ELIGIBLE" = "false" ]
+  [[ "$output" == *"major update of foo"* ]]
+}
+
+@test "eligible: an indirect npm minor and a GitHub Actions major stay eligible" {
+  _run_eligible_step 1.2.3 1.3.0
+  [ "$status" -eq 0 ]
+  [ "$ELIGIBLE" = "true" ]
+  _run_eligible_step 1.2.3 2.0.0 dependabot/github_actions/foo
+  [ "$status" -eq 0 ]
+  [ "$ELIGIBLE" = "true" ]
+}
+
+@test "eligible: an unreadable pull request or commit list fails the step with no verdict" {
+  local read
+  for read in "repos/owner/repo/pulls/5" "repos/owner/repo/pulls/5/commits?per_page=100"; do
+    BREAK_READ="$read" _run_eligible_step 1.2.3 1.2.4
+    [ "$status" -ne 0 ]
+    [ -z "$ELIGIBLE" ]
+  done
+}
+
+@test "eligible: the step runs after the gate tooling is checked out" {
+  local e c
+  e="$(yq -r '.jobs.dependabot.steps | to_entries[] | select(.value.id == "eligible") | .key' "$REUSABLE")"
+  c="$(yq -r '.jobs.dependabot.steps | to_entries[] | select(.value.name == "Checkout Dependabot gate tooling") | .key' "$REUSABLE")"
+  [ "$e" -gt "$c" ]
+}
