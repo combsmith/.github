@@ -506,6 +506,10 @@ only the first repository: an HTTP 403 that is a permission failure on that
 probed repository fails the job. A 403 on any other repository leaves only that
 repository's count unknown and marks the report partial; it does not fail the
 job. Results are therefore described per repository (see issues #1616 and #1720).
+On that 403 the survey also opens one tracking issue in `combsmith/.github`, or
+comments on the open one, before it reads the other repositories (not in a dry
+run). Repositories with no commits are not surveyed; the report names them in
+`skipped_empty_repos` (#1898).
 Verify after granting it, against a repository that has Dependabot alerts
 enabled (a repository with alerts disabled can answer 403 even when the token is
 fine) and with the survey token, not your local `gh` login. Read the token from

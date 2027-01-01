@@ -503,3 +503,116 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$status" -eq 0 ]
   [ "$(jq -c .configured <<< "$output")" = "null" ]
 }
+
+# ── Repo discovery: empty repos are not surveyed (#1898) ────────────────────
+# A repo with no commits has no default branch, so its code-scanning read answers
+# 404 "no default branch found" and its counts are never readable.
+
+REPO_LIST='[{"name":"alpha","isEmpty":false},{"name":"blank","isEmpty":true},{"name":"beta","isEmpty":false}]'
+
+@test "survey repos: empty repos are left out, the order of the rest is kept" {
+  run _ha "health_survey_repos '$REPO_LIST'"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'alpha\nbeta' ]
+}
+
+@test "survey repos: the repos left out are named, as a JSON array" {
+  run _ha "health_empty_repos '$REPO_LIST'"
+  [ "$status" -eq 0 ]
+  [ "$output" = '["blank"]' ]
+  run _ha "health_empty_repos '[{\"name\":\"alpha\",\"isEmpty\":false}]'"
+  [ "$output" = '[]' ]
+}
+
+@test "survey repos: a repo whose isEmpty is unknown is surveyed, not dropped" {
+  run _ha "health_survey_repos '[{\"name\":\"alpha\"},{\"name\":\"beta\",\"isEmpty\":null}]'"
+  [ "$output" = $'alpha\nbeta' ]
+}
+
+@test "survey repos: a list that is not JSON fails instead of surveying nothing" {
+  run _ha "health_survey_repos 'oops'"
+  [ "$status" -ne 0 ]
+}
+
+# ── health_preflight_issue (#1898) ──────────────────────────────────────────
+# Stub gh for the issue calls: `issue list` prints $LIST_OUT and exits $LIST_RC;
+# `issue create` / `issue comment` exit $WRITE_RC and save the body they got.
+_issue() {
+  cat > "$STUB_DIR/gh" <<'EOS'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+if [ "$1 $2" = "issue list" ]; then
+  printf '%s' "${LIST_OUT:-[]}"
+  exit "${LIST_RC:-0}"
+fi
+while [ $# -gt 0 ]; do
+  [ "$1" = "--body" ] && printf '%s' "$2" > "$GH_LOG.body"
+  shift
+done
+[ "${WRITE_RC:-0}" -eq 0 ] || { echo "gh: Forbidden (HTTP 403)" >&2; exit "$WRITE_RC"; }
+echo "https://github.com/combsmith/.github/issues/7"
+EOS
+  run --separate-stderr env PATH="$STUB_DIR:$PATH" bash -c \
+    "set -euo pipefail; source '$LIB'; health_preflight_issue combsmith/.github combsmith/alpha https://example.test/run/1 ${1:-false}"
+}
+
+@test "preflight issue: none open → one is created, naming the probed repo and the run" {
+  export LIST_OUT='[{"number":3,"title":"fix: something else"}]'
+  _issue
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create ' "$GH_LOG")" -eq 1 ]
+  run ! grep -q '^issue comment ' "$GH_LOG"
+  grep -q -- '--repo combsmith/.github' "$GH_LOG"
+  grep -q 'combsmith/alpha' "$GH_LOG.body"
+  grep -q 'https://example.test/run/1' "$GH_LOG.body"
+  grep -q 'Dependabot alerts: Read-only' "$GH_LOG.body"
+  # One probe says nothing about the other repos (#1616).
+  run ! grep -qiE 'every repo|any repo|(in|of|for) all repo' "$GH_LOG.body"
+}
+
+@test "preflight issue: the title it creates is one it finds again" {
+  _issue
+  local title
+  title=$(_ha 'printf %s "$HEALTH_PREFLIGHT_ISSUE_TITLE"')
+  grep -qF -- "--title $title" "$GH_LOG"
+  : > "$GH_LOG"
+  LIST_OUT=$(jq -cn --arg t "$title" '[{number: 7, title: $t}]')
+  export LIST_OUT
+  _issue
+  grep -q '^issue comment 7 ' "$GH_LOG"
+  run ! grep -q '^issue create ' "$GH_LOG"
+}
+
+@test "preflight issue: #1898, filed by the analysis, is refreshed; the oldest match wins" {
+  export LIST_OUT='[{"number":1999,"title":"fix: health survey cannot read Dependabot alerts (again)"},{"number":1898,"title":"fix: health survey cannot read Dependabot alerts in any repo (ORG_SCORECARD_TOKEN 403)"}]'
+  _issue
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue comment 1898 ' "$GH_LOG")" -eq 1 ]
+  [ "$(grep -cE '^issue (create|comment) ' "$GH_LOG")" -eq 1 ]
+}
+
+@test "preflight issue: a dry run makes no gh call and says so" {
+  _issue true
+  [ "$status" -eq 0 ]
+  [ ! -s "$GH_LOG" ]
+  [[ "$stderr" == *"dry run"* ]]
+}
+
+@test "preflight issue: an unreadable issue list warns and never creates a duplicate" {
+  export LIST_RC=1
+  _issue
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"::warning::"* ]]
+  run ! grep -qE '^issue (create|comment) ' "$GH_LOG"
+}
+
+@test "preflight issue: a failed create or comment is a warning, so the survey still runs" {
+  export WRITE_RC=1
+  _issue
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"::warning::"*"HTTP 403"* ]]
+  export LIST_OUT='[{"number":1898,"title":"fix: health survey cannot read Dependabot alerts"}]'
+  _issue
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"::warning::"*"HTTP 403"* ]]
+}

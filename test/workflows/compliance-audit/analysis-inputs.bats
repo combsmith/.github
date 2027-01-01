@@ -195,3 +195,36 @@ print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["health-survey
   grep -q 'default_branch' <<< "$script"
   [[ "$script" != *'branches/main/protection'* ]]
 }
+
+# ── preflight issue and empty repos (#1898) ──────────────────────────────────
+
+@test "preflight issue: collect files it on a 403, before the survey loop, honouring dry_run" {
+  step health-survey "Collect runtime health telemetry" env
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(jq -r .SURVEY_DRY_RUN <<< "$output")" = "\${{ inputs.dry_run || 'false' }}" ]
+  step health-survey "Collect runtime health telemetry" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local script probe_line issue_line loop_line
+  script="$(jq -r . <<< "$output")"
+  probe_line="$(grep -n 'health_dependabot_preflight ' <<< "$script" | head -1 | cut -d: -f1)"
+  issue_line="$(grep -n 'health_preflight_issue ' <<< "$script" | head -1 | cut -d: -f1)"
+  loop_line="$(grep -n '::group::Health survey' <<< "$script" | head -1 | cut -d: -f1)"
+  # The call spans two lines; its last argument is the dry-run flag.
+  grep -A1 'health_preflight_issue ' <<< "$script" | grep -q '"\$SURVEY_DRY_RUN"$'
+  [ -n "$probe_line" ]
+  [ -n "$issue_line" ]
+  [ -n "$loop_line" ]
+  [ "$probe_line" -lt "$issue_line" ]
+  [ "$issue_line" -lt "$loop_line" ]
+}
+
+@test "repo discovery: empty repos are skipped and recorded in the report" {
+  step health-survey "Collect runtime health telemetry" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local script
+  script="$(jq -r . <<< "$output")"
+  grep -q -- '--json name,isEmpty' <<< "$script"
+  grep -q 'health_survey_repos ' <<< "$script"
+  grep -q 'health_empty_repos ' <<< "$script"
+  grep -q '\.skipped_empty_repos' <<< "$script"
+}

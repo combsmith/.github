@@ -157,6 +157,8 @@ jobs:
 
       - name: Collect runtime health telemetry
         id: collect
+        env:
+          SURVEY_DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
           # shellcheck source=scripts/lib/health-alerts.sh
@@ -166,14 +168,22 @@ jobs:
           TARGET_REPO="${{ inputs.target_repo || '' }}"
           REPORT_FILE=$(mktemp)
 
-          # Get list of repos to scan
+          # Get list of repos to scan. Empty repos (no commits) have nothing to
+          # survey; they are left out and named in the report (#1898). An
+          # explicit target_repo is always surveyed.
+          EMPTY_REPOS='[]'
           if [ -n "$TARGET_REPO" ]; then
             if [[ "$TARGET_REPO" != */* ]]; then
               TARGET_REPO="$ORG/$TARGET_REPO"
             fi
             REPOS="${TARGET_REPO#"$ORG/"}"
           else
-            REPOS=$(gh repo list "$ORG" --no-archived --limit 100 --json name -q '.[].name')
+            REPO_LIST=$(gh repo list "$ORG" --no-archived --limit 100 --json name,isEmpty)
+            REPOS=$(health_survey_repos "$REPO_LIST")
+            EMPTY_REPOS=$(health_empty_repos "$REPO_LIST")
+            if [ "$EMPTY_REPOS" != "[]" ]; then
+              echo "::notice::Health survey: empty repos skipped (no commits): $(jq -r 'join(", ")' <<< "$EMPTY_REPOS")"
+            fi
           fi
 
           echo '{"scan_date":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","org":"'"$ORG"'","repos":[]}' > "$REPORT_FILE"
@@ -191,6 +201,11 @@ jobs:
           for REPO in $REPOS; do PREFLIGHT_REPO="$ORG/$REPO"; break; done
           if [ -n "$PREFLIGHT_REPO" ]; then
             PREFLIGHT=$(health_dependabot_preflight "$PREFLIGHT_REPO")
+          fi
+          # Tracked before the loop, so a later failure cannot hide it (#1898).
+          if [ "$PREFLIGHT" = "forbidden" ]; then
+            health_preflight_issue "$GITHUB_REPOSITORY" "$PREFLIGHT_REPO" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$SURVEY_DRY_RUN"
           fi
 
           for REPO in $REPOS; do
@@ -318,8 +333,9 @@ jobs:
 
           DEPENDABOT_READ=$(health_dependabot_read_summary "$(cat "$REPORT_FILE")")
           jq --argjson n "$UNKNOWN_REPOS" --argjson d "$DEPENDABOT_READ" \
-            --arg probed "$PREFLIGHT_REPO" --arg probe "$PREFLIGHT" \
+            --arg probed "$PREFLIGHT_REPO" --arg probe "$PREFLIGHT" --argjson empty "$EMPTY_REPOS" \
             '.repos_with_unknown_alert_counts = $n
+             | .skipped_empty_repos = $empty
              | .dependabot_read = ($d + {preflight: {repo: $probed, result: $probe}})' \
             "$REPORT_FILE" > "${REPORT_FILE}.tmp"
           mv "${REPORT_FILE}.tmp" "$REPORT_FILE"
@@ -352,6 +368,7 @@ jobs:
           echo "## Health Survey Results" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repos scanned:** $(echo "$REPOS" | wc -w | tr -d ' ')" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Empty repos skipped:** $(jq -r 'if length > 0 then join(", ") else "none" end' <<< "$EMPTY_REPOS")" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Total finding score:** $TOTAL_FINDINGS" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Report partial:** $(jq -r .partial "$REPORT_FILE") ($(jq -r '.errors | length' "$REPORT_FILE") error(s) recorded in \`errors\`)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$UNKNOWN_REPOS" -gt 0 ]; then
@@ -467,6 +484,7 @@ jobs:
               readable repo counts and `unreadable_repos`, computed from the per-repo results, plus
               the one-repo `preflight` probe (`forbidden` = HTTP 403 on that repo). Quote these
               figures; never describe a 403 on the probed repo as "every repo".
+            - `skipped_empty_repos` in the report: repos with no commits, not surveyed. Not a finding.
             - Completeness: `partial` in the report is `true` when any read failed, and `errors` lists
               why — `source`, `message`, `fails_job` (and the failing `step` when the error is what
               failed the survey job). Quote `errors` when naming why the survey input is partial;
@@ -483,7 +501,10 @@ jobs:
               permission, rate limit or API error. Never treat such a repo as having no alerts and
               never file a per-repo alert issue from it. When counts are unknown, file ONE issue in
               `${{ github.repository }}` about the health-survey telemetry gap (which counts, how
-              many repos, likely cause), deduplicated against existing open issues. That repo's
+              many repos, likely cause), deduplicated against existing open issues. On a `forbidden`
+              preflight the survey itself opens or refreshes the issue titled
+              `fix: health survey cannot read Dependabot alerts…`: when it is open, do not file or
+              comment again for the Dependabot counts. That repo's
               `finding_score` excludes the unknown counts, so it is a lower bound.
             - **Branch protection** (`branch_protection` per repo) covers the default branch's classic
               protection AND its effective rules (org/repo rulesets): `sources` names which apply.
