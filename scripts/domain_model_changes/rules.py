@@ -102,6 +102,8 @@ RULES: Dict[str, ChangeRule] = {
     "transition/guard-loosened": _rule(SAFE, "", "A guard allows everything it did, and more."),
     "transition/guard-tightened": _rule(BREAKING, "instances callers", "A guard allows less. A stored event may not replay.", _ALLOW_OLD),
     "transition/guard-unclear": _rule(UNDECIDED, "instances callers", "A guard changed, and it cannot be shown that it only got looser.", _ALLOW_OLD),
+    "transition/may-overlap": _rule(UNDECIDED, "instances callers", "Two transitions for one event may now both hold. Only one may, so the event would fail.",
+                                    "Write the guards so that no two can hold together."),
     # Events.
     "event/added": _rule(SAFE, "", "An event type is new."),
     "event/removed": _rule(BREAKING, "stored-events consumers", "An event type is gone, but events of that type stay stored.",
@@ -279,7 +281,7 @@ CONSTRUCTS: Dict[str, Tuple[str, ...]] = {
     "aggregates.*.lifecycle.transitions[].from": _TRANSITION,
     "aggregates.*.lifecycle.transitions[].to": _TRANSITION,
     "aggregates.*.lifecycle.transitions[].event": _TRANSITION,
-    "aggregates.*.lifecycle.transitions[].guard": ("transition/guard-loosened", "transition/guard-tightened", "transition/guard-unclear", "rule/rewritten"),
+    "aggregates.*.lifecycle.transitions[].guard": ("transition/guard-loosened", "transition/guard-tightened", "transition/guard-unclear", "transition/may-overlap", "rule/rewritten"),
     "aggregates.*.refusals.absent": ("aggregate/refusal-changed",),
     "aggregates.*.refusals.present": ("aggregate/refusal-changed",),
     "aggregates.*.refusals.transition": ("aggregate/refusal-changed", "aggregate/refusal-added", "aggregate/refusal-removed"),

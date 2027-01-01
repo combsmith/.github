@@ -5,6 +5,7 @@ Things are matched by name. A rename is a removal and an addition, and is report
 
 from __future__ import annotations
 
+import itertools
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import looser, old_cases
@@ -413,6 +414,15 @@ class Comparison:
         for a, b in pairs:
             self._condition(_rule_of(old[a], "guard"), _rule_of(new[b], "guard"), here + (b,), "transition/guard-", "the guard of %s" % shown(new[b]))
 
+        # Only one transition may fire. What is new or allows more may now hold together with one that was there.
+        kept = {b for _, b in pairs}
+        wider = set(after) | {b for a, b in pairs if looser.compare(_rule_of(old[a], "guard"), _rule_of(new[b], "guard")) == looser.LOOSER}
+        for one, other in itertools.combinations(range(len(new)), 2):
+            if {one, other} & wider and {one, other} & kept and all(new[one][key] == new[other][key] for key in ("from", "event")):
+                if not looser.exclusive(_rule_of(new[one], "guard"), _rule_of(new[other], "guard")):
+                    self._here(here + (one if one in wider else other,), "transition/may-overlap",
+                               "%s and %s may both hold now" % (shown(new[one]), shown(new[other])))
+
     # Events.
     def _events(self) -> None:
         for name in self._names("events", "event", "event"):
@@ -606,13 +616,13 @@ def compare(old: List[Unit], new: List[Unit]) -> List[Change]:
     """Every change between two versions of a set of models, in one fixed order: what blocks comes first, then by place."""
     found: List[Change] = []
     sides = {BASE: old, HEAD: new}
-    files = {side: {unit.place: unit.files for unit in units} for side, units in sides.items()}
+    files = {side: [unit.files for unit in units] for side, units in sides.items()}
     contexts: Dict[str, Dict[str, Unit]] = {BASE: {}, HEAD: {}}
     unreadable = {unit.place for units in sides.values() for unit in units if unit.model is None}
     for side, units in sides.items():
         other = files[HEAD if side == BASE else BASE]
         for unit in units:
-            if unit.findings and other.get(unit.place) != unit.files:
+            if unit.findings and unit.files not in other:
                 found.append(_invalid(unit, side))
             if unit.context in contexts[side]:
                 found.append(_plain_finding(unit, side, "context/duplicated", "the context '%s' is also in '%s'" % (unit.context, contexts[side][unit.context].place)))

@@ -56,10 +56,11 @@ def _run(args: argparse.Namespace) -> int:
     base = sides.commit(args.base) if args.event is None else sides.merge_base_of_event(args.event, args.event_base)
     before, after = {}, {}
     for root in roots:
-        before.update(sides.files_at(base, root))
-        after.update(sides.files_here(root) if args.head is None else sides.files_at(args.head, root))
-    if args.paths and not before and not after:
-        raise ReadError("no model below %s, on the base or now; check the path" % ", ".join(roots))
+        was, now = sides.files_at(base, root), sides.files_here(root) if args.head is None else sides.files_at(args.head, root)
+        if args.paths and not was and not now:
+            raise ReadError("no model below %s, on the base or now; check the path" % root)
+        before.update(was)
+        after.update(now)
     old, new = sides.units(before), sides.units(after)
     changes = compare(old, new)
     subject = report.approval_subject(old, new, changes)

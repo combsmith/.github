@@ -175,7 +175,7 @@ def test_a_broken_model_that_did_not_change_is_no_change(compared):
 
 def test_a_broken_model_that_did_not_change_stays_no_change_when_another_joins_it(compared):
     other = BASE.replace("context: help-desk", "context: front-desk")
-    code, found = compared({"models/a.yaml": BROKEN}, {"models/b.yaml": other})
+    code, found = compared({"models/a.yaml": BASE + "extra: 1\n"}, {"models/b.yaml": other})
     assert (code, rules(found)) == (0, ["context/added"])
 
 

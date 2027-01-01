@@ -275,6 +275,7 @@ constructs from the language's schema and fails when one has no rule.
 | `transition/guard-loosened` | safe | nobody | A guard allows everything it did, and more. |
 | `transition/guard-tightened` | **breaking** | instances, callers | A guard allows less. A stored event may not replay. |
 | `transition/guard-unclear` | **undecided** | instances, callers | A guard changed, and it cannot be shown that it only got looser. |
+| `transition/may-overlap` | **undecided** | instances, callers | Two transitions for one event may now both hold. Only one may, so the event would fail. |
 | `transition/removed` | **breaking** | instances, callers | A transition is gone. Instances in its state lose that way out, and a stored event may not replay. |
 | `translation/added` | safe | nobody | A translation is new. It issues commands nobody issued before; it breaks nobody. |
 | `translation/removed` | **breaking** | senders, reactions | A translation is gone, so its command is no longer issued. |

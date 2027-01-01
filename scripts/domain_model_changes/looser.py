@@ -23,6 +23,8 @@ _LITERALS = ("int", "text", "date", "instant", "enum")
 # Operators kept as they are, over operands in normal form. Any operator not handled here or below is an error, not a guess.
 _OPAQUE = ("contains", "length", "count", "present", "or_else", "sub", "neg", "to_decimal", "add_days", "days_between")
 
+_SOMETIMES = ("if", "match", "unwrap", "all", "any", "sum")
+
 
 def _ordered(items) -> list:
     return sorted(set(items), key=repr)
@@ -42,6 +44,19 @@ def _merged(kind: str, parts: List[Form]) -> List[Form]:
     return others + (joined if kind == "or" else [("not", member) for member in joined])
 
 
+def _may_fail(form) -> FrozenSet[Form]:
+    """The parts that may have no value: adding days can leave the range of dates.
+
+    What is worked out only sometimes counts as a whole, so that taking a part out of it is not taken for no change.
+    """
+    if not isinstance(form, tuple):
+        return frozenset()
+    found = frozenset(part for child in form for part in _may_fail(child))
+    if form[:1] == ("add_days",):
+        return found | {form}
+    return frozenset((form,)) if found and form[0] in _SOMETIMES else found
+
+
 def _junction(kind: str, parts) -> Form:
     """An "and" or an "or": flat, without repeats, in one order."""
     unit, zero = (TRUE, FALSE) if kind == "and" else (FALSE, TRUE)
@@ -51,7 +66,7 @@ def _junction(kind: str, parts) -> Form:
     flat = _merged(kind, flat)
     kept = _ordered(part for part in flat if part != unit)
     if zero in kept:
-        return zero
+        kept = [zero] + [part for part in kept if _may_fail(part)]  # each operand is worked out, also when it cannot matter
     if len(kept) < 2:
         return kept[0] if kept else unit
     return (kind,) + tuple(kept)
@@ -216,14 +231,6 @@ class _Prover:
         return a[2] == b[2] and a[1][0] == b[1][0] == "lit" and _holds(b[1], a[1], strict)
 
 
-def _may_fail(form) -> FrozenSet[Form]:
-    """The parts that may have no value: adding days can leave the range of dates."""
-    if not isinstance(form, tuple):
-        return frozenset()
-    found = frozenset(part for child in form for part in _may_fail(child))
-    return found | {form} if form[:1] == ("add_days",) else found
-
-
 def same(old: dict, new: dict) -> bool:
     """Whether two rules or values are the same in normal form."""
     return normal(old) == normal(new)
@@ -240,3 +247,8 @@ def compare(old: dict, new: dict) -> str:
     if wider:
         return SAME if narrower and _may_fail(after) == _may_fail(before) else LOOSER
     return TIGHTER if narrower else UNCLEAR
+
+
+def exclusive(one: dict, other: dict) -> bool:
+    """Whether a proof was found that two rules are never true together."""
+    return _Prover().implies(normal(one), negated(normal(other)))
