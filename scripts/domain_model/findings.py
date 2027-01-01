@@ -54,6 +54,7 @@ RULES: Dict[str, str] = {
     # Aggregates and state machines.
     "aggregate/identity": "An aggregate names a required id state field as its identity.",
     "aggregate/identity-missing": "Its commands and events carry the aggregate's identity field.",
+    "aggregate/transition-refusal": "An aggregate names a transition refusal exactly when it has a lifecycle.",
     "aggregate/no-creating-event": "An aggregate has an event that creates it.",
     "machine/field": "The lifecycle field is a required state field of an enum type.",
     "machine/unreachable-state": "Every state can be reached from the initial state.",
@@ -97,6 +98,8 @@ RULES: Dict[str, str] = {
     "case/projection-conflict": "A projection inserts only new rows and updates or deletes existing ones.",
     "case/evaluation-error": "Every rule in a case evaluates to a value.",
     "case/then-mismatch": "The outcome a case expects is the outcome the rules give.",
+    "case/transition-not-covered": "Every transition is fired by the command of a state change case.",
+    "case/policy-outcome-not-covered": "Every outcome of a policy is shown by an automation case.",
 }
 
 

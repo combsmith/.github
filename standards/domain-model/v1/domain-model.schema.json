@@ -709,15 +709,13 @@
           },
           "required": [
             "absent",
-            "present",
-            "transition"
+            "present"
           ]
         }
       },
       "required": [
         "identity",
         "state",
-        "lifecycle",
         "refusals"
       ]
     },

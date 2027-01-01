@@ -7,7 +7,7 @@ outcome it expects. A case that expects anything else fails.
 from __future__ import annotations
 
 import json
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import patterns
 from .expr import EvalError, Evaluator
@@ -34,6 +34,11 @@ class Outcome(NamedTuple):
     rejected: Optional[str]
     events: List[Tuple[str, dict]]
     state: Optional[dict]
+    transitions: Tuple[Tuple[str, int], ...] = ()  # (aggregate, position) of each transition an accepted command fired
+
+
+# The outcomes of a policy.
+ISSUED, NOT_WHEN, NO_ROW = "issued", "not-when", "no-row"
 
 
 def plain(value):
@@ -56,6 +61,7 @@ class Engine:
         self.model = model
         self.report = model.report
         self.evaluator = Evaluator(model)
+        self.fired: List[Tuple[str, int]] = []  # every transition taken, in order
 
     # Decoding example data against declared types.
     def decode_record(self, data: dict, fields: Fields, src: Src, what: str) -> Optional[dict]:
@@ -185,7 +191,7 @@ class Engine:
     def apply(self, aggregate: str, state: Optional[dict], event: str, data: dict) -> dict:
         """Return the state after ``event``. Raise Refused or Problem when the rules forbid it."""
         decl = self.model.section("aggregates")[aggregate]
-        lifecycle = decl["lifecycle"]
+        lifecycle = decl.get("lifecycle")
         creates = bool(self.model.section("events")[event].get("creates"))
         if creates != (state is None):
             raise Refused("%s %s" % (event, "needs a %s that exists" % aggregate if state is None else "creates a %s that already exists" % aggregate))
@@ -193,10 +199,14 @@ class Engine:
         env = {"event": data, "state": state}
         if creates:
             new = {name: [] for name, field in fields.items() if field.is_list}
-            new[lifecycle["field"]] = lifecycle["initial"]
+            if lifecycle:
+                new[lifecycle["field"]] = lifecycle["initial"]
         else:
-            new = dict(state)
-            new[lifecycle["field"]] = self._transition(lifecycle, state, event, env)
+            new = dict(state)  # without a lifecycle, every event of an instance that exists applies
+            if lifecycle:
+                index = self._transition(lifecycle, state, event, env)
+                new[lifecycle["field"]] = lifecycle["transitions"][index]["to"]
+                self.fired.append((aggregate, index))
         for change in self.model.section("events")[event]["changes"]:
             self._change(change, new, env)
         self._checked(new, fields, "after %s" % event)
@@ -205,16 +215,17 @@ class Engine:
             raise Problem("case/invariant-violated", "after %s: %s" % (event, "; ".join(broken)))
         return new
 
-    def _transition(self, lifecycle: dict, state: dict, event: str, env: dict) -> str:
+    def _transition(self, lifecycle: dict, state: dict, event: str, env: dict) -> int:
+        """The position of the one transition that fires."""
         current = state[lifecycle["field"]]
-        enabled = [t for t in lifecycle["transitions"]
+        enabled = [i for i, t in enumerate(lifecycle["transitions"])
                    if t["from"] == current and t["event"] == event and ("guard" not in t or self.evaluator.value(t["guard"], env))]
         if not enabled:
             raise Refused("no transition from '%s' on %s is allowed" % (current, event))
         if len(enabled) > 1:
             raise Problem("case/ambiguous-transition", "%d transitions from '%s' on %s can fire; their guards overlap"
                           % (len(enabled), current, event))
-        return enabled[0]["to"]
+        return enabled[0]
 
     def _change(self, change: dict, new: dict, env: dict) -> None:
         if "set" in change:
@@ -257,6 +268,7 @@ class Engine:
                 return Outcome(rule["rejection"], [], None)
         events = []
         current = state
+        before = len(self.fired)
         for emit in command["emits"]:
             if "when" in emit and not self.evaluator.value(emit["when"], env):
                 continue
@@ -267,7 +279,7 @@ class Engine:
             except Refused:
                 return Outcome(refusals["transition"], [], None)
             events.append((emit["event"], record))
-        return Outcome(None, events, current)
+        return Outcome(None, events, current, tuple(self.fired[before:]))
 
     # Read models.
     def project(self, name: str, events: List[Tuple[str, dict]]) -> Dict[object, dict]:
@@ -296,17 +308,18 @@ class Engine:
         rows[key] = self._checked(row, fields, "row of %s after %s" % (name, projection["event"]))
 
     # Policies and translations.
-    def react(self, name: str, event: dict, rows: Optional[Dict[object, dict]]) -> List[Tuple[str, dict]]:
+    def react(self, name: str, event: dict, rows: Optional[Dict[object, dict]]) -> Tuple[str, List[Tuple[str, dict]]]:
+        """The outcome of a policy, ISSUED, NOT_WHEN or NO_ROW, and the commands it issues."""
         policy = self.model.section("policies")[name]
         env = {"event": event}
         if "reads" in policy:
             row = rows.get(self.evaluator.value(policy["reads"]["key"], env))
             if row is None:
-                return []
+                return NO_ROW, []
             env["row"] = row
         if "when" in policy and not self.evaluator.value(policy["when"], env):
-            return []
-        return [self.issue(policy, env)]
+            return NOT_WHEN, []
+        return ISSUED, [self.issue(policy, env)]
 
     def issue(self, decl: dict, env: dict) -> Tuple[str, dict]:
         fields = self.model.fields("commands", decl["issues"])
@@ -320,6 +333,8 @@ class CaseRunner:
         self.model = model
         self.report = model.report
         self.engine = Engine(model)
+        self.fired: Set[Tuple[str, int]] = set()  # transitions that the command of a case fired
+        self.shown: Set[Tuple[str, str]] = set()  # outcomes of policies that a case showed
 
     def run(self) -> int:
         count = 0
@@ -334,7 +349,27 @@ class CaseRunner:
                     self.report.add(case_src, problem.rule, "case '%s': %s" % (case["name"], problem.message))
                 except EvalError as error:
                     self.report.add(case_src, "case/evaluation-error", "case '%s': %s" % (case["name"], error))
+        if not len(self.report):
+            self._coverage()
         return count
+
+    def _coverage(self) -> None:
+        """Every transition and every policy outcome needs a case. Checked once every case passes."""
+        for name, aggregate in self.model.section("aggregates").items():
+            for index, transition in enumerate(aggregate.get("lifecycle", {}).get("transitions", [])):
+                if (name, index) not in self.fired:
+                    self.report.add(self.model.src("aggregates", name, "lifecycle", "transitions", index), "case/transition-not-covered",
+                                    "no state change case fires this transition of %s (from '%s' to '%s' on %s%s); "
+                                    "the command in 'when' must cause it, and a 'given' history does not count"
+                                    % (name, transition["from"], transition["to"], transition["event"],
+                                       ", with its guard true" if "guard" in transition else ""))
+        for name, policy in self.model.section("policies").items():
+            src = self.model.src("policies", name)
+            if (name, ISSUED) not in self.shown:
+                self.report.add(src, "case/policy-outcome-not-covered", "no automation case shows %s issuing %s" % (name, policy["issues"]))
+            if "when" in policy and (name, NOT_WHEN) not in self.shown:
+                self.report.add(src.at("when"), "case/policy-outcome-not-covered",
+                                "no automation case shows %s issuing nothing because its 'when' is false" % name)
 
     # Decoding the parts of a case. None means a problem was reported.
     def _instances(self, items: List[dict], src: Src, key: str, section: str, single: bool = False) -> Optional[List[Tuple[str, dict]]]:
@@ -391,6 +426,7 @@ class CaseRunner:
         identity = data[self.model.section("aggregates")[aggregate]["identity"]]
         first = self.model.section("events")[command["emits"][0]["event"]]
         outcome = self.engine.decide(name, data, streams.get((aggregate, identity)), bool(first.get("creates")))
+        self.fired.update(outcome.transitions)
         self._compare_outcome(case, src, then, outcome, expected_events, expected_state)
 
     def _compare_outcome(self, case: dict, src: Src, then: dict, outcome: Outcome, expected_events, expected_state) -> None:
@@ -443,7 +479,8 @@ class CaseRunner:
         events = given + trigger
         self.engine.history(events)
         rows = self.engine.project(policy["reads"]["read_model"], events) if "reads" in policy else None
-        actual = self.engine.react(name, trigger[0][1], rows)
+        outcome, actual = self.engine.react(name, trigger[0][1], rows)
+        self.shown.add((name, outcome))
         self._compare(src.at("then", "commands"), case["name"], "commands", self._named(expected, "command"), self._named(actual, "command"))
 
     def _translation(self, body: dict, case: dict, src: Src) -> None:

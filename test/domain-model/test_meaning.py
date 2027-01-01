@@ -188,11 +188,15 @@ def test_an_unknown_initial_state_is_reported(findings_for):
     (("", ""), True),
     ((", guard: { bool: true }", ""), True),
     ((", guard: { bool: true }", ", guard: { bool: true }"), True),
-    ((", guard: { bool: true }", ", guard: { bool: false }"), False),
 ])
 def test_two_transitions_for_one_state_and_event_need_guards_that_differ(guards, ambiguous, findings_for):
     lines = "".join("        - { from: open, to: shut, event: TicketClosed%s }\n" % guard for guard in guards)
     assert rules(findings_for(edited((TRANSITION, lines)))) == (["machine/ambiguous-transition"] if ambiguous else [])
+
+
+def test_a_transition_whose_guard_is_never_true_cannot_be_covered(findings_for):
+    lines = "".join("        - { from: open, to: shut, event: TicketClosed, guard: { bool: %s } }\n" % guard for guard in ("true", "false"))
+    assert rules(findings_for(edited((TRANSITION, lines)))) == ["case/transition-not-covered"]
 
 
 def test_a_guard_reads_the_state_before_the_event_and_the_event(findings_for):
@@ -279,7 +283,9 @@ def test_a_case_can_expect_an_accepted_command_that_emits_nothing(findings_for):
     emit = "      - event: NoteAdded\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
     conditional = "      - event: NoteAdded\n        when: { ne: [{ ref: command.note.body }, { text: \"tray two\" }] }\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
     expected = "          events:\n            - event: NoteAdded\n              with: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray two\" } }\n      - name: an-empty-note"
-    assert findings_for(edited((emit, conditional), (expected, "          events: []\n      - name: an-empty-note"))) == []
+    other = ("          events: []\n      - name: another-note-is-added\n        given:\n" + OPENED
+             + "        when: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray three\" } }\n        then:\n" + expected.replace("tray two", "tray three"))
+    assert findings_for(edited((emit, conditional), (expected, other))) == []
 
 
 def test_preconditions_are_checked_in_order_and_the_first_failure_is_the_rejection(findings_for):
@@ -423,7 +429,7 @@ READS = """    reads:
 
 
 def test_a_policy_can_read_a_row_and_does_nothing_without_one(findings_for):
-    with_row = edited((POLICY_WHEN, READS + "    when: { not: { ref: row.is_closed } }\n"))
+    with_row = edited((POLICY_WHEN, READS + "    when: { and: [{ not: { ref: row.is_closed } }, { eq: [{ ref: event.note.body }, { text: \"please close\" }] }] }\n"))
     assert findings_for(with_row) == []
     no_row = with_row.replace("key: { ref: event.ticket_id }\n    when", "key: { ref: event.note.note_id }\n    when")
     found = findings_for(no_row)
@@ -440,7 +446,7 @@ def test_a_policy_whose_condition_is_false_issues_nothing(findings_for):
     assert rules(found) == ["case/then-mismatch"] and "the rules give []" in found[0][1]
     quiet = edited((POLICY_WHEN, '    when: { eq: [{ ref: event.note.body }, { text: "shut it" }] }\n'),
                    ("          commands:\n            - command: CloseTicket\n              with: { ticket_id: t-1, closed_on: \"2026-02-03\" }\n", "          commands: []\n"))
-    assert findings_for(quiet) == []
+    assert findings_for(quiet) == [("case/policy-outcome-not-covered", "no automation case shows CloseTicketOnRequest issuing CloseTicket")]
 
 
 def test_an_automation_case_is_triggered_by_the_policy_event(findings_for):

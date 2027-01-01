@@ -1,0 +1,2 @@
+rules/case/policy-outcome-not-covered/invalid.yaml:163:5: case/policy-outcome-not-covered: no automation case shows CloseTicketOnRequest issuing nothing because its 'when' is false (at /policies/CloseTicketOnRequest/when)
+invalid: problems found: 1

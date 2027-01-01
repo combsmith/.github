@@ -129,5 +129,6 @@ class Model:
     def record_fields(self, name: str) -> Fields:
         return self.fields(self.record_section(name), name)
 
-    def lifecycle_field(self, aggregate: str) -> str:
-        return self.section("aggregates")[aggregate]["lifecycle"]["field"]
+    def lifecycle_field(self, aggregate: str) -> Optional[str]:
+        """The state field a lifecycle owns. None for an aggregate without a lifecycle."""
+        return self.section("aggregates")[aggregate].get("lifecycle", {}).get("field")

@@ -12,7 +12,7 @@ INVALID = "rules/schema/value/invalid.yaml"
 
 
 def test_exit_0_for_a_valid_model(run_cli):
-    assert run_cli(VALID) == (0, "valid: cases run: 7\n", "")
+    assert run_cli(VALID) == (0, "valid: cases run: 8\n", "")
 
 
 def test_exit_1_for_an_invalid_model_and_every_problem_is_printed(run_cli):
@@ -97,7 +97,7 @@ def test_an_unreadable_path_stops_the_run_before_any_verdict(run_cli):
 
 
 def test_a_folder_is_one_model_made_of_a_context_and_its_slices(run_cli):
-    assert run_cli("rules/model/slice-context/valid") == (0, "valid: cases run: 7\n", "")
+    assert run_cli("rules/model/slice-context/valid") == (0, "valid: cases run: 8\n", "")
 
 
 def test_a_slice_document_alone_is_not_a_model(run_cli):
@@ -127,7 +127,7 @@ def test_json_output_is_complete_and_sorted(run_cli):
 
 def test_json_output_for_a_valid_model(run_cli):
     code, out, _ = run_cli("--format", "json", VALID)
-    assert code == 0 and json.loads(out) == {"valid": True, "cases": 7, "findings": []}
+    assert code == 0 and json.loads(out) == {"valid": True, "cases": 8, "findings": []}
 
 
 def test_list_rules_prints_every_rule_once(run_cli):

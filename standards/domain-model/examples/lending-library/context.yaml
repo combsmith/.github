@@ -129,6 +129,20 @@ aggregates:
       present: MemberAlreadyExists
       transition: MemberAlreadySuspended
 
+  Edition:
+    description: >-
+      A catalogue entry. It has no states, so it has no lifecycle: once
+      catalogued it can be moved to another shelf any number of times.
+    identity: edition_id
+    state:
+      edition_id: { type: id }
+      isbn: { type: Isbn }
+      name: { type: text }
+      shelf: { type: text, optional: true }
+    refusals:
+      absent: EditionNotFound
+      present: EditionAlreadyCatalogued
+
 events:
   CopyLent:
     aggregate: Loan
@@ -204,6 +218,24 @@ events:
       suspended_on: { type: date }
     changes:
       - { set: suspended_on, to: { ref: event.suspended_on } }
+  EditionCatalogued:
+    aggregate: Edition
+    creates: true
+    fields:
+      edition_id: { type: id }
+      isbn: { type: Isbn }
+      name: { type: text }
+    changes:
+      - { set: edition_id, to: { ref: event.edition_id } }
+      - { set: isbn, to: { ref: event.isbn } }
+      - { set: name, to: { ref: event.name } }
+  EditionShelved:
+    aggregate: Edition
+    fields:
+      edition_id: { type: id }
+      shelf: { type: text }
+    changes:
+      - { set: shelf, to: { ref: event.shelf } }
 
 commands:
   LendCopy:
@@ -348,6 +380,32 @@ commands:
         with:
           member_id: { ref: command.member_id }
           suspended_on: { ref: command.suspended_on }
+  CatalogueEdition:
+    aggregate: Edition
+    fields:
+      edition_id: { type: id }
+      isbn: { type: Isbn }
+      name: { type: text }
+    emits:
+      - event: EditionCatalogued
+        with:
+          edition_id: { ref: command.edition_id }
+          isbn: { ref: command.isbn }
+          name: { ref: command.name }
+  ShelveEdition:
+    aggregate: Edition
+    fields:
+      edition_id: { type: id }
+      shelf: { type: text }
+    requires:
+      - name: the-shelf-is-named
+        rule: { gt: [{ length: { ref: command.shelf } }, { int: 0 }] }
+        rejection: ShelfNotNamed
+    emits:
+      - event: EditionShelved
+        with:
+          edition_id: { ref: command.edition_id }
+          shelf: { ref: command.shelf }
 
 read_models:
   OpenLoans:

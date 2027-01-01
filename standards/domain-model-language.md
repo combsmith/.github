@@ -242,6 +242,38 @@ aggregates:
 - Only a transition changes the lifecycle field. Only a creating event sets the identity.
 - Exactly one transition may fire for a state and an event. Two transitions for the same pair each need a guard.
 
+### An aggregate without a lifecycle
+
+An aggregate that has no real states leaves out `lifecycle`. Do not invent a one-state enum for it.
+
+```yaml
+aggregates:
+  Edition:                            # a catalogue entry: catalogued once, then shelved any number of times
+    identity: edition_id
+    state:
+      edition_id: { type: id }
+      isbn: { type: Isbn }
+      name: { type: text }
+      shelf: { type: text, optional: true }
+    refusals:
+      absent: EditionNotFound
+      present: EditionAlreadyCatalogued
+```
+
+What holds for it:
+
+- It still has an identity, at least one creating event, and a source for every state field. Invariants, the identity
+  rules and the naming rules apply as for any aggregate.
+- A creating event makes the instance, once. A creating event for an instance that exists is not a possible history,
+  and a creating command for it is rejected with `refusals.present`.
+- Every other event applies to an instance that exists, at any time and any number of times. Nothing but a
+  precondition of a command stops it, and the instance never ends.
+- An event for an instance that does not exist is not a possible history (`case/given-not-possible`). A command for
+  it is rejected with `refusals.absent`.
+- `refusals` names `absent` and `present` only. `transition` is an error here, and is required when there is a
+  lifecycle (`aggregate/transition-refusal`).
+- When some events are allowed only some of the time, that is a state: declare a lifecycle.
+
 ## Events and commands
 
 An event says which aggregate it belongs to, what it carries and what it changes. A change is one of `set` with `to`,
@@ -302,7 +334,8 @@ commands:
 2. Preconditions are checked in the order written. The first one that is false rejects with its `rejection`.
 3. Each `emits` entry whose `when` is true, or absent, builds its event from the command and the state before the
    command, then applies it. If no transition allows an event, the whole command is rejected with
-   `refusals.transition` and nothing is emitted.
+   `refusals.transition` and nothing is emitted. An aggregate without a lifecycle has no transitions, so this
+   rejection cannot happen there.
 4. After each event, every constraint and invariant must hold. A break here is not a rejection: it is a fault in the
    model, reported as `case/invariant-violated`. Declare the precondition that prevents it.
 
@@ -424,6 +457,25 @@ cases:
 - Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case
   and a case for each rejection its command declares.
 
+### Every transition and every policy outcome needs a case
+
+A model with a transition or a policy outcome that no case shows is invalid.
+
+- **A transition is covered** when a `state-change` case has its command accepted and an event that the command emits
+  fires that transition. The command in `when` must cause it (`case/transition-not-covered`).
+- **Each entry under `transitions` is one transition.** Two entries with the same `from`, `to` and `event` that
+  differ by guard are two transitions, and each needs a case that makes its own guard true.
+- **A `given` history does not count.** A transition that is taken only while the `given` events are replayed is not
+  covered. Nor is one in a case whose command is rejected, or one that only a `state-view` or `automation` case
+  passes through.
+- **A transition that no command can fire** cannot be covered, so it is reported. A guard that is never true is found
+  this way.
+- **A policy has one outcome, or two.** It issues its command. If it has a `when`, it also issues nothing because the
+  `when` is false. Each needs an `automation` case with that result (`case/policy-outcome-not-covered`). A case in
+  which a policy with `reads` issues nothing because the row does not exist shows neither outcome.
+- Coverage is reported only when every case passes, like every later layer. The finding points at the transition or
+  the policy and names it.
+
 ## What is checked
 
 Each row is a rule id and what must hold. `--list-rules` prints the same list. Each rule has a valid and an invalid
@@ -493,6 +545,7 @@ base model.
 | `aggregate/identity` | An aggregate names a required id state field as its identity. |
 | `aggregate/identity-missing` | Its commands and events carry the aggregate's identity field. |
 | `aggregate/no-creating-event` | An aggregate has an event that creates it. |
+| `aggregate/transition-refusal` | An aggregate names a transition refusal exactly when it has a lifecycle. |
 | `machine/field` | The lifecycle field is a required state field of an enum type. |
 | `machine/unreachable-state` | Every state can be reached from the initial state. |
 | `machine/dead-end` | A state with no way out is declared terminal. |
@@ -540,6 +593,8 @@ base model.
 | `case/projection-conflict` | A projection inserts only new rows and updates or deletes existing ones. |
 | `case/evaluation-error` | Every rule in a case evaluates to a value. |
 | `case/then-mismatch` | The outcome a case expects is the outcome the rules give. |
+| `case/transition-not-covered` | Every transition is fired by the command of a state change case. |
+| `case/policy-outcome-not-covered` | Every outcome of a policy is shown by an automation case. |
 
 ## What is not checked
 
@@ -549,8 +604,11 @@ The validator proves what the table above says and no more.
   break an invariant from a state no case reaches is not found.
 - **Guards are compared, not solved.** Two transitions for one state and event are rejected when one has no guard or
   both have the same guard. Guards that differ but overlap are found only when a case makes both true.
-- **Cases cover what you write.** The validator asks for one accepted case and one case for each declared rejection.
-  It does not ask for a case on every transition, branch, bound or policy outcome.
+- **Coverage stops at transitions, rejections and policy outcomes.** The validator asks for an accepted case for
+  each command, a case for each declared rejection, each transition and each policy outcome. It does not ask for a
+  case on every conditional `emits`, every branch of an `if` or `match`, every bound of a constraint, every
+  projection or every event of an aggregate without a lifecycle. Nor does it ask for a case where a policy reads a
+  row that does not exist, or for the aggregate's own refusals (`absent`, `present`, `transition`).
 - **Names are checked by shape.** It knows past forms by their ending and a fixed word list. It cannot tell that a
   word is a verb, so `OrderShipment` passes as a command whatever it means.
 - **Queries are type-checked, not run.** No case evaluates a `where`.

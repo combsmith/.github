@@ -91,16 +91,32 @@ requires us to avoid.
 
 ## Consequences
 
-- We own a language: about 2,600 lines of Python, a schema and 76 rules, each with a valid and an invalid fixture.
-- `standards/event-driven-services.md` ([#1878](https://github.com/combsmith/.github/pull/1878)) still says "no expressions, conditions" and shows a different example.
-  That file is not changed here; it needs a follow-up once both changes are merged.
+- We own a language: about 2,650 lines of Python, a schema and 79 rules, each with a valid and an invalid fixture.
+- A model needs more cases than before: one for each transition and each policy outcome. Writing them for the sample
+  found two transitions that no case had shown.
 - The validator is not a required check anywhere. A product repo adopts it in the pilot.
 - The standards table in `AGENTS.md` has no row for the language: the file is within 600 bytes of its 16 KB limit.
   `README.md` lists it.
+
+## Decided by the Maintainer on 2026-12-31
+
+- **A lifecycle is optional.** An aggregate with no real states leaves out `lifecycle`. A declared lifecycle is
+  checked in full. Without one, a creating event makes the instance once, every other event applies to an instance
+  that exists, and the aggregate names no transition refusal.
+- **Every transition and every policy outcome needs a case.** A transition is covered only by a state change case
+  whose command fires it. We took the stricter reading: a transition taken only in a `given` history does not count,
+  and two transitions that differ only by guard each need their own case.
 
 ## Open for the Maintainer
 
 - The name. "Domain model language" covers more than the event model; the services standard calls it the event model
   language.
-- Whether 1.0 should require a case for each policy outcome and each transition, not only each rejection.
+- The location: `standards/domain-model/v1/` for the schema and `scripts/domain_model/` for the validator.
+- Path confinement. The validator reads a model only from inside the working directory or its own checkout. The
+  other way to satisfy the code scanner is an inline suppression marker.
+- The identity rules. An emitted event takes its identity from the command, and a creating event sets the state
+  identity from its own, each with exactly `{ ref: ... }`. Nothing looser is accepted.
+- The pattern subset: characters, classes and repetition only; no groups, alternation or anchors.
 - Whether to check invariants over every reachable state, by a bounded search here or by export to a model checker.
+- Whether a case should also be required where a policy reads a row that does not exist. It is not required now,
+  because in some models no possible history gives that outcome.

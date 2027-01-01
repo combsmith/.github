@@ -48,6 +48,35 @@ cases:
         period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
         returned_on: "2026-03-20"
         fee_charged: "2.50"
+  - name: a-damaged-copy-returned-on-time-still-costs-a-fee
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    when: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged }
+    then:
+      events:
+        - event: CopyReturned
+          with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged, fee: "20.00" }
+  - name: an-overdue-loan-found-returned-by-its-due-date-closes
+    description: The return is dated by when the copy came back, which can be before the loan was marked overdue.
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: LoanMarkedOverdue
+        with: { loan_id: loan-1, as_of: "2026-03-17" }
+    when: { loan_id: loan-1, returned_on: "2026-03-16", condition: good }
+    then:
+      events:
+        - event: CopyReturned
+          with: { loan_id: loan-1, returned_on: "2026-03-16", condition: good, fee: "0.00" }
   - name: a-return-dated-before-the-loan-is-refused
     given:
       - event: CopyLent

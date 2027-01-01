@@ -1,0 +1,30 @@
+language: "1.0"
+context: lending-library
+slice: shelve-edition
+type: state-change
+description: An edition has no lifecycle, so it can be shelved again and again.
+command: ShelveEdition
+cases:
+  - name: a-shelved-edition-moves-to-another-shelf
+    given:
+      - event: EditionCatalogued
+        with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+      - event: EditionShelved
+        with: { edition_id: edition-1, shelf: "natural history 3" }
+    when: { edition_id: edition-1, shelf: "oversize 1" }
+    then:
+      events:
+        - event: EditionShelved
+          with: { edition_id: edition-1, shelf: "oversize 1" }
+      state: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths", shelf: "oversize 1" }
+  - name: an-edition-that-was-never-catalogued-is-not-shelved
+    when: { edition_id: edition-9, shelf: "oversize 1" }
+    then:
+      rejected: EditionNotFound
+  - name: a-shelf-needs-a-name
+    given:
+      - event: EditionCatalogued
+        with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+    when: { edition_id: edition-1, shelf: "" }
+    then:
+      rejected: ShelfNotNamed

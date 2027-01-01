@@ -278,7 +278,14 @@ class Rules:
         events = [e for e, decl in self.model.section("events").items() if decl["aggregate"] == name]
         if not any(self.model.section("events")[e].get("creates") for e in events):
             self.report.add(src, "aggregate/no-creating-event", "no event creates '%s'; mark one with creates: true" % name)
-        self._lifecycle(name, aggregate["lifecycle"], src.at("lifecycle"), state, events)
+        if "lifecycle" in aggregate:
+            self._lifecycle(name, aggregate["lifecycle"], src.at("lifecycle"), state, events)
+            if "transition" not in aggregate["refusals"]:
+                self.report.add(src.at("refusals"), "aggregate/transition-refusal",
+                                "'%s' has a lifecycle; name the rejection for a command that no transition allows: 'transition'" % name)
+        elif "transition" in aggregate["refusals"]:
+            self.report.add(src.at("refusals", "transition"), "aggregate/transition-refusal",
+                            "'%s' has no lifecycle, so no transition can refuse a command; remove 'transition'" % name)
 
     def _lifecycle(self, name: str, lifecycle: dict, src: Src, state: Fields, events: List[str]) -> None:
         field = state.get(lifecycle["field"])
@@ -536,8 +543,8 @@ class Rules:
                 self.report.add(self.model.src("events", name), "source/unsourced-event", "no command emits '%s'" % name)
             for change in event["changes"]:
                 changed.setdefault(event["aggregate"], set()).update(change[k] for k in ("set", "append") if k in change)
-        for name, aggregate in self.model.section("aggregates").items():
-            skip = (aggregate["lifecycle"]["field"],)
+        for name in self.model.section("aggregates"):
+            skip = (self.model.lifecycle_field(name),)
             self._unsourced("aggregates", name, "state", changed.get(name, set()), skip, "no event sets state field '%s'")
         for name, read_model in self.model.section("read_models").items():
             written = {f for p in read_model["projections"] for f in p.get("set", {})}
