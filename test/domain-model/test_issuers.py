@@ -289,3 +289,19 @@ def test_an_automation_is_refused_where_only_roles_may_issue(findings_for):
 def test_a_problem_inside_a_case_is_reported_once_and_not_as_unknown_fields_of_its_slice(findings_for):
     found = findings_for(edited((AGENT_CLOSES, AGENT_CLOSES.split("\n", 1)[0] + "\n")))
     assert rules(found) == ["schema/missing-field"] and "'when' is a required property" in found[0][1]
+
+
+# A bound name that happens to be "issuer".
+
+EACH_NOTE = "{ all: { in: { ref: state.notes }, as: issuer, holds: { eq: [{ ref: issuer.note_id }, { ref: issuer.note_id }] } } }"
+
+
+def test_a_name_bound_where_the_issuer_is_out_of_scope_is_not_the_issuer(findings_for):
+    """AddNote permits an automation, so 'issuer' is free to bind in its emits; no case then owes an identity."""
+    emit = "      - event: NoteAdded\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
+    assert findings_for(edited((emit, emit.replace("        with:\n", "        when: %s\n        with:\n" % EACH_NOTE)))) == []
+
+
+def test_a_name_cannot_be_bound_as_issuer_where_the_issuer_is_in_scope(findings_for):
+    rule = "rule: { eq: [{ ref: issuer.id }, { ref: command.note.note_id }] }"
+    assert rules(findings_for(edited((rule, "rule: %s" % EACH_NOTE)))) == ["expr/shadowed-name"]
