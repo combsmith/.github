@@ -106,6 +106,7 @@ RULES: Dict[str, str] = {
     "case/issuer-identity": "A case gives the issuer's identity exactly when a rule that applies to the issuer reads it.",
     "case/issuer-refusal-not-covered": "Every command that restricts who may issue it has a case in which the issuer is refused.",
     "case/repeat-mismatch": "A command issued again after a case accepts it does what its 'repeat' declares.",
+    "case/late-repeat": "A repeat that is safe by nature or refused emits no event after the later commands the cases reach.",
     "case/issuer-role-not-covered": "Every role that may issue a command has a case in which that role issues it and it is accepted.",
 }
 

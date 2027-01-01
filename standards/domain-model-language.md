@@ -450,24 +450,24 @@ again by the same issuer. Every command says how it handles one, with `repeat`. 
 | `repeat` | What a repeat does | What the validator does |
 |---|---|---|
 | `{ by: key }` | The service records the command id. A repeat returns the first result and stores no new event | Nothing is run: the record answers, not a rule |
-| `{ by: nature }` | The state already shows the result. The repeat is accepted and emits nothing | Runs the repeat and expects acceptance with no event |
-| `{ by: refusal, rejection: LoanAlreadyExists }` | The state refuses the repeat with that rejection | Runs the repeat and expects that rejection |
+| `{ by: nature }` | The state already shows the result, for good. The repeat is accepted and emits nothing | Runs the repeat and expects acceptance with no event; then looks for a late repeat that emits an event |
+| `{ by: refusal, rejection: LoanAlreadyExists }` | The state refuses the repeat with that rejection, for good | Runs the repeat and expects that rejection; then looks for a late repeat that emits an event |
 
 ```yaml
 commands:
-  ShelveEdition:
-    aggregate: Edition
+  WriteOffLoan:
+    aggregate: Loan
     issued_by: { roles: [librarian] }
-    repeat: { by: nature }
+    repeat: { by: nature }            # written_off is terminal, so the result holds for good
     fields:
-      edition_id: { type: id }
-      shelf: { type: text }
+      loan_id: { type: id }
+      written_off_on: { type: date }
     emits:
-      - event: EditionShelved         # nothing is emitted when the edition is on that shelf already
-        when: { ne: [{ or_else: [{ ref: state.shelf }, { text: "" }] }, { ref: command.shelf }] }
+      - event: LoanWrittenOff         # nothing is emitted when the loan is written off already
+        when: { ne: [{ ref: state.stage }, { enum: LoanStage.written_off }] }
         with:
-          edition_id: { ref: command.edition_id }
-          shelf: { ref: command.shelf }
+          loan_id: { ref: command.loan_id }
+          written_off_on: { ref: command.written_off_on }
 ```
 
 **No repeat case is written.** The validator derives it. After every state change case whose command is accepted
@@ -484,6 +484,47 @@ case, its `when` is the same command, and its `then` is the declaration.
 - The repeat is not a case. It covers no transition and no role.
 - A step of the repeat that breaks an invariant or a constraint is a mismatch too. The command needs `by: key`, or a
   precondition that refuses the repeat.
+
+### A repeat that arrives late
+
+A repeat can arrive after other commands have changed the state. **The rule for authors: `by: nature` and
+`by: refusal` are right only when no later command can make the repeat act again. Otherwise use `by: key`.** Two
+commands that break it:
+
+- `ShelveEdition` with `by: nature`. Shelve on A, shelve on B, and a late repeat of "shelve on A" moves the edition
+  back. The sample records it by key.
+- A command that suspends with `by: refusal`, in a model where a suspension can be lifted. Suspend, reinstate, and a
+  late repeat of "suspend" suspends again.
+
+`WriteOffLoan` above keeps the rule: `written_off` is terminal, so no command leaves it.
+
+The validator looks for a breach and reports one it finds (`case/late-repeat`). Once every case passes, for each
+state change case whose command is accepted, emits an event and is not recorded by key, it:
+
+1. Starts from the state the case left.
+2. Sends later commands to that same instance, and keeps each one the rules accept with an event. The later commands
+   are the command of every state change case on the aggregate, with its data and issuer, and every command
+   **read back** from a `given` event: where a command's `emits` entry copies every command field into the event
+   with a plain `{ ref: command.<field> }`, the event gives the command that emits it, by each permitted issuer the
+   cases show for that command. A command read back is dropped when its data breaks a constraint of the command's
+   fields.
+3. After each later command, issues the first command again, with the same data and issuer. If it is accepted and
+   emits an event, the declaration is wrong.
+
+The search is breadth first, in the order the cases are written, so the shortest sequence is the one reported. It
+goes at most 3 later commands deep and looks at no more than 64 different states for each case; a state already
+seen is not looked at again. It is reported once for a command, at the command's `repeat`, and the message names
+the whole sequence: the case, each later command with its data, issuer and origin, and the events the repeat emits.
+Every step of a reported sequence was run against the rules, so a finding is always a sequence the model allows.
+
+- **Only an emitted event counts.** A late repeat that is refused changes nothing, so it is not reported, even when
+  the rejection is not the one `repeat` names or the command is declared safe by nature. The named rejection is
+  held only for the repeat straight after the case. A late repeat that is accepted with no event is not reported
+  either, nor is one that stops at a step the rules do not allow, such as a broken invariant: nothing is stored.
+- **To fix a finding** declare `by: key`, or add a rule that stops the repeat for good, such as a precondition that
+  refuses a command dated before the last change.
+- **Finding nothing proves nothing.** The search reaches only what the cases and their histories show. See
+  [What is not checked](#what-is-not-checked).
 
 **What the service does, and the model does not say.** These belong to the
 event-driven services standard, and nothing in a model expresses them:
@@ -768,6 +809,7 @@ lookahead closes that in both.
 | `case/issuer-identity` | A case gives the issuer's identity exactly when a rule that applies to the issuer reads it. |
 | `case/issuer-refusal-not-covered` | Every command that restricts who may issue it has a case in which the issuer is refused. |
 | `case/repeat-mismatch` | A command issued again after a case accepts it does what its 'repeat' declares. |
+| `case/late-repeat` | A repeat that is safe by nature or refused emits no event after the later commands the cases reach. |
 | `case/issuer-role-not-covered` | Every role that may issue a command has a case in which that role issues it and it is accepted. |
 
 ## What is not checked
@@ -801,10 +843,18 @@ The validator proves what the table above says and no more.
 - **Automations are one kind of issuer.** A command permits every automation or none. The validator does not tell
   one policy from another, and does not ask that a command marked `automation: true` is issued by a policy or
   translation in the model.
+- **A late repeat is looked for only where the cases lead. Passing is not proof.** The rule is the author's to
+  keep: `by: nature` and `by: refusal` are right only when no later command can make the repeat act again;
+  otherwise use `by: key`. The validator finds a breach only through a sequence it can build: it starts from the
+  state an accepted case leaves, uses only commands with the data a case issues or a `given` event gives back, goes
+  at most 3 later commands deep and looks at no more than 64 states for each case. It misses a later command that
+  no case issues and no history shows, such as a move to a shelf that no case names; a command whose event does not
+  hold a copy of every command field and so cannot be read back; a later command that needs another issuer than the
+  cases show for it; a sequence longer than 3 commands; and a state that only a case's `given` reaches. A late
+  repeat that is refused is not compared with the rejection `repeat` names.
 - **A repeat is shown on the cases, and `by: key` is not shown at all.** For `by: nature` and `by: refusal` the
-  validator runs the repeat straight after each accepted case. It does not run a repeat that arrives later, after
-  other commands have changed the state: a command that is safe by nature may then act again. For `by: key` it
-  checks only that the declaration is there. That the service records the command id, returns the first result,
+  validator runs the repeat straight after each accepted case, and the bounded search above is all it does for a
+  repeat that arrives later. For `by: key` it checks only that the declaration is there. That the service records the command id, returns the first result,
   stores no new event, treats the same id with other content as an error and records only accepted commands is code,
   and no case runs it. The validator does not ask why a command that could be refused or is safe by nature says
   `by: key`.

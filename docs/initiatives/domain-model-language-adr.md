@@ -35,7 +35,8 @@ description only; and the schema must be generic, with a sample domain to prove 
 8. **Every command says who may issue it.** A context declares roles; a command names the roles that may issue it,
    or an automation, or anyone. Leaving it out is an error. Detail under "Decided by the Maintainer on 2027-01-01".
 9. **Every command says how it handles a repeat.** `repeat` is by key, by nature or by refusal. The validator derives
-   the repeat from each accepted case and runs it. Detail under "Decided by the Maintainer on 2027-01-01".
+   the repeat from each accepted case and runs it, straight after the case and, in a bounded search, after later
+   commands. Detail under "Decided by the Maintainer on 2027-01-01".
 
 Limits: the validator does not prove that invariants hold in every reachable state, or that guards never overlap. The
 reference lists what is not checked.
@@ -187,9 +188,40 @@ handled in exactly one of three ways.
   service. A policy issues at most one command for an event, so the language needs nothing more for that id.
 - **Left out:** storage, the form of a key, how long a record is kept, and transport.
 
-This adds one rule and makes one field required: `repeat` on a command. In the full sample one command is safe by
-nature, one is recorded by key and eight refuse a repeat; its `ShelveEdition` gained a condition and a case to be
-safe by nature. The three commands of the second sample refuse a repeat.
+This adds one rule and makes one field required: `repeat` on a command. The three commands of the second sample
+refuse a repeat.
+
+The Maintainer then asked that a repeat which arrives late is checked too. The event-driven services standard says
+that by nature and refused are safe only if no later command can make the repeat act again, and that by key is used
+otherwise. The first version ran the repeat straight after the accepted case only, so it passed `ShelveEdition` as
+safe by nature: shelve on A, shelve on B, and a late repeat of "shelve on A" moves the edition back.
+
+- **A bounded search, not a proof.** Once every case passes, the validator starts from the state each accepted case
+  leaves, sends later commands to the same instance, and after each one issues the first command again. A repeat
+  that emits an event fails (`case/late-repeat`), reported once for a command at its `repeat`, with the whole
+  sequence in the message. The search is breadth first in case order, at most 3 later commands deep and 64 states
+  for each case, so the result is the same on every run and the cost is bounded.
+- **Later commands come from the model, not from a generator.** They are the commands the state change cases issue,
+  and commands read back from `given` events where the event holds a plain copy of every command field. Reading back
+  was added because a case usually shows a command with one set of data, and its history is where the other value
+  is: the sample's case shelves on "oversize 1" after a history that shelved on "natural history 3". Inventing data
+  was rejected: it would need a generator for every type and constraint, and its sequences would be harder to
+  recognise in a message.
+- **No false alarm.** Every step of a reported sequence is run against the rules and accepted. A later command is
+  sent to the instance of the case by replacing its identity; nothing else is changed.
+- **A late refusal for another reason is accepted.** Straight after the case the rejection must be the one `repeat`
+  names. Later, any refusal passes, as does acceptance with no event: nothing changes, and that is what the
+  standard asks for. A command that refuses a late repeat with a precondition, such as a date check, is therefore
+  safe without a key.
+- **What it cannot find** is written under "What is not checked": a later command no case issues and no history
+  shows, a sequence longer than the bound, a later command that needs an issuer no case shows. The rule stays the
+  author's; the check catches the breaches the model itself exhibits.
+
+This adds one rule, `case/late-repeat`, and no field. In the full sample `ShelveEdition` was the one declaration it
+caught, and is now recorded by key. `WriteOffLoan` is the sample's command safe by nature: `written_off` is
+terminal, so the result holds for good; it gained a condition on its event and a case. Two commands are recorded by
+key, one is safe by nature and seven refuse a repeat. No command of either sample refuses by a state that can be
+left again.
 
 ## Open for the Maintainer
 
@@ -205,8 +237,8 @@ safe by nature. The three commands of the second sample refuse a repeat.
 - Whether a command marked `automation: true` should need a policy or translation in the model, or an accepted case
   issued by an automation, as each listed role now does. It needs neither now, because a scheduled run outside the
   model is also an automation.
-- Whether a repeat should also be run later than straight after the accepted case, for example after every other
-  command a case shows. It is not now, so a command safe by nature is shown safe only while the state stands still.
+- Whether a late repeat that is refused should have to give the rejection `repeat` names. It need not now: any
+  refusal passes, since nothing changes.
 - Whether a command that the rules already make safe should be allowed to say `by: key`. It is allowed now, since
   recording the id is never wrong, only more than is needed.
 - Whether a case should also be required where a policy reads a row that does not exist. It is not required now,

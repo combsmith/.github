@@ -20,6 +20,25 @@ cases:
       events:
         - event: LoanWrittenOff
           with: { loan_id: loan-1, written_off_on: "2026-06-01" }
+  - name: a-loan-already-written-off-stays-written-off
+    description: >-
+      The command is accepted and emits nothing. No transition leaves written_off, so this holds however late a
+      repeat arrives. That is what makes the repeat safe by nature.
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+      - event: LoanMarkedOverdue
+        with: { loan_id: loan-1, as_of: "2026-03-17" }
+      - event: LoanWrittenOff
+        with: { loan_id: loan-1, written_off_on: "2026-06-01" }
+    issuer: { role: librarian }
+    when: { loan_id: loan-1, written_off_on: "2026-06-01" }
+    then:
+      events: []
   - name: a-loan-that-is-not-overdue-is-not-written-off
     given:
       - event: CopyLent

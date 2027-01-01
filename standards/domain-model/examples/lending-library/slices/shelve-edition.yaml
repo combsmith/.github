@@ -19,7 +19,9 @@ cases:
           with: { edition_id: edition-1, shelf: "oversize 1" }
       state: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths", shelf: "oversize 1" }
   - name: an-edition-already-on-the-shelf-stays-there
-    description: The command is accepted and emits nothing. This is what makes a repeat safe by nature.
+    description: >-
+      The command is accepted and emits nothing. That does not make a repeat safe: after a move to another shelf a
+      late repeat would move the edition back, so the command is recorded by key.
     given:
       - event: EditionCatalogued
         with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }

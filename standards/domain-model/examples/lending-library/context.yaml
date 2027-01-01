@@ -373,12 +373,13 @@ commands:
   WriteOffLoan:
     aggregate: Loan
     issued_by: { roles: [librarian] }
-    repeat: { by: refusal, rejection: LoanStageForbidsThis }
+    repeat: { by: nature }             # written_off is terminal, so the result holds for good
     fields:
       loan_id: { type: id }
       written_off_on: { type: date }
     emits:
       - event: LoanWrittenOff
+        when: { ne: [{ ref: state.stage }, { enum: LoanStage.written_off }] }
         with:
           loan_id: { ref: command.loan_id }
           written_off_on: { ref: command.written_off_on }
@@ -427,7 +428,7 @@ commands:
   ShelveEdition:
     aggregate: Edition
     issued_by: { roles: [librarian] }
-    repeat: { by: nature }             # shelving on the shelf it is on changes nothing
+    repeat: { by: key }                # a late repeat would undo a newer move to another shelf
     fields:
       edition_id: { type: id }
       shelf: { type: text }

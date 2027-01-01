@@ -38,6 +38,27 @@ class Outcome(NamedTuple):
     forbidden: bool = False  # rejected because the issuer is not permitted
 
 
+class Step(NamedTuple):
+    """A command as it was, or could have been, issued: what a late repeat is tried after."""
+
+    command: str
+    data: dict
+    issuer: dict
+    origin: str  # where the model shows it, for the message
+
+
+class Start(NamedTuple):
+    """An accepted case that emitted an event: its command, and the state it left."""
+
+    case: str
+    step: Step
+    state: dict
+
+
+# A late repeat is looked for after at most this many later commands, over at most this many states for each accepted case.
+LATE_STEPS = 3
+LATE_STATES = 64
+
 # The outcomes of a policy.
 ISSUED, NOT_WHEN, NO_ROW = "issued", "not-when", "no-row"
 
@@ -346,6 +367,9 @@ class CaseRunner:
         self.shown: Set[Tuple[str, str]] = set()  # outcomes of policies that a case showed
         self.refused: Set[str] = set()  # commands that a case showed refusing an issuer who is not permitted
         self.accepted: Set[Tuple[str, str]] = set()  # (command, role) of each case in which the role's command is accepted
+        self.issued: List[Step] = []  # the command of every state change case, in order
+        self.given: List[Tuple[str, str, dict]] = []  # (case, event, data) of every given event, in order
+        self.starts: List[Start] = []  # every accepted case that emitted an event, in order
 
     def run(self) -> int:
         count = 0
@@ -361,8 +385,115 @@ class CaseRunner:
                 except EvalError as error:
                     self.report.add(case_src, "case/evaluation-error", "case '%s': %s" % (case["name"], error))
         if not len(self.report):
+            self._late_repeats()
             self._coverage()
         return count
+
+    # A repeat that arrives late, after other commands. Looked for once every case passes.
+    def _late_repeats(self) -> None:
+        """Report a command safe by nature or by refusal whose repeat emits an event after later commands.
+
+        Only a sequence that was run is reported: every later command in it is accepted by the rules, and so is
+        the repeat. A late repeat that is refused, for whatever reason, or accepted with no event changes nothing
+        and is not reported.
+        """
+        commands = self.model.section("commands")
+        found: Set[str] = set()
+        later: Dict[str, List[Step]] = {}
+        for start in self.starts:
+            name = start.step.command
+            if commands[name]["repeat"]["by"] == "key" or name in found or self._creates(name):
+                continue
+            aggregate = commands[name]["aggregate"]
+            if aggregate not in later:
+                later[aggregate] = self._later_steps(aggregate)
+            sequence = self._late_repeat(start, later[aggregate])
+            if sequence is None:
+                continue
+            found.add(name)
+            steps, events = sequence
+            declared = commands[name]["repeat"]
+            self.report.add(self.model.src("commands", name, "repeat"), "case/late-repeat",
+                            "%s declares that a repeat is %s, but a late repeat acts again: after case '%s', %s; then the repeat of "
+                            "%s emits %s. Declare 'by: key', or add a rule that refuses every late repeat"
+                            % (name, self._declared(declared), start.case,
+                               "; ".join("%s is accepted (%s)" % (self._shown(step), step.origin) for step in steps),
+                               self._shown(start.step), render(self._named(events, "event"))))
+
+    def _creates(self, command: str) -> bool:
+        first = self.model.section("commands")[command]["emits"][0]["event"]
+        return bool(self.model.section("events")[first].get("creates"))
+
+    @staticmethod
+    def _shown(step: Step) -> str:
+        return "%s %s by %s" % (step.command, render(step.data), render(step.issuer))
+
+    @staticmethod
+    def _declared(declared: dict) -> str:
+        return "accepted with no event, by nature" if declared["by"] == "nature" else "refused with %s" % declared["rejection"]
+
+    def _later_steps(self, aggregate: str) -> List[Step]:
+        """The commands tried between a case and its late repeat: those the cases issue, then those their histories imply."""
+        commands = self.model.section("commands")
+        steps = [step for step in self.issued if commands[step.command]["aggregate"] == aggregate and not self._creates(step.command)]
+        issuers: Dict[str, List[dict]] = {}
+        for step in steps:
+            if self.model.permits(step.command, step.issuer) and step.issuer not in issuers.setdefault(step.command, []):
+                issuers[step.command].append(step.issuer)
+        for case, event, data in self.given:
+            for name, command in commands.items():
+                if command["aggregate"] != aggregate or self._creates(name):
+                    continue
+                for emit in command["emits"]:
+                    read_back = self._read_back(name, emit, data) if emit["event"] == event else None
+                    if read_back is not None:
+                        origin = "read back from %s in the history of case '%s'" % (event, case)
+                        steps += [Step(name, read_back, issuer, origin) for issuer in issuers[name]]
+        return steps
+
+    def _read_back(self, name: str, emit: dict, event: dict) -> Optional[dict]:
+        """The command that emits this event, when the event holds a copy of every field of the command."""
+        fields = self.model.fields("commands", name)
+        data = {}
+        for field in fields:
+            copies = [target for target, source in emit["with"].items() if source == {"ref": "command." + field}]
+            if not copies or event.get(copies[0]) is None:
+                return None
+            data[field] = event[copies[0]]
+        return None if self.engine.record_problems(data, fields) else data
+
+    def _late_repeat(self, start: Start, later: List[Step]) -> Optional[Tuple[List[Step], List[Tuple[str, dict]]]]:
+        """The shortest run of later commands after which the repeat emits an event, and the events. None when none is found."""
+        aggregate = self.model.section("commands")[start.step.command]["aggregate"]
+        identity = self.model.section("aggregates")[aggregate]["identity"]
+        steps: List[Step] = []
+        for step in later:  # every later command is sent to the instance the case acts on
+            step = step._replace(data=dict(step.data, **{identity: start.step.data[identity]}))
+            if step[:3] != start.step[:3] and step[:3] not in [other[:3] for other in steps]:
+                steps.append(step)
+        seen = {render(start.state)}
+        queue: List[Tuple[dict, List[Step]]] = [(start.state, [])]
+        while queue:
+            state, path = queue.pop(0)
+            for step in steps if len(path) < LATE_STEPS else []:
+                outcome = self._decided(step, state)
+                if outcome is None or not outcome.events or render(outcome.state) in seen:
+                    continue
+                if len(seen) == LATE_STATES:
+                    return None
+                seen.add(render(outcome.state))
+                repeat = self._decided(start.step, outcome.state)
+                if repeat is not None and repeat.events:
+                    return path + [step], repeat.events
+                queue.append((outcome.state, path + [step]))
+        return None
+
+    def _decided(self, step: Step, state: dict) -> Optional[Outcome]:
+        """What the rules decide. None when the command stops at a step the rules do not allow: nothing changes then."""
+        try:
+            return self.engine.decide(step.command, step.data, state, False, step.issuer)
+        except (Problem, EvalError):
+            return None
 
     def _coverage(self) -> None:
         """Every transition, permitted role and policy outcome needs a case. Checked once every case passes."""
@@ -439,12 +570,15 @@ class CaseRunner:
         issuer = self._issuer(name, case, src.at("issuer"))
         if given is None or data is None or expected_events is None or issuer is None:
             return
+        step = Step(name, data, issuer, "as in case '%s'" % case["name"])
+        self.issued.append(step)
         for index, (event, _) in enumerate(given):
             if self.model.section("events")[event]["aggregate"] != aggregate:
                 self.report.add(src.at("given", index, "event"), "case/foreign-event",
                                 "'%s' is not an event of %s, the aggregate %s acts on" % (event, aggregate, name))
                 return
         streams = self.engine.history(given)
+        self.given += [(case["name"], event, record) for event, record in given]
         identity = data[self.model.section("aggregates")[aggregate]["identity"]]
         first = self.model.section("events")[command["emits"][0]["event"]]
         outcome = self.engine.decide(name, data, streams.get((aggregate, identity)), bool(first.get("creates")), issuer)
@@ -456,6 +590,7 @@ class CaseRunner:
         before = len(self.report)
         self._compare_outcome(case, src, then, outcome, expected_events, expected_state)
         if outcome.events and len(self.report) == before:
+            self.starts.append(Start(case["name"], step, outcome.state))
             self._repeat(name, case, src, (data, outcome.state, bool(first.get("creates")), issuer))
 
     def _repeat(self, name: str, case: dict, src: Src, again: tuple) -> None:
@@ -477,10 +612,8 @@ class CaseRunner:
                 return
             actual = ("the rejection %s" % outcome.rejected if outcome.rejected
                       else "acceptance with %s" % (render(self._named(outcome.events, "event")) if outcome.events else "no event"))
-        expected = ("accepted with no event, by nature" if declared["by"] == "nature"
-                    else "refused with %s" % declared["rejection"])
         self.report.add(src, "case/repeat-mismatch", "case '%s': %s declares that a repeat is %s, but issued again after this case "
-                        "the rules give %s" % (case["name"], name, expected, actual))
+                        "the rules give %s" % (case["name"], name, self._declared(declared), actual))
 
     def _issuer(self, command: str, case: dict, src: Src) -> Optional[dict]:
         """The issuer of a case, with its identity decoded. None means a problem was reported."""
