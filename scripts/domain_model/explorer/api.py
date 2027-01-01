@@ -6,7 +6,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..cases import Problem
 from . import casebook, whatif
-from .describe import describe
+from .describe import describe, identified
 from .play import Player
 from .workspace import Loaded, RequestError, Texts, Workspace
 
@@ -54,7 +54,7 @@ class Api:
         now = turns[-1].after if turns else world
         fresh = len(now.events) - len(turns[-1].before.events) if turns else min(len(now.events), 1)
         return {"playable": True, "start": player.picture(world), "turns": [turn.shown for turn in turns], "now": player.picture(now),
-                "reactions": player.reactions(now, fresh),
+                "reactions": player.reactions(now, fresh), "identified": identified(loaded.model),
                 "actions": player.actions(now, _optional(request, "who") or {"anyone": True}, _optional(request, "focus"))}
 
     def compare(self, request: dict) -> dict:

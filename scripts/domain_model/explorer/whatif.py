@@ -19,6 +19,7 @@ from .workspace import Loaded, RequestError, Texts
 _ORDERS = {"lt": ("is less than", "is before"), "lte": ("is at most", "is on or before"), "eq": ("is", "is"), "ne": ("is not", "is not"),
            "gte": ("is at least", "is on or after"), "gt": ("is more than", "is after")}
 _LITERALS = ("int", "decimal", "date", "instant", "text", "enum", "bool")
+_WORDS = ("text", "pattern")  # spaces at their ends mean something
 _LIMITS = {"min": "Lowest allowed", "max": "Highest allowed", "min_length": "Fewest characters", "max_length": "Most characters",
            "scale": "Most decimals", "pattern": "Pattern"}
 
@@ -195,7 +196,7 @@ def _edited(text: str, file: str, edit: dict) -> str:
             raise RequestError("The rule cannot be read: %s." % "; ".join(report.messages()))
         return yaml_text.replace(text, path, rule)
     if kind == "literal" and isinstance(value, str):
-        return yaml_text.replace(text, path, _literal(text, file, path, value.strip()))
+        return yaml_text.replace(text, path, _literal(text, file, path, value if path[-1] in _WORDS else value.strip()))
     raise RequestError("This kind of change is not known.")
 
 

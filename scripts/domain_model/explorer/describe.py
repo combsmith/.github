@@ -26,7 +26,7 @@ class _Describer:
         document = self.model.document
         told = {"name": document["context"], "label": title(document["context"]), "description": document.get("description", ""),
                 "roles": [dict(self._named(name, role), one=article(words(name))) for name, role in self.model.section("roles").items()],
-                "identified": self._identified(), "slices": self._slices()}
+                "identified": identified(self.model), "slices": self._slices()}
         sections = {"aggregates": self._aggregate, "commands": self._command, "events": self._event, "read_models": self._read_model,
                     "queries": self._query, "policies": self._policy, "translations": self._translation, "externals": self._external,
                     "values": self._value, "enums": self._enum}
@@ -37,19 +37,6 @@ class _Describer:
     @staticmethod
     def _named(name: str, decl: dict) -> dict:
         return {"name": name, "label": title(name), "description": decl.get("description", "")}
-
-    def _identified(self) -> Dict[str, List[str]]:
-        """The roles that have to say who they are, because a rule reads it, with identities the cases use."""
-        found: Dict[str, List[str]] = {}
-        for role in self.model.section("roles"):
-            if any(self.model.permits(name, {"role": role}) and self.model.reads_issuer(name, role) for name in self.model.section("commands")):
-                found[role] = []
-        for body, _ in self.model.slices.values():
-            for case in body["cases"]:
-                issuer = case.get("issuer", {})
-                if "id" in issuer and issuer["id"] not in found.get(issuer["role"], [issuer["id"]]):
-                    found[issuer["role"]].append(issuer["id"])
-        return found
 
     def _slices(self) -> List[dict]:
         return [{"name": name, "label": title(name), "type": body["type"], "about": body[_KINDS[body["type"]]], "description": body.get("description", ""),
@@ -175,3 +162,17 @@ class _Describer:
 
     def _enum(self, name: str, decl: dict) -> dict:
         return {"members": [words(member) for member in decl["values"]]}
+
+
+def identified(model: Model) -> Dict[str, List[str]]:
+    """The roles that have to say who they are, because a rule reads it, with identities the cases use."""
+    found: Dict[str, List[str]] = {}
+    for role in model.section("roles"):
+        if any(model.permits(name, {"role": role}) and model.reads_issuer(name, role) for name in model.section("commands")):
+            found[role] = []
+    for body, _ in model.slices.values():
+        for case in body["cases"]:
+            issuer = case.get("issuer", {})
+            if "id" in issuer and issuer["id"] not in found.get(issuer["role"], [issuer["id"]]):
+                found[issuer["role"]].append(issuer["id"])
+    return found

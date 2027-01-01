@@ -1,7 +1,6 @@
 """The explorer in a real browser: the main path, a hostile model, the keyboard and a tablet."""
 
 import json
-import re
 import subprocess
 import sys
 
@@ -21,6 +20,36 @@ def valid(tmp_path):
     return subprocess.run([sys.executable, str(REPO / "scripts" / "validate-domain-model.py"), "model"], cwd=tmp_path, capture_output=True, text=True)
 
 
+def answered(page, do):
+    """What the server answered to what was done: the events and the state, not only what the page shows of them."""
+    with page.expect_response("**/api/play") as response:
+        do()
+    return response.value.json()
+
+
+def state_of(answer, aggregate, identity):
+    return next(thing["state"] for thing in answer["now"]["things"] if (thing["aggregate"], thing["id"]) == (aggregate, identity))
+
+
+def act(page, who, command, **fields):
+    """Do something as someone, and check that the rules accepted it."""
+    page.select_option("#who", who)
+    page.wait_for_selector("#act-%s:is([data-verdict=yes], [data-verdict=depends])" % command)
+    if page.get_attribute("#act-" + command, "aria-expanded") == "false":
+        page.click("#act-" + command)
+    for name, value in fields.items():
+        page.fill("#f-" + name, value)
+    answer = answered(page, lambda: page.click("#issue"))
+    assert answer["turns"][-1]["result"] == "accepted", answer["turns"][-1]
+    page.wait_for_selector("#step-%d[aria-current=step]" % len(answer["turns"]))
+    return answer
+
+
+def choice(path):
+    """A rule in the list, by its place in the model."""
+    return '[id^="rule-"][id$="#%s"]' % path
+
+
 def renew(page, number, day):
     page.click("#act-RenewLoan")
     page.fill("#f-renewal_id", "renewal-%d" % number)
@@ -33,23 +62,24 @@ def test_the_main_path(serve, visit, tmp_path):
     page = visit(serve(LIBRARY))
     assert page.locator("#who").input_value() == "role librarian"
     page.select_option("#who", "role borrower")
-    page.wait_for_function("() => document.querySelector('.no #act-LendCopy span')?.textContent === 'Only a librarian may do this.'")
+    page.wait_for_function("() => document.querySelector('#act-LendCopy[data-verdict=no]')?.textContent.includes('Only a librarian may do this.')")
     page.select_option("#start", RENEWED)
     page.wait_for_selector("#issue")
     assert page.locator("#who-id").input_value() == "member-1"
-    page.click("#issue")
+    answer = answered(page, lambda: page.click("#issue"))
+    assert [event["name"] for event in answer["now"]["events"]] == ["CopyLent", "LoanRenewed"]
     verdict(page, "Accepted: loan renewed")
-    assert "2026-03-23" in page.locator(".change").first.inner_text()
+    assert "2026-03-23" in page.locator("#changes").inner_text()
     renew(page, 2, "2026-03-20")
     page.wait_for_selector("#step-2")
     renew(page, 3, "2026-03-25")
     told = verdict(page, "Refused: renewal limit reached")
     assert "fewer than two renewals so far" in told
-    assert page.locator(".no #act-RenewLoan").count() == 1
+    assert page.get_attribute("#act-RenewLoan", "data-verdict") == "no"
 
     page.click("#back")
     verdict(page, "Accepted: loan renewed")
-    assert page.locator("#step-2").get_attribute("aria-current") == "step" and page.locator("#step-3.later").count() == 1
+    assert page.locator("#step-2").get_attribute("aria-current") == "step" and "later" in page.locator("#step-3").inner_text()
     page.click("#step-3")
     verdict(page, "Refused: renewal limit reached")
 
@@ -58,7 +88,7 @@ def test_the_main_path(serve, visit, tmp_path):
     page.fill("#control-1", "1")
     page.press("#control-1", "Enter")
     page.wait_for_selector("#compared")
-    assert "{ int: 1 }" in page.locator("#difference .plus").last.inner_text()
+    assert "+        rule: { lt: [{ count: { ref: state.renewals } }, { int: 1 }] }" in page.locator("#difference").inner_text()
     pair = page.locator("#pair-1").inner_text()
     assert "Accepted: loan renewed" in pair and "Refused: renewal limit reached" in pair
     assert "of 46" in page.locator("#cases-changed").inner_text()
@@ -86,13 +116,13 @@ def test_another_way_from_an_earlier_step_keeps_the_first_try(serve, visit):
     page.click("#back")
     page.wait_for_selector("#verdict", state="detached")
     page.select_option("#who", "role librarian")
-    page.wait_for_selector(".depends #act-ReturnCopy, .yes #act-ReturnCopy")
+    page.wait_for_selector("#act-ReturnCopy:is([data-verdict=yes], [data-verdict=depends])")
     page.click("#act-ReturnCopy")
     page.click("#issue")
     verdict(page, "Accepted: copy returned")
     page.select_option("#tries", "0")
     verdict(page, "Accepted: loan renewed")
-    assert page.locator("#tries option").count() == 2
+    assert page.evaluate("() => document.getElementById('tries').options.length") == 2
 
 
 def test_what_is_missing_is_said_at_its_field(serve, visit):
@@ -119,13 +149,18 @@ def test_choices_made_quickly_are_followed_in_order(serve, visit):
     page.wait_for_function("() => document.getElementById('who').value === 'role librarian'")
 
 
-def test_an_automation_is_offered_and_then_acts(serve, visit):
-    """The history of this start ends with the event that the automation answers."""
+def test_an_automation_is_offered_and_then_suspends_the_membership(serve, visit):
+    """The whole chain, from a new member to the automation that answers the written-off loan."""
     page = visit(serve(LIBRARY))
-    start = page.locator("#start option", has_text=re.compile("written", re.I)).first.get_attribute("value")
-    page.select_option("#start", start)
-    page.click("#react-0")
-    page.wait_for_function("() => document.querySelector('#verdict')?.textContent.includes('An automation')")
+    act(page, "anyone", "OpenMembership", member_id="member-1")
+    act(page, "role librarian", "LendCopy", loan_id="loan-1", member_id="member-1")
+    act(page, "automation", "MarkLoanOverdue", loan_id="loan-1", as_of="2026-12-01")
+    act(page, "role librarian", "WriteOffLoan", loan_id="loan-1", written_off_on="2026-12-02")
+    answer = answered(page, lambda: page.click("#react-0"))
+    turn = answer["turns"][-1]
+    assert (turn["command"], turn["who"], turn["result"]) == ("SuspendMembership", "An automation", "accepted")
+    assert state_of(answer, "Membership", "member-1") == "suspended"
+    verdict(page, "Accepted: membership suspended")
 
 
 def test_a_change_is_saved_only_after_asking_twice(serve, visit, tmp_path):
@@ -134,7 +169,7 @@ def test_a_change_is_saved_only_after_asking_twice(serve, visit, tmp_path):
     before = path.read_text()
     page.click("#tab-what")
     page.fill("#search", "compartment")
-    page.locator(".choice", has_text="Compartment").click()
+    page.click(choice("values/Compartment"))
     page.fill("#control-1", "60")
     page.press("#control-1", "Enter")
     page.click("#save-change")
@@ -148,7 +183,7 @@ def test_a_change_is_saved_only_after_asking_twice(serve, visit, tmp_path):
 def test_a_permission_is_changed_with_boxes(serve, visit):
     page = visit(serve(LOCKER))
     page.click("#tab-what")
-    page.locator(".choice", has_text="Who may do this").first.click()
+    page.click(choice("commands/StoreParcel/issued_by"))
     page.check("#may-automation")
     page.wait_for_selector("#difference")
     assert "+    issued_by: { roles: [courier], automation: true }" in page.locator("#difference").inner_text()
@@ -180,7 +215,7 @@ def test_a_hostile_model_is_shown_as_text(serve, visit):
         if tab == "model":
             assert HOSTILE in page.locator("#main").inner_text()
         if tab == "what":
-            page.locator(".choice", has_text="When it acts").click()
+            page.click(choice("policies/CloseTicketOnRequest/when"))
             page.wait_for_selector("#control-1")
     page.click("#act-OpenTicket")
     page.fill("#f-ticket_id", HOSTILE)
@@ -261,7 +296,7 @@ def test_every_control_has_a_name(serve, visit):
     page.wait_for_selector("#issue")
     assert page.evaluate(unnamed) == []
     page.click("#tab-what")
-    page.locator(".choice").nth(3).click()
+    page.click(choice("commands/RenewLoan/requires/1/rule"))
     page.wait_for_selector("#yaml", state="attached")
     assert page.evaluate(unnamed) == []
 
@@ -289,8 +324,8 @@ def test_a_reload_keeps_working_and_an_old_page_says_what_to_do(serve, visit, ch
     context = chrome.new_context()
     stranger = context.new_page()
     stranger.goto("http://127.0.0.1:%d/" % server.server_port)
-    stranger.wait_for_selector(".notice.fault")
-    assert "Open the address that the explorer printed" in stranger.locator(".notice.fault").inner_text()
+    stranger.wait_for_selector("#fault")
+    assert "Open the address that the explorer printed" in stranger.locator("#fault").inner_text()
     context.close()
 
 
@@ -308,7 +343,7 @@ def test_one_answer_that_cannot_be_drawn_does_not_stop_the_page(serve, chrome):
             page.select_option("#who", "automation")
         page.unroute("**/api/play")
         page.select_option("#who", "anyone")
-        page.wait_for_function("() => document.querySelector('.no #act-StoreParcel, .depends #act-CollectParcel') && document.getElementById('who').value === 'anyone'")
+        page.wait_for_function("() => document.querySelector('#act-StoreParcel[data-verdict=no]') && document.getElementById('who').value === 'anyone'")
         assert len(faults) == 1, "the fault is not hidden either"
     finally:
         context.close()
@@ -321,7 +356,7 @@ def test_the_key_is_not_left_in_the_browsers_storage(serve, visit):
 
 def test_a_model_with_problems_says_where_they_are(serve, visit):
     page = visit(serve(BASE, lambda text: text.replace("issues: CloseTicket\n", "issues: Nothing\n")))
-    assert "no command named 'Nothing'" in page.locator("main").inner_text() and page.locator("nav.tabs").count() == 0
+    assert "no command named 'Nothing'" in page.locator("#main").inner_text() and page.locator("#tab-model").count() == 0
 
 
 def test_a_long_lifecycle_is_a_list_and_not_a_diagram(serve, visit):
@@ -337,3 +372,66 @@ def test_a_long_lifecycle_is_a_list_and_not_a_diagram(serve, visit):
     page.click("#tab-model")
     section = page.locator("#about-Ticket")
     assert section.locator("svg").count() == 0 and "leads to step11" in section.inner_text()
+
+
+def test_a_step_that_no_longer_fits_a_changed_limit_is_shown_and_explained(serve, visit):
+    page = visit(serve(LIBRARY))
+    page.select_option("#start", RENEWED)
+    page.click("#issue")
+    verdict(page, "Accepted: loan renewed")
+    page.click("#tab-what")
+    page.click(choice("values/LoanDays"))
+    page.fill("#control-1", "6")
+    page.press("#control-1", "Enter")
+    page.wait_for_selector("#compared")
+    page.click("#tab-try")
+    verdict(page, "Not sent: something is missing or does not fit")
+    assert page.locator("#problems").inner_text() == "Extra days: Needs a whole number, at least 1, at most 6"
+    assert page.locator("#save").count() == 0
+    page.click("#discard")
+    verdict(page, "Accepted: loan renewed")
+
+
+def test_a_rejected_edit_leaves_the_earlier_one(serve, visit):
+    page = visit(serve(LIBRARY), refused="400 (Bad Request)")
+    page.click("#tab-what")
+    page.click(choice("values/LoanDays"))
+    page.fill("#control-1", "30")
+    page.press("#control-1", "Enter")
+    page.wait_for_selector("#compared")
+    page.fill("#control-1", "many")
+    page.press("#control-1", "Enter")
+    page.wait_for_selector("#fault")
+    assert "max: 30" in page.locator("#difference").inner_text() and page.locator("#control-1").input_value() == "30"
+
+
+def test_a_checked_case_has_to_be_checked_again_after_a_change(serve, visit):
+    page = visit(serve(LIBRARY))
+    page.select_option("#start", RENEWED)
+    page.click("#issue")
+    page.click("#save")
+    page.fill("#case-name", "Renewed once more")
+    for field, text in (("#case-name", "Renewed twice"), ("#case-note", "A note")):
+        page.click("#check-case")
+        page.wait_for_selector("#write-case")
+        page.fill(field, text)
+        page.wait_for_selector("#draft", state="detached")
+        assert page.locator(field).input_value() == text
+
+
+def test_a_changed_rule_that_reads_the_identity_asks_for_it(serve, visit):
+    page = visit(serve(LIBRARY))
+    page.select_option("#start", RENEWED)
+    page.select_option("#who", "role librarian")
+    page.wait_for_selector("#who-id", state="detached")
+    page.click("#tab-what")
+    page.click(choice("commands/RenewLoan/requires/1/rule"))
+    page.click("#own-rule")
+    page.fill("#yaml", "{ eq: [{ ref: issuer.id }, { ref: state.member_id }] }")
+    page.click("#try-yaml")
+    page.wait_for_selector("#compared")
+    page.click("#tab-try")
+    page.fill("#who-id", "member-1")
+    page.press("#who-id", "Enter")
+    page.click("#issue")
+    verdict(page, "Accepted: loan renewed")

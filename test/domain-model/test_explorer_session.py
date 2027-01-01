@@ -368,3 +368,11 @@ def test_what_cannot_be_a_case(monkeypatch, tmp_path, change, message):
     api = copied(monkeypatch, tmp_path)
     with pytest.raises(RequestError, match=message):
         api.draft_case(dict({"start": LENT, "steps": [RENEW], "name": "x"}, **change))
+
+
+def test_who_has_to_be_identified_follows_the_changed_rules(library):
+    path = ["commands", "RenewLoan", "requires", 1, "rule"]
+    file = library.model({})["rules"][0]["file"]
+    edit = {"file": file, "path": path, "kind": "rule", "value": "{ eq: [{ ref: issuer.id }, { ref: state.member_id }] }"}
+    assert list(library.play({})["identified"]) == ["borrower"]
+    assert list(library.play({"edits": [edit]})["identified"]) == ["librarian", "borrower"]

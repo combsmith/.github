@@ -91,16 +91,19 @@ def serve(tmp_path, monkeypatch):
 
 @pytest.fixture
 def visit(chrome):
-    """Open the explorer in a fresh browser context. Any page error, console error or outside request fails the test."""
+    """Open the explorer in a fresh browser context. Any page error, console error or outside request fails the test.
+
+    A test that makes the server refuse a request names the status, because the browser writes it to the console.
+    """
     contexts, trouble = [], []
 
-    def open_page(server, **options):
+    def open_page(server, refused=None, **options):
         context = chrome.new_context(**{"viewport": {"width": 1440, "height": 900}, **options})
         contexts.append(context)
         page = context.new_page()
         page.set_default_timeout(15000)
         page.on("pageerror", lambda error: trouble.append("page error: %s" % error))
-        page.on("console", lambda message: trouble.append("console: %s" % message.text) if message.type == "error" else None)
+        page.on("console", lambda message: trouble.append("console: %s" % message.text) if message.type == "error" and not (refused and refused in message.text) else None)
         page.on("request", lambda request: None if request.url.startswith("http://127.0.0.1:%d/" % server.server_port)
                 else trouble.append("outside request: %s" % request.url))
         page.goto(server.url)

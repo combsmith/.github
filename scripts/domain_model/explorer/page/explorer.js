@@ -8,7 +8,7 @@ const MARK = { accepted: "✓", refused: "✕", broken: "!" };
 
 const state = {
   tab: "try", model: null, rules: [], version: "", path: "", problems: [],
-  who: null, start: null, steps: [], at: 0, tries: [], focus: null,
+  who: null, identified: {}, start: null, steps: [], at: 0, tries: [], focus: null,
   answer: null, chosen: null, example: "0", form: {}, wrong: [], save: null, asking: false,
   edits: [], rule: null, search: "", compared: null, error: "",
 };
@@ -101,6 +101,7 @@ async function play() {
   const answer = await ask("play", session());
   state.answer = answer;
   if (!answer.playable) return;
+  state.identified = answer.identified;
   const things = answer.now.things;
   const held = state.focus && things.some((thing) => same(thing, state.focus));
   if (!held) state.focus = things.length ? key(things[things.length - 1]) : null;
@@ -113,6 +114,7 @@ const same = (one, other) => one.aggregate === other.aggregate && one.id === oth
 async function readModel() {
   const told = await ask("model");
   Object.assign(state, { model: told.model, rules: told.rules, version: told.version, path: told.path, problems: told.problems });
+  if (state.model) state.identified = state.model.identified; // until a play says which the changed rules ask for
   if (state.model && !state.who) state.who = firstWho();
   if (state.model) await play();
 }
@@ -123,7 +125,7 @@ function firstWho() {
 }
 
 function withIdentity(who) {
-  const known = state.model.identified[who.role];
+  const known = state.identified[who.role];
   return known ? { role: who.role, id: known[0] || "" } : who;
 }
 
@@ -227,7 +229,7 @@ function header() {
     el("h1", {}, state.model ? state.model.label : "Model explorer", el("span", {}, state.path)),
     state.model && el("nav", { class: "tabs", "aria-label": "Views" }, tabs.map(([name, label]) =>
       el("button", { type: "button", id: "tab-" + name, "aria-current": state.tab === name && "page", on: { click: () => show(name) } }, label))))];
-  if (state.error) parts.push(el("p", { class: "notice fault", role: "alert" }, el("strong", {}, "That did not work. "), state.error));
+  if (state.error) parts.push(el("p", { class: "notice fault", id: "fault", role: "alert" }, el("strong", {}, "That did not work. "), state.error));
   if (state.model && state.problems.length) {
     parts.push(el("details", { class: "notice fault" }, el("summary", {}, `The validator finds ${plural(state.problems.length, "problem")} in this model`),
       problemList(state.problems)));
@@ -283,13 +285,13 @@ function sentence() {
     { value: "automation", label: "An automation" }, { value: "anyone", label: "Someone with no role" }];
   const value = who.role ? "role " + who.role : who.automation ? "automation" : "anyone";
   const starts = state.model.slices.map((slice) => ({ slice, cases: slice.cases.filter((entry) => entry.history) })).filter((entry) => entry.cases.length);
-  const known = who.role && state.model.identified[who.role];
+  const known = who.role && state.identified[who.role];
   const change = (next) => attempt(async () => { state.who = next; await play(); });
   return el("div", { class: "sentence" },
     el("label", { for: "who" }, "Acting as"),
     select(roles, value, (picked) => change(picked.startsWith("role ") ? withIdentity({ role: picked.slice(5) }) : { [picked]: true }), { id: "who" }),
     known && [el("label", { for: "who-id" }, "whose identity is"),
-      el("input", { id: "who-id", size: 14, value: who.id, list: "who-ids", on: { change: (event) => change({ role: who.role, id: event.target.value }) } }),
+      el("input", { id: "who-id", size: 14, value: who.id || "", list: "who-ids", on: { change: (event) => change({ role: who.role, id: event.target.value }) } }),
       el("datalist", { id: "who-ids" }, known.map((identity) => el("option", { value: identity })))],
     el("label", { for: "start" }, "starting from"),
     el("select", { id: "start", value: state.start ? `${state.start.slice}/${state.start.case}` : "", on: { change: (event) => attempt(() => startFrom(event.target.value)) } },
@@ -306,7 +308,7 @@ function track() {
       el("button", {
         type: "button", id: "step-" + index, class: "step " + step.result, "aria-current": index === state.at && "step",
         on: { click: () => attempt(() => goTo(index)) },
-      }, MARK[step.result] && [el("span", { class: "mark", "aria-hidden": "true" }, MARK[step.result]), el("span", { class: "unseen" }, step.result + ": ")], step.label)))),
+      }, step.result === "later" && el("span", { class: "unseen" }, "later: "), MARK[step.result] && [el("span", { class: "mark", "aria-hidden": "true" }, MARK[step.result]), el("span", { class: "unseen" }, step.result + ": ")], step.label)))),
     button("Step back", () => attempt(() => goTo(state.at - 1)), { id: "back", disabled: state.at === 0 }),
     state.at < state.steps.length && el("span", { class: "quiet small" }, "Do something else from here and the later steps are kept as an earlier try."),
     state.tries.length > 0 && select([{ value: "", label: `Earlier tries (${state.tries.length})` }, ...state.tries.map((entry, index) =>
@@ -358,7 +360,7 @@ function actionItem(action) {
   const chosen = state.chosen === action.name;
   const on = action.new ? `Makes a new ${action.aggregate.toLowerCase()}` : action.target ? `Acts on ${action.target}` : `Acts on a ${action.aggregate.toLowerCase()}`;
   return el("li", { class: "act" + (chosen ? " chosen" : "") },
-    el("button", { type: "button", id: "act-" + action.name, "aria-expanded": String(chosen), on: { click: () => choose(action.name) } },
+    el("button", { type: "button", id: "act-" + action.name, "data-verdict": action.verdict, "aria-expanded": String(chosen), on: { click: () => choose(action.name) } },
       el("strong", {}, action.label),
       el("span", {}, action.verdict === "no" ? action.why : action.quiet ? on + ". It would change nothing now" : on)),
     chosen && el("div", { class: "stack" },
@@ -446,15 +448,17 @@ function happened() {
   if (turn) {
     fill(sheet, [el("section", { class: "stack" },
       el("div", { class: "verdict tight " + turn.result, id: "verdict" },
-        el("p", { class: "quiet" }, `${turn.who}: ${turn.label.toLowerCase()}, ${turn.instance}`),
+        el("p", { class: "quiet" }, `${turn.who}: ${turn.label.toLowerCase()}${turn.instance ? ", " + turn.instance : ""}`),
         el("h3", {}, turn.headline), turn.why && el("p", {}, turn.why)),
+      // A step can stop fitting when a limit is changed after it was sent.
+      turn.problems.length > 0 && el("ul", { class: "rules", id: "problems" }, turn.problems.map((problem) => el("li", {}, `${problem.label}: ${problem.message}`))),
       turn.rule && ruleCard(turn.rule),
       turn.facts.length > 0 && el("div", {}, el("h4", {}, "What the rule looked at"),
         el("dl", { class: "facts" }, turn.facts.map((fact) => [el("dt", {}, fact.label), el("dd", {}, fact.value)]))),
-      turn.changes.length > 0 && el("div", {}, el("h4", {}, "What changed"), turn.changes.map((change) => el("div", { class: "change" }, el("span", {}, change.label),
+      turn.changes.length > 0 && el("div", { id: "changes" }, el("h4", {}, "What changed"), turn.changes.map((change) => el("div", { class: "change" }, el("span", {}, change.label),
         el("span", {}, change.before && [el("span", { class: "unseen" }, "from "), el("del", {}, change.before), " → "], el("ins", {}, change.after))))),
-      turn.result === "refused" && el("p", { class: "quiet" }, "Nothing changed."),
-      el("details", {}, el("summary", {}, "What was sent"), el("dl", { class: "facts" }, turn.sent.map((fact) => [el("dt", {}, fact.label), el("dd", {}, fact.value)]))))]);
+      ["refused", "incomplete"].includes(turn.result) && el("p", { class: "quiet" }, "Nothing changed."),
+      turn.sent && el("details", {}, el("summary", {}, "What was sent"), el("dl", { class: "facts" }, turn.sent.map((fact) => [el("dt", {}, fact.label), el("dd", {}, fact.value)]))))]);
   } else {
     fill(sheet, [el("p", { class: "empty" }, now.events.length ? `Nothing yet. This start has ${plural(now.events.length, "event")} behind it. Choose something to do.`
       : "Nothing yet. Choose something to do.")]);
@@ -491,12 +495,18 @@ function historyPart(now, turn) {
 // Saving the session as a case.
 
 function savePart(turn) {
-  if (turn.result === "broken") return null;
+  if (["broken", "incomplete"].includes(turn.result)) return null;
   const save = state.save;
   if (!save) {
     return el("section", {}, button("Save this as a case", () => { state.save = { name: "", description: "", draft: null }; render(); document.getElementById("case-name").focus(); }, { id: "save" }));
   }
   const request = () => ({ start: state.start, steps: state.steps.slice(0, state.at), edits: state.edits, name: save.name, description: save.description, version: state.version });
+  // What is saved is what was shown, so another name or note has to be checked again.
+  const edit = (part) => (event) => {
+    save[part] = event.target.value;
+    save.draft = null;
+    document.getElementById("draft")?.remove();
+  };
   const check = (event) => {
     event.preventDefault();
     attempt(async () => { save.draft = await ask("draft_case", request()); say(save.draft.valid ? "The validator accepts this case" : "The validator does not accept this case"); });
@@ -514,9 +524,9 @@ function savePart(turn) {
     save.done ? [el("p", { id: "saved", class: "tone-accepted" }, save.done), button("Done", () => { state.save = null; render(); })]
       : [el("form", { class: "form", on: { submit: check } },
         el("div", { class: "field" }, el("label", { for: "case-name" }, "What does it show?"),
-          el("input", { id: "case-name", value: save.name, placeholder: "a short sentence", on: { input: (event) => { save.name = event.target.value; } } })),
+          el("input", { id: "case-name", value: save.name, placeholder: "a short sentence", on: { input: edit("name") } })),
         el("div", { class: "field" }, el("label", { for: "case-note" }, "Note (may be left empty)"),
-          el("input", { id: "case-note", value: save.description, on: { input: (event) => { save.description = event.target.value; } } })),
+          el("input", { id: "case-note", value: save.description, on: { input: edit("description") } })),
         el("div", { class: "row" }, el("button", { type: "submit", class: "button", id: "check-case" }, "Check it"), button("Cancel", () => { state.save = null; render(); }))),
       save.draft && el("div", { class: "stack", id: "draft" },
         el("p", { class: save.draft.valid ? "tone-accepted" : "tone-refused" }, save.draft.valid ? "The validator accepts the model with this case in it." : "Not saved. The validator does not accept the model with this case in it:"),
@@ -660,11 +670,12 @@ const place = (edit) => `${edit.file}#${edit.path.join("/")}`;
 async function change(edit) {
   const inside = (one, other) => place(one) === place(other) || place(one).startsWith(place(other) + "/");
   const whole = (one) => !["operator", "literal"].includes(one.kind);
-  state.edits = [...state.edits.filter((old) => place(old) !== place(edit) && !(whole(edit) && inside(old, edit)) && !(whole(old) && inside(edit, old))), edit];
+  const earlier = state.edits;
+  state.edits = [...earlier.filter((old) => place(old) !== place(edit) && !(whole(edit) && inside(old, edit)) && !(whole(old) && inside(edit, old))), edit];
   try {
     await refresh();
   } catch (error) {
-    state.edits = state.edits.filter((old) => old !== edit);
+    state.edits = earlier;
     await refresh();
     throw error;
   }
@@ -727,7 +738,7 @@ function editor(rule) {
     el("div", { class: "row" },
       rule.off && button("Switch this rule off", () => make(rule.path, "off", null), { id: "off", disabled: Boolean(whole && whole.kind === "off") }),
       edits.length > 0 && button("Undo my change to this rule", () => attempt(async () => { state.edits = state.edits.filter((edit) => !edits.includes(edit)); await refresh(); }), { id: "undo" })),
-    rule.yaml && !rule.permission && el("details", {}, el("summary", {}, "Write the rule yourself, as YAML"), el("div", { class: "stack" },
+    rule.yaml && !rule.permission && el("details", {}, el("summary", { id: "own-rule" }, "Write the rule yourself, as YAML"), el("div", { class: "stack" },
       el("label", { for: "yaml", class: "small" }, "For people who know the model language. The validator checks what you write."),
       el("textarea", { id: "yaml", spellcheck: "false", value: whole && whole.kind === "rule" ? whole.value : rule.yaml }),
       button("Try this rule", () => make(rule.path, "rule", document.getElementById("yaml").value), { id: "try-yaml" }))));

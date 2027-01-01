@@ -263,3 +263,11 @@ def test_a_write_that_fails_leaves_the_old_file_and_nothing_else(tmp_path, monke
     with pytest.raises(fault):
         workspace._write(str(path), text)
     assert [entry.name for entry in tmp_path.iterdir()] == ["context.yaml"] and path.read_text() == "old"
+
+
+@pytest.mark.parametrize("typed", [" please close ", "  "])
+def test_spaces_in_a_text_are_kept(monkeypatch, tmp_path, typed):
+    api = base(monkeypatch, tmp_path)
+    found = next(({**entry, "controls": [control]} for entry in api.model({})["rules"] for control in entry["controls"] if control["value"] == "please close"))
+    told = api.compare({"edits": [literal(found, 0, typed)]})
+    assert "{ text: %s }" % json.dumps(typed) in told["difference"]
