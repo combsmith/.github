@@ -3,7 +3,9 @@
 # docs/initiatives/merge-queue-adr.md, #1836; severities ruled by sf-architect
 # 2026-12-27 where §7 left them to the audit).
 #
-#   merge-queue-rule-missing        warning  repo merge-queue.json targets, no live rule
+#   merge-queue-rule-missing        error    repo merge-queue.json targets, no live rule
+#                                            (raised from warning on 2027-01-01, ring 1;
+#                                            a repo it does not target gets nothing)
 #   merge-queue-parameter-drift-*   error    a live merge_queue parameter differs
 #   strict-off-without-merge-queue  error    strict off, no queue
 #   strict-enabled-with-merge-queue warning  strict on where the queue is live
@@ -169,13 +171,13 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
 
 # --- merge-queue.json: rule missing, parameter drift ---------------------------
 
-@test "targeted with no live rule -> merge-queue-rule-missing warning naming the approved apply" {
+@test "targeted with no live rule -> merge-queue-rule-missing error naming the approved apply" {
   codified
   workflow sonarcloud.yml "$SONAR_MG"
   run _run "[$RSC_STRICT]"
   [ "$status" -eq 0 ]
   [ "$(checks "$output")" = "merge-queue-rule-missing" ]
-  [ "$(sev "$output" merge-queue-rule-missing)" = "warning" ]
+  [ "$(sev "$output" merge-queue-rule-missing)" = "error" ]
   [[ "$(detail "$output" merge-queue-rule-missing)" == *"apply-rulesets.sh --repo combsmith/demo-repo merge-queue"*"approved"* ]]
   [[ "$(detail "$output" merge-queue-rule-missing)" != *"--org"* ]]
 }
@@ -185,6 +187,29 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   printf 'FAIL' > "$TEST_TMP/wflist"
   run _run "[$RSC_STRICT]"
   [ "$(jq length <<< "$output")" -eq 0 ]
+}
+
+@test "not targeted, strict off, no queue -> strict error only, no merge-queue-rule-missing" {
+  codified other-repo
+  run _run "[$RSC_LOOSE]"
+  [ "$status" -eq 0 ]
+  [ "$(checks "$output")" = "strict-off-without-merge-queue" ]
+}
+
+@test "the codified include list: each listed repo without a rule -> error; an unlisted repo -> no rule-missing" {
+  cp "$REPO_ROOT/standards/rulesets/merge-queue.json" "$TEST_TMP/src/merge-queue.json"
+  workflow sonarcloud.yml "$SONAR_MG"
+  local r listed
+  listed=$(jq -r '.conditions.repository_name.include[]' "$TEST_TMP/src/merge-queue.json")
+  [ -n "$listed" ]
+  while IFS= read -r r; do
+    MQ_REPO="$r" run _run "[$RSC_LOOSE]"
+    [ "$status" -eq 0 ]
+    [ "$(sev "$output" merge-queue-rule-missing)" = "error" ]
+  done <<< "$listed"
+  MQ_REPO="not-in-include-repo" run _run "[$RSC_LOOSE]"
+  [ "$status" -eq 0 ]
+  [ "$(checks "$output")" = "strict-off-without-merge-queue" ]
 }
 
 @test "live parameters equal to merge-queue.json -> no drift" {
@@ -267,6 +292,7 @@ detail() { jq -r --arg c "$2" '.[] | select(.check == $c) | .detail' <<< "$1"; }
   workflow sonarcloud.yml "$SONAR_NO_MG"
   run _run "[$RSC_STRICT]"
   [ "$(checks "$output")" = "merge-queue-rule-missing required-check-no-merge-group-sonarcloud" ]
+  [ "$(sev "$output" merge-queue-rule-missing)" = "error" ]
   [ "$(sev "$output" required-check-no-merge-group-sonarcloud)" = "warning" ]
 }
 

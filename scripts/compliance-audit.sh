@@ -1437,11 +1437,13 @@ check_code_scanning_rule() {
 #                                             the queue is live (after the flip of
 #                                             2026-12-30, only a repo-level ruleset
 #                                             not yet re-applied)
-#   merge-queue-rule-missing         warning  merge-queue.json targets the repo,
-#                                             no live rule (the per-repo apply is a
-#                                             gated, Maintainer-approved step; raise
-#                                             to error once include widens past
-#                                             ring 0, ADR §6.1 step 3)
+#   merge-queue-rule-missing         error    merge-queue.json targets the repo,
+#                                             no live rule (raised from warning on
+#                                             2027-01-01, when include widened past
+#                                             ring 0, ADR §6.1 step 3 and §7; the
+#                                             per-repo apply stays a gated,
+#                                             Maintainer-approved step). A repo
+#                                             include does not name gets nothing.
 #   merge-queue-parameter-drift-<p>  error    a live merge_queue parameter differs
 #                                             from merge-queue.json (exact compare)
 #   required-check-no-merge-group-<c>         a live or declared required context no
@@ -1519,7 +1521,7 @@ check_merge_queue() {
   fi
 
   if [[ "$targeted" = true && "$queue" != "true" ]]; then
-    add_finding "$repo" "rulesets" "merge-queue-rule-missing" "warning" \
+    add_finding "$repo" "rulesets" "merge-queue-rule-missing" "error" \
       "\`standards/rulesets/merge-queue.json\` targets this repo, but no \`merge_queue\` rule applies to \`$default_branch\`. Applying it (\`scripts/apply-rulesets.sh --repo $ORG/$repo merge-queue\`; \`merge_queue\` is repo-level only on Team, merge-queue ADR §5) is a separate, Maintainer-approved rollout step (merge-queue ADR §6.1); do not run it without that approval." \
       "$MERGE_QUEUE_STANDARD_REF"
   fi
