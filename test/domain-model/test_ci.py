@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import pytest
 
@@ -17,17 +19,17 @@ ENTRY = SCRIPTS / "check-domain-models.py"
 FINDING = {"file": "m/context.yaml", "line": 3, "column": 5, "rule": "expr/type", "path": "/a", "message": "no"}
 
 
-def report(valid, findings, cases=1):
+def report(valid: bool, findings: Any, cases: int = 1) -> str:
     return json.dumps({"valid": valid, "cases": cases, "findings": findings})
 
 
 @pytest.fixture
-def check(tmp_path, monkeypatch, capsys):
+def check(tmp_path: Path, monkeypatch: Any, capsys: Any) -> Callable[..., Tuple[int, str, str, Dict[str, str]]]:
     """Run the check in a fake caller checkout; return (exit code, log, summary, step outputs)."""
     repo = tmp_path / "caller"
     repo.mkdir()
 
-    def run(*args, validator=None):
+    def run(*args: str, validator: Optional[Callable[[str], Tuple[int, str, str]]] = None) -> Tuple[int, str, str, Dict[str, str]]:
         for name in ("summary", "output"):
             (tmp_path / name).write_text("")
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
@@ -43,7 +45,7 @@ def check(tmp_path, monkeypatch, capsys):
     return run
 
 
-def put(root, name, text):
+def put(root: Path, name: str, text: str) -> Path:
     file = root / name
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(text, encoding="utf-8")
@@ -51,16 +53,16 @@ def put(root, name, text):
 
 
 @pytest.fixture
-def texts(fixtures):
+def texts(fixtures: Path) -> Tuple[str, str]:
     return (fixtures / VALID).read_text(), (fixtures / INVALID).read_text()
 
 
-def commands(log):
+def commands(log: str) -> list[str]:
     """The lines the runner would act on. It trims, reads '::', and finds '##[' anywhere in a line."""
     return [line for line in re.split(r"[\r\n]+", log) if line.strip().startswith("::") or "##[" in line]
 
 
-def outside_fence(summary):
+def outside_fence(summary: str) -> str:
     """The Markdown of the summary that is not inside its one code block."""
     match = re.search(r"^(`{3,})text\n(.*?)^\1\n", summary, re.S | re.M)
     assert match, summary
@@ -420,7 +422,7 @@ def test_many_findings_are_all_counted_and_the_cut_is_announced(check):
 
 # The entry script, as the workflow runs it.
 
-def entry(cwd, *args, script=ENTRY):
+def entry(cwd: Path, *args: str, script: Path = ENTRY) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
     return subprocess.run([sys.executable, "-I", str(script), *args], cwd=cwd, env=env, capture_output=True, text=True)
 
@@ -439,7 +441,7 @@ def test_modules_planted_in_the_caller_are_never_imported(tmp_path, texts):
     assert done.returncode == 0 and "schema/value" in done.stdout and not (tmp_path / "pwned").exists()
 
 
-def copy_of_the_tool(tmp_path):
+def copy_of_the_tool(tmp_path: Path) -> Path:
     import shutil
     tool = tmp_path / "tool"
     for name in ("domain_model", "domain_model_ci"):

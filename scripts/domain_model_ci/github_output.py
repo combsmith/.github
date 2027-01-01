@@ -47,7 +47,7 @@ def annotate(level: str, title: str, message: str, file: str = "", line: int = 0
     """Print one annotation. ``level`` is error, warning or notice."""
     properties = ["title=" + _property(visible(title))]
     if file:
-        properties = ["file=" + _property(visible(file)), "line=%d" % line, "col=%d" % column] + properties
+        properties = ["file=" + _property(file), "line=%d" % line, "col=%d" % column] + properties
     print(_unbracketed("::%s %s::%s" % (level, ",".join(properties), _data(_cut(visible(message))))))
 
 

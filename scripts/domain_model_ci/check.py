@@ -14,10 +14,20 @@ import json
 import os
 import subprocess
 import sys
-from typing import List, NamedTuple, Optional, Sequence, Tuple
+from typing import List, NamedTuple, Optional, Sequence, Tuple, TypedDict
 
 from domain_model.cli import EXIT_INVALID, EXIT_USAGE, EXIT_VALID, ReadError, confined
 from .github_output import annotate, code_block, log
+
+
+class Finding(TypedDict):
+    """A validation finding: the file, rule, location, and message."""
+    file: str
+    line: int
+    column: int
+    rule: str
+    path: str
+    message: str
 
 DEFAULT_PATH = "_bmad-output/planning-artifacts/event-model"
 CLEAN, FINDINGS, ERROR = "clean", "findings", "error"  # the outcomes for one model
@@ -35,7 +45,7 @@ class Verdict(NamedTuple):
     """What one run of the validator said about one model."""
 
     outcome: str
-    findings: List[dict]
+    findings: List[Finding]
     cases: int
     reason: str
 
@@ -156,7 +166,7 @@ def run_validator(target: str) -> Tuple[int, str, str]:
 
 # The report.
 
-def _report_findings(findings: List[dict], blocking: bool, shown: int) -> List[str]:
+def _report_findings(findings: List[Finding], blocking: bool, shown: int) -> List[str]:
     """Annotate and log the findings; return their lines for the summary."""
     lines = []
     for finding in findings:
@@ -203,7 +213,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     outcomes: List[str] = []
     errors: List[str] = []
-    findings: List[dict] = []
+    findings: List[Finding] = []
     status: List[str] = []
     cases = 0
     try:
