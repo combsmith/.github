@@ -110,6 +110,7 @@ cases:
 
 | Layer | Checks | Done by |
 |---|---|---|
+| Syntax | The plain YAML rules above, checked while loading, before a parser can drop a duplicate key or expand an alias | Strict YAML loader in the validator script |
 | Structure | Required fields, types, allowed values, no unknown fields | JSON Schema (draft 2020-12) |
 | Meaning | Every name resolves; no name is defined twice; each slice has the parts its type needs; names follow the rules; every field has a source; rules are well typed; state machines have no unreachable or undeclared dead-end states; every case agrees with the rules; each state change has an accepted case and, where it can refuse, a refused one; every state transition and automation outcome has a case | Validator script |
 
@@ -138,7 +139,7 @@ cases:
 The reference is one append-only Postgres table for each context, behind an event store port.
 
 - **Order and concurrency:** `sequence_number` is the event's position in its aggregate's stream. A unique constraint on
-  aggregate and sequence number makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
+  `(aggregate_type, aggregate_id, sequence_number)` makes a conflicting write fail; the handler reloads and retries, or reports the conflict.
 - **Outbox:** the event table MAY serve as the outbox. Track publication in a separate table or stream, so the event table
   stays append-only. A relay MUST NOT rely only on "position greater than the last one seen": transactions can commit out
   of order, and such a relay skips events.
