@@ -34,7 +34,8 @@ such as acceptance criteria in a story. Program code never mixes the two in one 
    paths or random values, and a fixed order for everything listed. (CI)
 2. The generator's version MUST be pinned exactly, in a lockfile or by commit SHA. For a generator in
    `combsmith/.github`, pin an immutable [`standards/vX.Y.Z` release](standards-versioning.md), not the moving channel. (review)
-3. One command MUST regenerate everything in the repo. It is named in the [manifest](#the-manifest) and the repo's `AGENTS.md`. (CI)
+3. One command MUST regenerate everything in the repo. It is named in the [manifest](#the-manifest). (CI) The repo's
+   `AGENTS.md` names it too. (review)
 4. The command MUST work when the generated files are missing. (CI)
 5. Generating MUST NOT use the network. Installing the pinned generator is a separate step. A source from outside the
    repo is committed, or downloaded first and checked against a recorded SHA-256. (review)
@@ -183,9 +184,9 @@ source, let us ship the output. Record the answer in the pull request. (review)
 
 ## Choose a generator
 
-1. First ask whether you need one. For a few small files that seldom change, write them by hand and test that they agree.
+1. First ask whether you need one. For a few small files that seldom change, write them by hand and test that they agree. (review)
 2. Use an established generator if one reads our source and writes the format we need. It must be maintained, declare a
    license, allow an exact pin and pass the drift check. (review)
 3. Write our own only if no established one fits, usually because the source is a language of ours. It needs a
    decision record that names what was considered and who keeps it up. (review)
-4. Do not fork a generator or patch its output to close a small gap. Add a hand-written file beside it, or ask upstream.
+4. Do not fork a generator or patch its output to close a small gap. Add a hand-written file beside it, or ask upstream. (review)
