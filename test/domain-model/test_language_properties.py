@@ -215,6 +215,51 @@ def test_every_object_in_the_schema_rejects_unknown_fields():
     assert schema["$defs"]["sliceDocument"]["unevaluatedProperties"] is False
 
 
+# A name ends where its pattern ends. In Python "$" also matches before a final newline, so "$" alone is not enough.
+
+def _patterns(node):
+    """Every regular expression in the schema: the string value of a 'pattern' keyword."""
+    if isinstance(node, dict):
+        found = {node["pattern"]} if isinstance(node.get("pattern"), str) else set()
+        return found.union(*[_patterns(value) for value in node.values()])
+    return set().union(*[_patterns(item) for item in node]) if isinstance(node, list) else set()
+
+
+WELL_FORMED = ["Urgency", "TicketOpened", "ticket_id", "help-desk", "bool", "12.50", "-0.5", "2026-02-03",
+               "2026-02-03T04:05:06Z", "state.price", "Urgency.low"]
+
+
+def test_no_pattern_in_the_schema_accepts_a_trailing_newline():
+    patterns = _patterns(json.loads(SCHEMA.read_text()))
+    assert len(patterns) >= 9
+    for pattern in sorted(patterns):
+        accepted = [text for text in WELL_FORMED if re.search(pattern, text)]
+        assert accepted, "no well-formed text here matches %s, so this test says nothing about it" % pattern
+        assert pattern.startswith("^"), pattern
+        for text in accepted:
+            for addition in ("\n", "\n\n", "\r\n", " "):
+                assert not re.search(pattern, text + addition), (pattern, text + addition)
+            assert not re.search(pattern, "\n" + text), (pattern, text)
+
+
+@pytest.mark.parametrize("old,new,rule", [
+    ("  Urgency:\n    values: [low, high]\n", '  "Urgency\\n":\n    values: [low, high]\n', "schema/name"),
+    ("  caller: {}\n", '  "caller\\n": {}\n', "schema/name"),
+    ("      closed_on: { type: date, optional: true }\n", '      "closed_on\\n": { type: date, optional: true }\n', "schema/name"),
+    ("    values: [open, shut]\n", '    values: [open, "shut\\n"]\n', "schema/value"),
+    ("context: help-desk\n", 'context: "help-desk\\n"\n', "schema/value"),
+    ("    issues: CloseTicket\n", '    issues: "CloseTicket\\n"\n', "schema/value"),
+    ("      urgency: { type: Urgency }\n", '      urgency: { type: "Urgency\\n" }\n', "schema/value"),
+    ("{ ref: state.price }", '{ ref: "state.price\\n" }', "schema/value"),
+    ('{ decimal: "500.00" }', '{ decimal: "500.00\\n" }', "schema/value"),
+])
+def test_a_name_or_a_literal_that_ends_in_a_newline_is_rejected_by_the_schema(old, new, rule, findings_for):
+    from conftest import edited
+
+    found = findings_for(edited((old, new)))
+    assert [r for r, _ in found] == [rule], found
+
+
 # Deterministic: same input, same bytes, whatever the process environment.
 
 def _run(args, cwd, **env):
