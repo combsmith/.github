@@ -32,7 +32,7 @@ def explorer(tmp_path, monkeypatch):
 
 def ask(explorer, method="POST", path="/api/model", body="{}", **headers):
     """One request. A header set to None is left out."""
-    sent = {"Host": explorer.hosts[0], "Content-Type": "application/json", web.TOKEN_HEADER: explorer.token}
+    sent = {"Host": list(explorer.origins)[0], "Content-Type": "application/json", web.TOKEN_HEADER: explorer.token}
     sent.update({name.replace("_", "-"): value for name, value in headers.items()})
     connection = http.client.HTTPConnection(web.ADDRESS, explorer.server_port, timeout=10)
     connection.putrequest(method, path, skip_host=True)
@@ -55,9 +55,9 @@ def test_it_listens_on_this_computer_only(explorer):
 
 
 def test_its_own_page_is_answered(explorer):
-    response, text = ask(explorer, Origin="http://" + explorer.hosts[0])
+    response, text = ask(explorer, Origin="http://" + list(explorer.origins)[0])
     assert response.status == 200 and json.loads(text)["model"]["name"] == "help-desk"
-    response, _ = ask(explorer, Host=explorer.hosts[1], Origin="http://" + explorer.hosts[1])
+    response, _ = ask(explorer, Host=list(explorer.origins)[1], Origin="http://" + list(explorer.origins)[1])
     assert response.status == 200
 
 
