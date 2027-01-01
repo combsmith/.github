@@ -1570,10 +1570,11 @@ _sibling_setup() {
       check_response_timeout_minutes: 60}')" ]
 }
 
-@test "merge-queue.json: ring 0 targets .github-private and .github (widened 2026-12-30)" {
-  # Ring 0's second repo (merge-queue ADR §6.1 step 3); repo ruleset 30858381 is live
-  # on .github. A further widening edits this list and this test together.
-  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private",".github"],"exclude":[]}' ]
+@test "merge-queue.json: ring 0 (.github-private, .github) and ring 1 (TalkTerm, bmad-bgreat-suite) (widened 2027-01-01)" {
+  # Ring 0's second repo joined 2026-12-30 (repo ruleset 30858381 on .github); ring 1
+  # joined 2027-01-01 (merge-queue ADR §6.1 step 3). A further widening edits this
+  # list and this test together.
+  [ "$(jq -c .conditions.repository_name "$RULESETS_DIR/merge-queue.json")" = '{"include":[".github-private",".github","TalkTerm","bmad-bgreat-suite"],"exclude":[]}' ]
 }
 
 @test "strict flip: strict is off in all three strict rulesets (applied 2026-12-30)" {
@@ -1777,4 +1778,16 @@ _mq_copy() {
   run bash "$APPLY" --repo combsmith/.github merge-queue
   [ "$status" -eq 0 ]
   _bodies | jq -e 'select(.name == "merge-queue") | has("conditions") and (.conditions | has("repository_name") | not)' >/dev/null
+}
+
+@test "apply --repo merge-queue: allowed for the ring-1 repos TalkTerm and bmad-bgreat-suite (2027-01-01)" {
+  _stub_gh
+  export RULESETS_LIST='[]'
+  local r
+  for r in TalkTerm bmad-bgreat-suite; do
+    : > "$CALLS"
+    run bash "$APPLY" --repo "combsmith/$r" merge-queue
+    [ "$status" -eq 0 ]
+    _bodies | jq -e 'select(.name == "merge-queue") | has("conditions") and (.conditions | has("repository_name") | not)' >/dev/null
+  done
 }
