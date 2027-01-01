@@ -48,6 +48,8 @@ def _git(*args: str) -> bytes:
 
 def commit(revision: str) -> str:
     """The commit a revision names."""
+    if revision.startswith("-"):
+        raise ReadError("revision '%s' cannot start with '-'" % revision)
     return _git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode("ascii").strip()
 
 

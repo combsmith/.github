@@ -89,7 +89,7 @@ def negated(form: Form) -> Form:
     if kind in ("lt", "le"):
         return _less(form[2], form[1], kind == "le")
     if kind == "not":
-        return form[1]
+        return form[1]  # double negation: not(not(x)) = x
     if kind in ("all", "any"):
         return ("any" if kind == "all" else "all", form[1], negated(form[2]))
     if kind in ("if", "unwrap"):
@@ -100,7 +100,9 @@ def negated(form: Form) -> Form:
 
 
 def normal(expr: dict, bound: Optional[Dict[str, str]] = None) -> Form:
-    """The normal form: one spelling for rules that plainly mean the same. Bound names are replaced by their depth."""
+    """The normal form: one spelling for rules that plainly mean the same. Bound names are replaced by their depth.
+    Returns tagged tuples where each tag (lit, ref, all, any, etc.) has its own fixed arity based on node type.
+    """
     if bound is None:
         bound = {}
     name, arg = operator(expr)
@@ -113,7 +115,7 @@ def normal(expr: dict, bound: Optional[Dict[str, str]] = None) -> Form:
         return ("lit", name, arg)
     if name == "ref":
         root, dot, rest = arg.partition(".")
-        return ("ref", bound.get(root, root) + dot + rest)
+        return ("ref", bound.get(root, root) + dot + rest)  # 2-tuple: ref nodes store full qualified name
     if name in ("all", "any", "sum", "unwrap"):
         depth = "$%d" % len(bound)
         inner = dict(bound, **{arg["as"]: depth})
