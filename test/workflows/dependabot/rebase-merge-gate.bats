@@ -315,15 +315,21 @@ _edit_state() {
 
 @test "rebase: a hold that arrives while the gate runs still stops the merge" {
   local edit
-  for edit in '.labels.nodes += [{name:"needs-human-review"}]' '.reviewDecision = "CHANGES_REQUESTED"' 'del(.labels)'; do
+  for edit in '.labels.nodes += [{name:"needs-human-review"}]' '.reviewDecision = "CHANGES_REQUESTED"' 'del(.labels)' '.autoMergeRequest = null'; do
     _seed_update 1.2.3 1.2.4
     jq -c ".data.repository.pullRequest |= (${edit})" "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/held.json"
-    # The hold lands right after the gate reads the commits.
+    # The hold lands right after the second read of the commits, the one for
+    # eligibility. The first is for provenance, so a hold check that ran between
+    # the two would miss it.
+    echo 0 > "${FIX_DIR}/commit_reads"
     [ -e "${TT_BIN}/gh-inner" ] || mv "${TT_BIN}/gh" "${TT_BIN}/gh-inner"
     cat > "${TT_BIN}/gh" <<WRAP
 #!/usr/bin/env bash
 "${TT_BIN}/gh-inner" "\$@"; rc=\$?
-case "\$*" in *"pulls/5/commits"*) cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json" ;; esac
+case "\$*" in *"pulls/5/commits"*)
+  n=\$(( \$(cat "${FIX_DIR}/commit_reads") + 1 )); echo "\$n" > "${FIX_DIR}/commit_reads"
+  if [ "\$n" -eq 2 ]; then cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"; fi ;;
+esac
 exit \$rc
 WRAP
     chmod +x "${TT_BIN}/gh"
@@ -331,6 +337,7 @@ WRAP
     [ "$status" -eq 0 ]
     [[ "$output" == *"Skipping"* ]] || { echo "$edit: $output"; return 1; }
     [ -z "$(_merge_calls)" ] || { echo "merged: $edit"; return 1; }
+    [ "$(cat "${FIX_DIR}/commit_reads")" -eq 2 ] || { echo "the hold was not injected: $edit"; return 1; }
   done
 }
 

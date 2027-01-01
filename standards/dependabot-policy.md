@@ -351,8 +351,9 @@ current head commit:
   auto-merge on. An ineligible update is reviewed and merged by a person under
   the branch rules;
 - no reviewer's latest review requests changes, and the PR does not have the
-  `needs-human-review` label. To hand a held PR back to automation, a person
-  has the review updated or dismissed, or removes the label;
+  `needs-human-review` label. To hand a held PR back to this workflow, a person
+  has the review updated or dismissed, or removes the label (see *What the label
+  does not stop* below);
 - **every** check run concluded `success`, `neutral` or `skipped` and every
   commit status is `success` — a failed, cancelled, timed-out, action-required,
   stale or still-pending check (required or not) keeps the PR out of the
@@ -367,6 +368,14 @@ moved after the check. Org agent jobs (`dev-lead / *`, `pr-auto-review / *`,
 they do not test the change, unless the rulesets require them. A Dependabot PR held back by a failing non-required check
 (e.g. a gitleaks false positive) needs a human to fix the check or merge it.
 Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README.md).
+
+**What the label does not stop:** only `dependabot-rebase` reads `needs-human-review`.
+The label is not a branch rule, and `dependabot-automerge` does not check it: an
+eligible PR with the label is still approved, and GitHub's native auto-merge still
+merges it once the branch rules are met. A label added after a PR enters a merge
+queue does not take it out of the queue. To hold an eligible PR, turn its auto-merge
+off as well, and remove it from the queue if it is there. The next push to the PR
+runs `dependabot-automerge` again, which can turn auto-merge back on.
 
 **Under a merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow was built on `strict: true`. Since the strict flip

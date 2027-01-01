@@ -193,6 +193,11 @@ dependabot_merge_gate() {
     DEPENDABOT_GATE_REASON="could not re-read the pull request state"
     return 1
   fi
+  if [[ "$(jq -r '.autoMergeRequest != null' <<<"$state")" != "true" ]]; then
+    DEPENDABOT_GATE_SHA=""
+    DEPENDABOT_GATE_REASON="auto-merge was turned off"
+    return 1
+  fi
   if ! DEPENDABOT_GATE_REASON=$(dependabot_hold_gate "$state"); then
     DEPENDABOT_GATE_SHA=""
     return 1
