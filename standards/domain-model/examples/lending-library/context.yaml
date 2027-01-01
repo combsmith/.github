@@ -4,6 +4,12 @@ description: >-
   A sample model. A library lends copies of books to its members, charges a fee
   for late or damaged returns, and suspends a member whose loan is written off.
 
+roles:
+  librarian:
+    description: Staff at the desk.
+  borrower:
+    description: A person with a membership, acting for themselves. How a person is shown to be one is outside the model.
+
 enums:
   LoanStage:
     description: Where a loan is in its life.
@@ -110,6 +116,7 @@ aggregates:
       absent: LoanNotFound
       present: LoanAlreadyExists
       transition: LoanStageForbidsThis
+      forbidden: LoanChangeNotPermitted
 
   Membership:
     identity: member_id
@@ -128,6 +135,7 @@ aggregates:
       absent: MemberNotFound
       present: MemberAlreadyExists
       transition: MemberAlreadySuspended
+      forbidden: MembershipChangeNotPermitted
 
   Edition:
     description: >-
@@ -142,6 +150,7 @@ aggregates:
     refusals:
       absent: EditionNotFound
       present: EditionAlreadyCatalogued
+      forbidden: EditionChangeNotPermitted
 
 events:
   CopyLent:
@@ -240,6 +249,7 @@ events:
 commands:
   LendCopy:
     aggregate: Loan
+    issued_by: { roles: [librarian] }
     fields:
       loan_id: { type: id }
       member_id: { type: id }
@@ -260,12 +270,18 @@ commands:
                 due_on: { add_days: [{ ref: command.lent_on }, { ref: command.loan_days }] }
   RenewLoan:
     aggregate: Loan
+    issued_by: { roles: [borrower, librarian] }
     fields:
       loan_id: { type: id }
       renewal_id: { type: id }
       renewed_on: { type: date }
       extra_days: { type: LoanDays }
     requires:
+      - name: a-borrower-renews-only-a-loan-they-hold
+        description: A librarian may renew any loan, so this binds borrowers only.
+        for: [borrower]
+        rule: { eq: [{ ref: issuer.id }, { ref: state.member_id }] }
+        rejection: LoanHeldByAnotherBorrower
       - name: fewer-than-two-renewals-so-far
         rule: { lt: [{ count: { ref: state.renewals } }, { int: 2 }] }
         rejection: RenewalLimitReached
@@ -285,6 +301,7 @@ commands:
                 due_on: { add_days: [{ ref: state.period.due_on }, { ref: command.extra_days }] }
   MarkLoanOverdue:
     aggregate: Loan
+    issued_by: { automation: true }
     fields:
       loan_id: { type: id }
       as_of: { type: date }
@@ -301,6 +318,7 @@ commands:
     description: >-
       The fee is a charge for the copy's condition plus 0.25 for each day late.
     aggregate: Loan
+    issued_by: { roles: [librarian], automation: true }
     fields:
       loan_id: { type: id }
       returned_on: { type: date }
@@ -332,6 +350,7 @@ commands:
                   else: { decimal: "0.00" }
   SettleFee:
     aggregate: Loan
+    issued_by: { roles: [librarian] }
     fields:
       loan_id: { type: id }
       amount: { type: Fee }
@@ -348,6 +367,7 @@ commands:
           settled_on: { ref: command.settled_on }
   WriteOffLoan:
     aggregate: Loan
+    issued_by: { roles: [librarian] }
     fields:
       loan_id: { type: id }
       written_off_on: { type: date }
@@ -358,6 +378,7 @@ commands:
           written_off_on: { ref: command.written_off_on }
   OpenMembership:
     aggregate: Membership
+    issued_by: { anyone: true }
     fields:
       member_id: { type: id }
       joined_on: { type: date }
@@ -368,6 +389,7 @@ commands:
           joined_on: { ref: command.joined_on }
   SuspendMembership:
     aggregate: Membership
+    issued_by: { roles: [librarian], automation: true }
     fields:
       member_id: { type: id }
       suspended_on: { type: date }
@@ -382,6 +404,7 @@ commands:
           suspended_on: { ref: command.suspended_on }
   CatalogueEdition:
     aggregate: Edition
+    issued_by: { roles: [librarian] }
     fields:
       edition_id: { type: id }
       isbn: { type: Isbn }
@@ -394,6 +417,7 @@ commands:
           name: { ref: command.name }
   ShelveEdition:
     aggregate: Edition
+    issued_by: { roles: [librarian] }
     fields:
       edition_id: { type: id }
       shelf: { type: text }

@@ -1,2 +1,2 @@
-rules/projection/sets-key/invalid.yaml:147:11: projection/sets-key: 'ticket_id' is the key; the key expression gives its value (at /read_models/TicketList/projections/0/set/ticket_id)
+rules/projection/sets-key/invalid.yaml:160:11: projection/sets-key: 'ticket_id' is the key; the key expression gives its value (at /read_models/TicketList/projections/0/set/ticket_id)
 invalid: problems found: 1

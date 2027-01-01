@@ -14,6 +14,7 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: CopyReturned
         with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged, fee: "20.00" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, amount: "20.00", settled_on: "2026-03-13" }
     then:
       events:
@@ -29,6 +30,12 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: CopyReturned
         with: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged, fee: "20.00" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, amount: "5.00", settled_on: "2026-03-13" }
     then:
       rejected: FeeAmountWrong
+  - name: a-borrower-does-not-settle-a-fee-themselves
+    issuer: { role: borrower }
+    when: { loan_id: loan-1, amount: "20.00", settled_on: "2026-03-13" }
+    then:
+      rejected: LoanChangeNotPermitted

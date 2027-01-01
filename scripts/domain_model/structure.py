@@ -68,6 +68,12 @@ def _describe(error):
     return _KIND.get(keyword, "schema/value"), (), error.message
 
 
+def _below(outer, inner) -> bool:
+    """Whether ``inner`` is a problem somewhere inside the object ``outer`` is about."""
+    outer_path, inner_path = list(outer.absolute_path), list(inner.absolute_path)
+    return len(inner_path) > len(outer_path) and inner_path[:len(outer_path)] == outer_path
+
+
 def check_language(data, file: str, report: Report) -> bool:
     """Report an unsupported version. Return True when the version is usable."""
     version = data.get("language") if isinstance(data, dict) else None
@@ -85,6 +91,8 @@ def check(data, file: str, report: Report) -> bool:
     before = len(report)
     errors = sorted(_validator("1").iter_errors(data), key=lambda e: (list(map(str, e.absolute_path)), e.message))
     for error in errors:
+        if error.validator == "unevaluatedProperties" and any(_below(error, other) for other in errors):
+            continue  # a problem inside a slice leaves its fields unevaluated; the problem itself is reported
         rule, extra, message = _describe(error)
         report.add(Src(file, tuple(error.absolute_path) + extra), rule, message)
     return len(report) == before

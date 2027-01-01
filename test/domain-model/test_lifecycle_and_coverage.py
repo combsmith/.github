@@ -41,6 +41,7 @@ commands:
 """),
     ("\nread_models:\n", """  CreateQueue:
     aggregate: Queue
+    issued_by: { anyone: true }
     fields:
       queue_id: { type: id }
       title: { type: text }
@@ -51,6 +52,7 @@ commands:
           title: { ref: command.title }
   RenameQueue:
     aggregate: Queue
+    issued_by: { anyone: true }
     fields:
       queue_id: { type: id }
       title: { type: text }
@@ -67,6 +69,7 @@ read_models:
     command: CreateQueue
     cases:
       - name: a-queue-is-created
+        issuer: { anyone: true }
         when: { queue_id: q-1, title: "first" }
         then:
           events:
@@ -74,7 +77,8 @@ read_models:
               with: { queue_id: q-1, title: "first" }
       - name: a-queue-is-created-once
         given:
-%s        when: { queue_id: q-1, title: "again" }
+%s        issuer: { anyone: true }
+        when: { queue_id: q-1, title: "again" }
         then:
           rejected: QueueExists
   rename-queue:
@@ -83,13 +87,15 @@ read_models:
     cases:
       - name: a-queue-is-renamed-any-number-of-times
         given:
-%s%s        when: { queue_id: q-1, title: "third" }
+%s%s        issuer: { anyone: true }
+        when: { queue_id: q-1, title: "third" }
         then:
           events:
             - event: QueueRenamed
               with: { queue_id: q-1, title: "third" }
           state: { queue_id: q-1, title: "third" }
       - name: an-unknown-queue-is-not-renamed
+        issuer: { anyone: true }
         when: { queue_id: q-9, title: "third" }
         then:
           rejected: QueueMissing
@@ -152,7 +158,7 @@ DEAR = '          - event: TicketOpened\n            with: { ticket_id: t-2, lab
 DEAR_CLOSED = '          - event: TicketClosed\n            with: { ticket_id: t-2, closed_on: "2026-02-05" }\n'
 CLOSE_SLICE_END = "            closed_on: \"2026-02-04\"\n  ticket-list:\n"
 DEAR_CASE = ("      - name: a-dear-ticket-is-closed\n        given:\n" + DEAR
-             + "        when: { ticket_id: t-2, closed_on: \"2026-02-05\" }\n        then:\n          events:\n  " + DEAR_CLOSED.replace("\n    ", "\n      "))
+             + "        issuer: { role: agent }\n        when: { ticket_id: t-2, closed_on: \"2026-02-05\" }\n        then:\n          events:\n  " + DEAR_CLOSED.replace("\n    ", "\n      "))
 UNCOVERED = ("no state change case fires this transition of Ticket (from 'open' to 'shut' on TicketClosed, with its guard true); "
              "the command in 'when' must cause it, and a 'given' history does not count")
 

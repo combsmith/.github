@@ -12,6 +12,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: borrower, id: member-1 }
     when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
     then:
       events:
@@ -44,6 +45,7 @@ cases:
         with:
           loan_id: loan-1
           renewal: { renewal_id: renewal-2, renewed_on: "2026-03-20", due_on: "2026-03-30" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, renewal_id: renewal-3, renewed_on: "2026-03-25", extra_days: 7 }
     then:
       rejected: RenewalLimitReached
@@ -55,10 +57,45 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-17", extra_days: 7 }
     then:
       rejected: LoanAlreadyDue
   - name: an-unknown-loan-is-not-renewed
+    issuer: { role: librarian }
     when: { loan_id: loan-9, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
     then:
       rejected: LoanNotFound
+  - name: a-borrower-does-not-renew-a-loan-someone-else-holds
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: borrower, id: member-2 }
+    when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
+    then:
+      rejected: LoanHeldByAnotherBorrower
+  - name: a-librarian-renews-a-loan-for-any-member
+    given:
+      - event: CopyLent
+        with:
+          loan_id: loan-1
+          member_id: member-1
+          isbn: "9780000000019"
+          period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
+    when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
+    then:
+      events:
+        - event: LoanRenewed
+          with:
+            loan_id: loan-1
+            renewal: { renewal_id: renewal-1, renewed_on: "2026-03-10", due_on: "2026-03-23" }
+  - name: someone-who-is-neither-borrower-nor-librarian-renews-nothing
+    issuer: { anyone: true }
+    when: { loan_id: loan-1, renewal_id: renewal-1, renewed_on: "2026-03-10", extra_days: 7 }
+    then:
+      rejected: LoanChangeNotPermitted

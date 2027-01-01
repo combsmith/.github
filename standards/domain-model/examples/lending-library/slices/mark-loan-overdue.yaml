@@ -13,6 +13,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { automation: true }
     when: { loan_id: loan-1, as_of: "2026-03-17" }
     then:
       events:
@@ -26,6 +27,12 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { automation: true }
     when: { loan_id: loan-1, as_of: "2026-03-16" }
     then:
       rejected: LoanNotYetDue
+  - name: only-the-nightly-run-marks-a-loan-overdue
+    issuer: { role: librarian }
+    when: { loan_id: loan-1, as_of: "2026-03-17" }
+    then:
+      rejected: LoanChangeNotPermitted

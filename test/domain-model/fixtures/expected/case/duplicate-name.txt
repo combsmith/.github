@@ -1,2 +1,2 @@
-rules/case/duplicate-name/invalid.yaml:215:9: case/duplicate-name: case 'a-note-is-added' is already in this slice (at /slices/add-note/cases/1/name)
+rules/case/duplicate-name/invalid.yaml:230:9: case/duplicate-name: case 'a-note-is-added' is already in this slice (at /slices/add-note/cases/1/name)
 invalid: problems found: 1

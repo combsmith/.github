@@ -1,2 +1,2 @@
-rules/aggregate/identity/invalid.yaml:39:5: aggregate/identity: identity 'label' must be a required state field of type id (at /aggregates/Ticket/identity)
+rules/aggregate/identity/invalid.yaml:44:5: aggregate/identity: identity 'label' must be a required state field of type id (at /aggregates/Ticket/identity)
 invalid: problems found: 1

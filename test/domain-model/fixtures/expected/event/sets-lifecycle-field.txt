@@ -1,2 +1,2 @@
-rules/event/sets-lifecycle-field/invalid.yaml:92:11: event/sets-lifecycle-field: 'phase' is the lifecycle field; only a transition changes it (at /events/TicketClosed/changes/1/set)
+rules/event/sets-lifecycle-field/invalid.yaml:98:11: event/sets-lifecycle-field: 'phase' is the lifecycle field; only a transition changes it (at /events/TicketClosed/changes/1/set)
 invalid: problems found: 1

@@ -1,2 +1,2 @@
-rules/yaml/multiple-documents/invalid.yaml:289:1: yaml/multiple-documents: a file holds one document; a second one starts here (at /)
+rules/yaml/multiple-documents/invalid.yaml:324:1: yaml/multiple-documents: a file holds one document; a second one starts here (at /)
 invalid: problems found: 1

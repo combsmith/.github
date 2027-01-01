@@ -11,6 +11,7 @@ cases:
         with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
       - event: EditionShelved
         with: { edition_id: edition-1, shelf: "natural history 3" }
+    issuer: { role: librarian }
     when: { edition_id: edition-1, shelf: "oversize 1" }
     then:
       events:
@@ -18,6 +19,7 @@ cases:
           with: { edition_id: edition-1, shelf: "oversize 1" }
       state: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths", shelf: "oversize 1" }
   - name: an-edition-that-was-never-catalogued-is-not-shelved
+    issuer: { role: librarian }
     when: { edition_id: edition-9, shelf: "oversize 1" }
     then:
       rejected: EditionNotFound
@@ -25,6 +27,13 @@ cases:
     given:
       - event: EditionCatalogued
         with: { edition_id: edition-1, isbn: "9780000000019", name: "A Field Guide to Moths" }
+    issuer: { role: librarian }
     when: { edition_id: edition-1, shelf: "" }
     then:
       rejected: ShelfNotNamed
+  - name: a-borrower-shelves-nothing
+    description: The edition does not exist either. The issuer is refused first, so that is not what the borrower is told.
+    issuer: { role: borrower }
+    when: { edition_id: edition-9, shelf: "oversize 1" }
+    then:
+      rejected: EditionChangeNotPermitted

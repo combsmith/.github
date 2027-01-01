@@ -1,2 +1,2 @@
-rules/event/changes-identity/invalid.yaml:92:11: event/changes-identity: 'ticket_id' is the identity; it is set once, at creation (at /events/TicketClosed/changes/1/set)
+rules/event/changes-identity/invalid.yaml:98:11: event/changes-identity: 'ticket_id' is the identity; it is set once, at creation (at /events/TicketClosed/changes/1/set)
 invalid: problems found: 1

@@ -1,2 +1,2 @@
-rules/value/constraint/invalid.yaml:15:5: value/constraint: max_length is below min_length; no value can meet both (at /values/Label/max_length)
+rules/value/constraint/invalid.yaml:20:5: value/constraint: max_length is below min_length; no value can meet both (at /values/Label/max_length)
 invalid: problems found: 1

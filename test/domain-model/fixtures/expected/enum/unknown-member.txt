@@ -1,2 +1,2 @@
-rules/enum/unknown-member/invalid.yaml:54:18: enum/unknown-member: enum Phase has no member 'closed' (at /aggregates/Ticket/lifecycle/terminal/0)
+rules/enum/unknown-member/invalid.yaml:59:18: enum/unknown-member: enum Phase has no member 'closed' (at /aggregates/Ticket/lifecycle/terminal/0)
 invalid: problems found: 1

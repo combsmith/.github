@@ -1,2 +1,2 @@
-rules/slice/missing-accepted-case/invalid.yaml:205:5: slice/missing-accepted-case: no case shows AddNote being accepted (at /slices/add-note/cases)
+rules/slice/missing-accepted-case/invalid.yaml:219:5: slice/missing-accepted-case: no case shows AddNote being accepted (at /slices/add-note/cases)
 invalid: problems found: 1

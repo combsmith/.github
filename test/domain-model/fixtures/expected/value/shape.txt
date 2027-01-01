@@ -1,2 +1,2 @@
-rules/value/shape/invalid.yaml:22:3: value/shape: a value type has either a base or fields (at /values/Span)
+rules/value/shape/invalid.yaml:27:3: value/shape: a value type has either a base or fields (at /values/Span)
 invalid: problems found: 1

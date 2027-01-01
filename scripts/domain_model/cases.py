@@ -12,7 +12,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 from . import patterns
 from .expr import EvalError, Evaluator
 from .findings import Src
-from .model import FieldT, Fields, Model, Type, show
+from .model import ID, ISSUER, FieldT, Fields, Model, Type, show
 from .static import parse_bound
 from .values import Dec, parse_date, parse_instant
 
@@ -35,6 +35,7 @@ class Outcome(NamedTuple):
     events: List[Tuple[str, dict]]
     state: Optional[dict]
     transitions: Tuple[Tuple[str, int], ...] = ()  # (aggregate, position) of each transition an accepted command fired
+    forbidden: bool = False  # rejected because the issuer is not permitted
 
 
 # The outcomes of a policy.
@@ -101,6 +102,10 @@ class Engine:
         if value is None:
             self.report.add(src, "case/data", "%s is not a value of type %s" % (json.dumps(raw, sort_keys=True), show(kind)))
         return value
+
+    def decode_value(self, raw, kind: Type, src: Src):
+        """Decode one value of a scalar type. None means a problem was reported."""
+        return self._decode_element(raw, kind, src)
 
     def _scalar(self, raw, kind: Type):
         name = kind[0]
@@ -256,14 +261,18 @@ class Engine:
         return streams
 
     # Commands.
-    def decide(self, name: str, data: dict, state: Optional[dict], creating: bool) -> Outcome:
+    def decide(self, name: str, data: dict, state: Optional[dict], creating: bool, issuer: dict) -> Outcome:
         command = self.model.section("commands")[name]
         aggregate = command["aggregate"]
         refusals = self.model.section("aggregates")[aggregate]["refusals"]
+        if not self.model.permits(name, issuer):
+            return Outcome(refusals["forbidden"], [], None, forbidden=True)
         if creating != (state is None):
             return Outcome(refusals["present" if creating else "absent"], [], None)
-        env = {"command": data, "state": state}
+        env = {"command": data, "state": state, ISSUER: issuer}
         for rule in command.get("requires", []):
+            if "for" in rule and issuer.get("role") not in rule["for"]:
+                continue
             if not self.evaluator.value(rule["rule"], env):
                 return Outcome(rule["rejection"], [], None)
         events = []
@@ -335,6 +344,7 @@ class CaseRunner:
         self.engine = Engine(model)
         self.fired: Set[Tuple[str, int]] = set()  # transitions that the command of a case fired
         self.shown: Set[Tuple[str, str]] = set()  # outcomes of policies that a case showed
+        self.refused: Set[str] = set()  # commands that a case showed refusing an issuer who is not permitted
 
     def run(self) -> int:
         count = 0
@@ -363,6 +373,11 @@ class CaseRunner:
                                     "the command in 'when' must cause it, and a 'given' history does not count"
                                     % (name, transition["from"], transition["to"], transition["event"],
                                        ", with its guard true" if "guard" in transition else ""))
+        for name, command in self.model.section("commands").items():
+            if self.model.restricted(name) and name not in self.refused:
+                self.report.add(self.model.src("commands", name, "issued_by"), "case/issuer-refusal-not-covered",
+                                "no state change case shows %s refused because its issuer is not permitted; add one that expects %s"
+                                % (name, self.model.section("aggregates")[command["aggregate"]]["refusals"]["forbidden"]))
         for name, policy in self.model.section("policies").items():
             src = self.model.src("policies", name)
             if (name, ISSUED) not in self.shown:
@@ -415,7 +430,8 @@ class CaseRunner:
                                                        src.at("then", "state"), "the state of " + aggregate)
             if expected_state is None:
                 return
-        if given is None or data is None or expected_events is None:
+        issuer = self._issuer(name, case, src.at("issuer"))
+        if given is None or data is None or expected_events is None or issuer is None:
             return
         for index, (event, _) in enumerate(given):
             if self.model.section("events")[event]["aggregate"] != aggregate:
@@ -425,9 +441,31 @@ class CaseRunner:
         streams = self.engine.history(given)
         identity = data[self.model.section("aggregates")[aggregate]["identity"]]
         first = self.model.section("events")[command["emits"][0]["event"]]
-        outcome = self.engine.decide(name, data, streams.get((aggregate, identity)), bool(first.get("creates")))
+        outcome = self.engine.decide(name, data, streams.get((aggregate, identity)), bool(first.get("creates")), issuer)
         self.fired.update(outcome.transitions)
+        if outcome.forbidden:
+            self.refused.add(name)
         self._compare_outcome(case, src, then, outcome, expected_events, expected_state)
+
+    def _issuer(self, command: str, case: dict, src: Src) -> Optional[dict]:
+        """The issuer of a case, with its identity decoded. None means a problem was reported."""
+        issuer = dict(case["issuer"])
+        if "role" not in issuer:
+            return issuer
+        role = issuer["role"]
+        if role not in self.model.section("roles"):
+            self.report.add(src.at("role"), "ref/unresolved", "no role named '%s'" % role)
+            return None
+        reads = self.model.permits(command, issuer) and self.model.reads_issuer(command, role)
+        if reads != ("id" in issuer):
+            self.report.add(src, "case/issuer-identity", "case '%s': %s rule of %s that applies to '%s' reads the issuer's identity; %s 'id'"
+                            % (case["name"], "a" if reads else "no", command, role, "give" if reads else "remove"))
+            return None
+        if reads:
+            issuer["id"] = self.engine.decode_value(issuer["id"], ID, src.at("id"))
+            if issuer["id"] is None:
+                return None
+        return issuer
 
     def _compare_outcome(self, case: dict, src: Src, then: dict, outcome: Outcome, expected_events, expected_state) -> None:
         name = case["name"]

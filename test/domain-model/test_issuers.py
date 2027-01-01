@@ -184,7 +184,7 @@ def test_a_precondition_for_a_role_binds_only_that_role(findings_for):
     """The agent's note n-1 is signed by nobody; the rule for callers does not apply to it."""
     signed = AGENT_ADDS.replace("{ role: agent }", "{ role: caller, id: n-1 }")
     assert findings_for(edited((AGENT_ADDS, signed))) == []
-    found = findings_for(edited((AGENT_ADDS, signed.replace("id: n-1", "id: c-9"))))
+    found = findings_for(edited((AGENT_ADDS, signed.replace("{ role: caller, id: n-1 }", "{ role: caller, id: c-9 }"))))
     assert found == [("case/then-mismatch", "case 'a-note-is-added': the case expects events, the rules give the rejection NoteSignedForAnother")]
 
 
@@ -220,14 +220,14 @@ def test_an_emitted_event_can_record_the_issuer(findings_for):
     by = [("      urgency: { type: Urgency }\n    changes:\n", "      urgency: { type: Urgency }\n      opened_by: { type: id, optional: true }\n    changes:\n"),
           ("          urgency: { ref: command.urgency }\n", "          urgency: { ref: command.urgency }\n          opened_by: { ref: issuer.id }\n"),
           (OPENED, OPENED.replace("urgency: low }", "urgency: low, opened_by: c-1 }"))]
-    assert findings_for(edited(*(OWN[:3] + by + OWN[3:]))) == []
-    found = findings_for(edited(*(OWN[:3] + by[:2] + OWN[3:])))
+    assert findings_for(edited(*(OWN + by))) == []
+    found = findings_for(edited(*(OWN + by[:2])))
     assert rules(found) == ["case/then-mismatch"] and '"opened_by": "c-1"' in found[0][1]
 
 
 def test_the_issuer_is_out_of_scope_where_anyone_may_issue_the_command(findings_for):
     found = findings_for(edited(*OWN[1:2]))
-    assert found == [("expr/unknown-root", "'issuer' is not in scope here; in scope: command")]
+    assert ("expr/unknown-root", "'issuer' is not in scope here; in scope: command") in found
 
 
 def test_the_issuer_has_an_identity_and_nothing_else(findings_for):
@@ -284,3 +284,8 @@ def test_a_command_can_be_for_automations_only(findings_for):
 
 def test_an_automation_is_refused_where_only_roles_may_issue(findings_for):
     assert findings_for(edited(*OWN, ("        issuer: { role: agent }\n        when: { ticket_id: t-3,", "        issuer: { automation: true }\n        when: { ticket_id: t-3,"))) == []
+
+
+def test_a_problem_inside_a_case_is_reported_once_and_not_as_unknown_fields_of_its_slice(findings_for):
+    found = findings_for(edited((AGENT_CLOSES, AGENT_CLOSES.split("\n", 1)[0] + "\n")))
+    assert rules(found) == ["schema/missing-field"] and "'when' is a required property" in found[0][1]

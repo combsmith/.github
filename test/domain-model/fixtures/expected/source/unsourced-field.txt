@@ -1,2 +1,2 @@
-rules/source/unsourced-field/invalid.yaml:48:7: source/unsourced-field: no event sets state field 'owner' (at /aggregates/Ticket/state/owner)
+rules/source/unsourced-field/invalid.yaml:53:7: source/unsourced-field: no event sets state field 'owner' (at /aggregates/Ticket/state/owner)
 invalid: problems found: 1

@@ -44,7 +44,7 @@ def check(documents, report):
 
 # Both samples are valid, with the same schema and the same validator.
 
-@pytest.mark.parametrize("sample,cases", [("lending-library", 33), ("parcel-locker/context.yaml", 7)])
+@pytest.mark.parametrize("sample,cases", [("lending-library", 44), ("parcel-locker/context.yaml", 9)])
 def test_each_sample_domain_is_valid(sample, cases, run_cli):
     assert run_cli(sample, cwd=EXAMPLES) == (0, "valid: cases run: %d\n" % cases, "")
 
@@ -80,7 +80,7 @@ def _language_words():
                 walk(item)
 
     walk(json.loads(SCHEMA.read_text()))
-    return words | set(BUILTINS) | {"true", "false", "self", "state", "event", "command", "row", "parameters", "external"}
+    return words | set(BUILTINS) | {"true", "false", "self", "state", "event", "command", "row", "parameters", "external", "issuer"}
 
 
 def test_no_sample_vocabulary_is_in_the_schema_or_the_validator():

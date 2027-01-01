@@ -8,9 +8,9 @@ from domain_model.static import Declarations, is_past, pattern_problem
 INVARIANT = '      - name: price-stays-below-the-limit\n        rule: { lte: [{ ref: state.price }, { decimal: "500.00" }] }\n'
 TRANSITION = "        - { from: open, to: shut, event: TicketClosed }\n"
 APPEND = "      - { append: notes, item: { ref: event.note } }\n"
-CLOSE_WHEN = '        when: { ticket_id: t-1, closed_on: "2026-02-04" }\n'
+CLOSE_WHEN = '        issuer: { role: agent }\n        when: { ticket_id: t-1, closed_on: "2026-02-04" }\n'
 OPENED = '          - event: TicketOpened\n            with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }\n'
-OPEN_WHEN = '        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }\n'
+OPEN_WHEN = '        issuer: { anyone: true }\n        when: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }\n'
 OPEN_THEN = '              with: { ticket_id: t-1, label: "printer jam", price: "12.50", urgency: low }\n'
 POLICY_WHEN = '    when: { eq: [{ ref: event.note.body }, { text: "please close" }] }\n'
 
@@ -242,6 +242,7 @@ def test_remove_and_clear_change_the_state(findings_for):
             with: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }
           - event: NoteAdded
             with: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-2, body: "tray three" } }
+        issuer: { role: agent }
         when: { ticket_id: t-1, closed_on: "2026-02-04" }
         then:
           events:
@@ -284,7 +285,7 @@ def test_a_case_can_expect_an_accepted_command_that_emits_nothing(findings_for):
     conditional = "      - event: NoteAdded\n        when: { ne: [{ ref: command.note.body }, { text: \"tray two\" }] }\n        with:\n          ticket_id: { ref: command.ticket_id }\n"
     expected = "          events:\n            - event: NoteAdded\n              with: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray two\" } }\n      - name: an-empty-note"
     other = ("          events: []\n      - name: another-note-is-added\n        given:\n" + OPENED
-             + "        when: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray three\" } }\n        then:\n" + expected.replace("tray two", "tray three"))
+             + "        issuer: { role: agent }\n        when: { ticket_id: t-1, added_on: \"2026-02-03\", note: { note_id: n-1, body: \"tray three\" } }\n        then:\n" + expected.replace("tray two", "tray three"))
     assert findings_for(edited((emit, conditional), (expected, other))) == []
 
 
@@ -360,8 +361,8 @@ def test_a_record_invariant_holds_for_case_data(findings_for):
 
 def test_two_entities_in_a_list_cannot_share_an_identity(findings_for):
     again = OPENED + '          - event: NoteAdded\n            with: { ticket_id: t-1, added_on: "2026-02-02", note: { note_id: n-1, body: "first" } }\n'
-    text = edited((OPENED + '        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }',
-                   again + '        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }'))
+    text = edited((OPENED + '        issuer: { role: agent }\n        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }',
+                   again + '        issuer: { role: agent }\n        when: { ticket_id: t-1, added_on: "2026-02-03", note: { note_id: n-1, body: "tray two" } }'))
     found = findings_for(text)
     assert rules(found) == ["case/invariant-violated"] and "two Note entities have the identity 'n-1'" in found[0][1]
 

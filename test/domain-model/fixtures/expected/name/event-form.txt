@@ -1,2 +1,2 @@
-rules/name/event-form/invalid.yaml:85:3: name/event-form: 'CloseTheTicket': an event is a noun and a past-tense verb (at /events/CloseTheTicket)
+rules/name/event-form/invalid.yaml:91:3: name/event-form: 'CloseTheTicket': an event is a noun and a past-tense verb (at /events/CloseTheTicket)
 invalid: problems found: 1

@@ -1,2 +1,2 @@
-rules/enum/non-exhaustive/invalid.yaml:55:13: enum/non-exhaustive: match on Urgency does not cover: high (at /aggregates/Ticket/invariants/1/rule/match/cases)
+rules/enum/non-exhaustive/invalid.yaml:60:13: enum/non-exhaustive: match on Urgency does not cover: high (at /aggregates/Ticket/invariants/1/rule/match/cases)
 invalid: problems found: 1

@@ -1,2 +1,2 @@
-rules/entity/identity/invalid.yaml:32:5: entity/identity: identity 'body' must be a required field of type id (at /entities/Note/identity)
+rules/entity/identity/invalid.yaml:37:5: entity/identity: identity 'body' must be a required field of type id (at /entities/Note/identity)
 invalid: problems found: 1

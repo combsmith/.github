@@ -22,6 +22,8 @@ INSTANT: Type = ("instant",)
 ID: Type = ("id",)
 NUMERIC = (INT, DECIMAL)
 ORDERED = (INT, DECIMAL, DATE, INSTANT)
+# The root under which a rule of a command reads who issues it.
+ISSUER = "issuer"
 
 
 class FieldT(NamedTuple):
@@ -60,6 +62,13 @@ def show(kind: Optional[Type]) -> str:
 
 def equatable(kind: Type) -> bool:
     return kind[0] not in ("list", "optional", "record")
+
+
+def _reads(node, root: str) -> bool:
+    """Whether a rule refers to the root anywhere inside it."""
+    if isinstance(node, dict):
+        return any((key == "ref" and isinstance(value, str) and value.split(".")[0] == root) or _reads(value, root) for key, value in node.items())
+    return isinstance(node, list) and any(_reads(item, root) for item in node)
 
 
 class Model:
@@ -128,6 +137,27 @@ class Model:
 
     def record_fields(self, name: str) -> Fields:
         return self.fields(self.record_section(name), name)
+
+    # Who may issue a command.
+    def restricted(self, command: str) -> bool:
+        """True when not everyone may issue the command."""
+        return "anyone" not in self.section("commands")[command]["issued_by"]
+
+    def permits(self, command: str, issuer: dict) -> bool:
+        """Whether the issuer of a case, a role, an automation or someone with no role, may issue the command."""
+        allowed = self.section("commands")[command]["issued_by"]
+        if "anyone" in allowed:
+            return True
+        if "role" in issuer:
+            return issuer["role"] in allowed.get("roles", [])
+        return "automation" in issuer and "automation" in allowed
+
+    def reads_issuer(self, command: str, role: str) -> bool:
+        """Whether a rule of the command that applies to the role reads the issuer."""
+        decl = self.section("commands")[command]
+        rules = [rule["rule"] for rule in decl.get("requires", []) if role in rule.get("for", [role])]
+        rules += [part for emit in decl["emits"] for part in [emit.get("when", {})] + list(emit["with"].values())]
+        return any(_reads(rule, ISSUER) for rule in rules)
 
     def lifecycle_field(self, aggregate: str) -> Optional[str]:
         """The state field a lifecycle owns. None for an aggregate without a lifecycle."""

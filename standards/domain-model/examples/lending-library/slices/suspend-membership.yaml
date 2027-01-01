@@ -8,6 +8,7 @@ cases:
     given:
       - event: MembershipOpened
         with: { member_id: member-1, joined_on: "2026-01-05" }
+    issuer: { role: librarian }
     when: { member_id: member-1, suspended_on: "2026-06-01" }
     then:
       events:
@@ -18,6 +19,7 @@ cases:
     given:
       - event: MembershipOpened
         with: { member_id: member-1, joined_on: "2026-01-05" }
+    issuer: { role: librarian }
     when: { member_id: member-1, suspended_on: "2026-01-01" }
     then:
       rejected: SuspensionBeforeJoining
@@ -27,6 +29,12 @@ cases:
         with: { member_id: member-1, joined_on: "2026-01-05" }
       - event: MembershipSuspended
         with: { member_id: member-1, suspended_on: "2026-06-01" }
+    issuer: { automation: true }
     when: { member_id: member-1, suspended_on: "2026-06-02" }
     then:
       rejected: MemberAlreadySuspended
+  - name: a-borrower-suspends-nobody
+    issuer: { role: borrower }
+    when: { member_id: member-1, suspended_on: "2026-06-01" }
+    then:
+      rejected: MembershipChangeNotPermitted

@@ -1,7 +1,7 @@
 # ADR: The domain model language writes rules as typed trees in YAML
 
 - **Status:** Proposed (2026-12-31). The Maintainer asked for the language; merging this record accepts the detail.
-- **Date:** 2026-12-31
+- **Date:** 2026-12-31, extended 2027-01-01
 - **Issue:** [#1877](https://github.com/combsmith/.github/issues/1877)
 - **Extends:** decision 4 of the event-driven services record, proposed in
   [#1878](https://github.com/combsmith/.github/pull/1878).
@@ -32,6 +32,8 @@ description only; and the schema must be generic, with a sample domain to prove 
    or another word that YAML 1.1 reads as a boolean.
 7. **Generic and prose-free by test.** Tests fail if a sample's vocabulary enters the schema or validator, or if a
    `description` changes a result.
+8. **Every command says who may issue it.** A context declares roles; a command names the roles that may issue it,
+   or an automation, or anyone. Leaving it out is an error. Detail under "Decided by the Maintainer on 2027-01-01".
 
 Limits: the validator does not prove that invariants hold in every reachable state, or that guards never overlap. The
 reference lists what is not checked.
@@ -91,9 +93,9 @@ requires us to avoid.
 
 ## Consequences
 
-- We own a language: about 2,650 lines of Python, a schema and 79 rules, each with a valid and an invalid fixture.
-- A model needs more cases than before: one for each transition and each policy outcome. Writing them for the sample
-  found two transitions that no case had shown.
+- We own a language: about 2,800 lines of Python, a schema and 84 rules, each with a valid and an invalid fixture.
+- A model needs more cases than before: one for each transition, each policy outcome and each restricted command.
+  Writing them for the sample found two transitions that no case had shown.
 - The validator is not a required check anywhere. A product repo adopts it in the pilot.
 - The standards table in `AGENTS.md` has no row for the language: the file is within 600 bytes of its 16 KB limit.
   `README.md` lists it.
@@ -107,6 +109,43 @@ requires us to avoid.
   whose command fires it. We took the stricter reading: a transition taken only in a `given` history does not count,
   and two transitions that differ only by guard each need their own case.
 
+## Decided by the Maintainer on 2027-01-01
+
+The Maintainer decided that the language says who may issue a command, before it is first released. How it does so
+was left to this record.
+
+- **The word is "role".** A context declares `roles`; a command's `issued_by` lists the roles that may issue it. A
+  role is the business word for the capacity in which someone acts, and one person may hold several. "Actor" was
+  the other candidate: it also means a unit of concurrency in several frameworks, and in event storming it includes
+  systems, which here are automations. "User", "principal" and "subject" belong to authentication, which the
+  language leaves out. Roles are `snake_case` with a namespace of their own, so a role can share a word with an
+  aggregate.
+- **No default.** `issued_by` is required and has three forms: `roles` (with or without `automation: true`),
+  `automation: true` alone, or `anyone: true` alone. A command that leaves it out fails the schema. "Anyone" is
+  always written down.
+- **Its own refusal, checked first.** An aggregate with a restricted command names `refusals.forbidden`. The
+  permission is step 1 of deciding a command, before the instance is looked for and before any precondition. It
+  reads no state, so an issuer who is not permitted learns nothing, not even whether the instance exists. The other
+  order, existence first, would tell them.
+- **Cases name the issuer, and the refusal needs a case.** Every state change case says who issues the command: a
+  role, an automation, or a person with no role. Each restricted command needs a case in which the issuer is
+  refused. Coverage is decided by running the case, as for transitions, and not by the name of the rejection.
+- **Rules about the issuer use what rules already have.** A precondition may be limited to roles with `for`, and may
+  read `issuer.id`, an `id` given by the case like any other input. "A borrower renews only a loan they hold" is an
+  equality of two ids. No new operator was added. A rule that needs more about the issuer than role and identity
+  cannot be written; the reference lists this under "What is not checked".
+- **An automation is an issuer of its own kind.** A policy or translation does not act in a role. It may issue only
+  a command that permits an automation. The alternative, a policy that runs "as" a role, would let an automation do
+  whatever a person in that role may, and would need an identity for it.
+- **Reading is left out.** Queries declare no roles. No case runs a query, so a read permission would be declared and
+  never checked. It belongs with running queries, if that is added.
+- **Not authentication.** No accounts, credentials, tokens, sessions or providers. The model states the business
+  permission; a service decides how it learns who the issuer is.
+
+This adds five rules and makes three fields required: `issued_by` on a command, `issuer` on a state change case, and
+`refusals.forbidden` on an aggregate with a restricted command. No released version is affected, because 1.0 has
+not been released.
+
 ## Open for the Maintainer
 
 - The name. "Domain model language" covers more than the event model; the services standard calls it the event model
@@ -118,5 +157,9 @@ requires us to avoid.
   identity from its own, each with exactly `{ ref: ... }`. Nothing looser is accepted.
 - The pattern subset: characters, classes and repetition only; no groups, alternation or anchors.
 - Whether to check invariants over every reachable state, by a bounded search here or by export to a model checker.
+- Whether each permitted role should need an accepted case. Now only the refusal needs one, so a role listed in
+  `issued_by` by mistake is not found.
+- Whether a command marked `automation: true` should need a policy or translation in the model. It does not now,
+  because a scheduled run outside the model is also an automation.
 - Whether a case should also be required where a policy reads a row that does not exist. It is not required now,
   because in some models no possible history gives that outcome.

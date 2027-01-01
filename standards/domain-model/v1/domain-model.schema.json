@@ -505,6 +505,99 @@
         "with"
       ]
     },
+    "role": {
+      "description": "A role in which someone issues commands. It carries no rule; who holds it is outside the language.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "issuedBy": {
+      "description": "Who may issue a command: the listed roles, an automation, or anyone.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/snakeName"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "automation": {
+          "const": true
+        },
+        "anyone": {
+          "const": true
+        }
+      },
+      "minProperties": 1,
+      "allOf": [
+        {
+          "not": {
+            "type": "object",
+            "required": [
+              "anyone",
+              "roles"
+            ]
+          }
+        },
+        {
+          "not": {
+            "type": "object",
+            "required": [
+              "anyone",
+              "automation"
+            ]
+          }
+        }
+      ]
+    },
+    "issuer": {
+      "description": "Who issues the command of a case: someone in a role, an automation, or someone with no role.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/snakeName"
+        },
+        "id": {
+          "$ref": "#/$defs/data"
+        },
+        "automation": {
+          "const": true
+        },
+        "anyone": {
+          "const": true
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "role"
+          ]
+        },
+        {
+          "required": [
+            "automation"
+          ]
+        },
+        {
+          "required": [
+            "anyone"
+          ]
+        }
+      ],
+      "dependentRequired": {
+        "id": [
+          "role"
+        ]
+      }
+    },
     "enum": {
       "type": "object",
       "additionalProperties": false,
@@ -705,6 +798,9 @@
             },
             "transition": {
               "$ref": "#/$defs/pascalName"
+            },
+            "forbidden": {
+              "$ref": "#/$defs/pascalName"
             }
           },
           "required": [
@@ -841,6 +937,9 @@
         "aggregate": {
           "$ref": "#/$defs/pascalName"
         },
+        "issued_by": {
+          "$ref": "#/$defs/issuedBy"
+        },
         "fields": {
           "type": "object",
           "propertyNames": {
@@ -862,6 +961,14 @@
               },
               "description": {
                 "type": "string"
+              },
+              "for": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/snakeName"
+                },
+                "minItems": 1,
+                "uniqueItems": true
               },
               "rule": {
                 "$ref": "#/$defs/expression"
@@ -909,6 +1016,7 @@
       },
       "required": [
         "aggregate",
+        "issued_by",
         "fields",
         "emits"
       ]
@@ -1145,6 +1253,9 @@
             "$ref": "#/$defs/eventInstance"
           }
         },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
+        },
         "when": {
           "$ref": "#/$defs/record"
         },
@@ -1186,6 +1297,7 @@
       },
       "required": [
         "name",
+        "issuer",
         "when",
         "then"
       ]
@@ -1496,6 +1608,15 @@
         },
         "description": {
           "type": "string"
+        },
+        "roles": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/role"
+          }
         },
         "enums": {
           "type": "object",

@@ -5,6 +5,10 @@ description: >-
   parcel in a locker compartment; the recipient collects it with a code before
   the hold runs out. It is one file, with its slices inline.
 
+roles:
+  courier:
+    description: Delivers parcels to the locker.
+
 enums:
   ParcelStage:
     values: [stored, collected, expired]
@@ -50,6 +54,7 @@ aggregates:
       absent: ParcelNotFound
       present: ParcelAlreadyStored
       transition: ParcelNoLongerStored
+      forbidden: ParcelHandlingNotPermitted
 
 events:
   ParcelStored:
@@ -85,6 +90,7 @@ events:
 commands:
   StoreParcel:
     aggregate: Parcel
+    issued_by: { roles: [courier] }
     fields:
       parcel_id: { type: id }
       compartment: { type: Compartment }
@@ -100,7 +106,9 @@ commands:
           stored_at: { ref: command.stored_at }
           hold_until: { ref: command.hold_until }
   CollectParcel:
+    description: Whoever has the code may collect. The code is the check, so anyone may issue this.
     aggregate: Parcel
+    issued_by: { anyone: true }
     fields:
       parcel_id: { type: id }
       pickup_code: { type: PickupCode }
@@ -119,6 +127,7 @@ commands:
           collected_at: { ref: command.collected_at }
   ExpireParcel:
     aggregate: Parcel
+    issued_by: { automation: true }
     fields:
       parcel_id: { type: id }
       as_of: { type: instant }
@@ -157,6 +166,7 @@ slices:
     command: StoreParcel
     cases:
       - name: a-courier-stores-a-parcel
+        issuer: { role: courier }
         when:
           parcel_id: parcel-1
           compartment: 7
@@ -172,6 +182,16 @@ slices:
                 pickup_code: "K4T9QZ"
                 stored_at: "2026-05-04T09:00:00Z"
                 hold_until: "2026-05-07T09:00:00Z"
+      - name: only-a-courier-stores-a-parcel
+        issuer: { anyone: true }
+        when:
+          parcel_id: parcel-2
+          compartment: 8
+          pickup_code: "B7M2XD"
+          stored_at: "2026-05-04T10:00:00Z"
+          hold_until: "2026-05-07T10:00:00Z"
+        then:
+          rejected: ParcelHandlingNotPermitted
   collect-parcel:
     type: state-change
     command: CollectParcel
@@ -185,6 +205,7 @@ slices:
               pickup_code: "K4T9QZ"
               stored_at: "2026-05-04T09:00:00Z"
               hold_until: "2026-05-07T09:00:00Z"
+        issuer: { anyone: true }
         when: { parcel_id: parcel-1, pickup_code: "K4T9QZ", collected_at: "2026-05-05T18:30:00Z" }
         then:
           events:
@@ -199,6 +220,7 @@ slices:
               pickup_code: "K4T9QZ"
               stored_at: "2026-05-04T09:00:00Z"
               hold_until: "2026-05-07T09:00:00Z"
+        issuer: { anyone: true }
         when: { parcel_id: parcel-1, pickup_code: "AAAAAA", collected_at: "2026-05-05T18:30:00Z" }
         then:
           rejected: PickupCodeWrong
@@ -211,6 +233,7 @@ slices:
               pickup_code: "K4T9QZ"
               stored_at: "2026-05-04T09:00:00Z"
               hold_until: "2026-05-07T09:00:00Z"
+        issuer: { anyone: true }
         when: { parcel_id: parcel-1, pickup_code: "K4T9QZ", collected_at: "2026-05-07T09:00:01Z" }
         then:
           rejected: HoldPeriodOver
@@ -227,6 +250,7 @@ slices:
               pickup_code: "K4T9QZ"
               stored_at: "2026-05-04T09:00:00Z"
               hold_until: "2026-05-07T09:00:00Z"
+        issuer: { automation: true }
         when: { parcel_id: parcel-1, as_of: "2026-05-07T09:00:01Z" }
         then:
           events:
@@ -241,9 +265,15 @@ slices:
               pickup_code: "K4T9QZ"
               stored_at: "2026-05-04T09:00:00Z"
               hold_until: "2026-05-07T09:00:00Z"
+        issuer: { automation: true }
         when: { parcel_id: parcel-1, as_of: "2026-05-06T09:00:00Z" }
         then:
           rejected: HoldPeriodNotOver
+      - name: a-courier-does-not-expire-a-parcel
+        issuer: { role: courier }
+        when: { parcel_id: parcel-1, as_of: "2026-05-07T09:00:01Z" }
+        then:
+          rejected: ParcelHandlingNotPermitted
   occupied-compartments:
     type: state-view
     read_model: OccupiedCompartments

@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Set
 from . import patterns
 from .expr import Checker, Scope
 from .findings import Src
-from .model import BOOL, ID, SECTIONS, FieldT, Fields, Model, equatable, show
+from .model import BOOL, ID, ISSUER, SECTIONS, FieldT, Fields, Model, equatable, show
 from .values import Dec, parse_date, parse_instant
 
 _WORD = re.compile(r"[A-Z][a-z0-9]*")
@@ -286,6 +286,13 @@ class Rules:
         elif "transition" in aggregate["refusals"]:
             self.report.add(src.at("refusals", "transition"), "aggregate/transition-refusal",
                             "'%s' has no lifecycle, so no transition can refuse a command; remove 'transition'" % name)
+        restricted = any(c["aggregate"] == name and "anyone" not in c["issued_by"] for c in self.model.section("commands").values())
+        if restricted and "forbidden" not in aggregate["refusals"]:
+            self.report.add(src.at("refusals"), "aggregate/forbidden-refusal",
+                            "'%s' has a command that restricts who may issue it; name the rejection for an issuer who is not permitted: 'forbidden'" % name)
+        elif not restricted and "forbidden" in aggregate["refusals"]:
+            self.report.add(src.at("refusals", "forbidden"), "aggregate/forbidden-refusal",
+                            "'%s' has no command that restricts who may issue it, so no issuer is refused; remove 'forbidden'" % name)
 
     def _lifecycle(self, name: str, lifecycle: dict, src: Src, state: Fields, events: List[str]) -> None:
         field = state.get(lifecycle["field"])
@@ -439,10 +446,29 @@ class Rules:
         scope: Scope = {"command": self.model.fields("commands", name)}
         if not self.is_creating(command):
             scope["state"] = self.model.fields("aggregates", aggregate)
+        roles = command["issued_by"].get("roles", [])
+        for index, role in enumerate(roles):
+            self._role(role, src.at("issued_by", "roles", index))
+        # A rule reads the issuer only where every issuer it can meet is in a role, and so has an identity.
+        identified: Scope = dict(scope)
+        identified[ISSUER] = {"id": FieldT(ID)}
+        general = identified if list(command["issued_by"]) == ["roles"] else scope
         for index, rule in enumerate(command.get("requires", [])):
-            self.checker.expect(rule["rule"], src.at("requires", index, "rule"), scope, BOOL, "a precondition")
+            rule_src = src.at("requires", index)
+            for position, role in enumerate(rule.get("for", [])):
+                if self._role(role, rule_src.at("for", position)) and role not in roles:
+                    self.report.add(rule_src.at("for", position), "command/precondition-role",
+                                    "'%s' is not a role that may issue %s, so this precondition never applies; "
+                                    "name it in 'issued_by' or take it out of 'for'" % (role, name))
+            self.checker.expect(rule["rule"], rule_src.at("rule"), identified if "for" in rule else general, BOOL, "a precondition")
         for index, emit in enumerate(command["emits"]):
-            self._emit(name, aggregate, emit, index, src.at("emits", index), scope)
+            self._emit(name, aggregate, emit, index, src.at("emits", index), general)
+
+    def _role(self, role: str, src: Src) -> bool:
+        if role in self.model.section("roles"):
+            return True
+        self.report.add(src, "ref/unresolved", "no role named '%s'" % role)
+        return False
 
     def _emit(self, name: str, aggregate: str, emit: dict, index: int, src: Src, scope: Scope) -> None:
         event = emit["event"]
@@ -532,6 +558,11 @@ class Rules:
 
     def _issues(self, decl: dict, src: Src, scope: Scope) -> None:
         if self._resolve("commands", decl["issues"], src.at("issues"), "command"):
+            allowed = self.model.section("commands")[decl["issues"]]["issued_by"]
+            if "anyone" not in allowed and "automation" not in allowed:
+                self.report.add(src.at("issues"), "command/automation-not-permitted",
+                                "%s issues %s, which no automation may issue; add 'automation: true' to its 'issued_by'"
+                                % (src.path[-1], decl["issues"]))
             self._mapping(decl["with"], src.at("with"), self.model.fields("commands", decl["issues"]), scope, "command " + decl["issues"])
 
     # Sources: every field and every event comes from somewhere.
@@ -587,7 +618,9 @@ class Rules:
 
     def _coverage(self, body: dict, src: Src) -> None:
         command = self.model.section("commands")[body["command"]]
-        refusals = self.model.section("aggregates").get(command["aggregate"], {}).get("refusals", {})
+        if command["aggregate"] not in self.model.section("aggregates"):
+            return  # reported once, on the command
+        refusals = self.model.section("aggregates")[command["aggregate"]]["refusals"]
         declared = [rule["rejection"] for rule in command.get("requires", [])]
         allowed = declared + list(refusals.values())
         expected = []

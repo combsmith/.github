@@ -1,7 +1,7 @@
 # Domain Model Language
 
-A small language, written in YAML, that defines a bounded context so that a program can check it: its types, aggregates,
-state machines, commands, events, read models, policies, slices and example cases. It is the language that the
+A small language, written in YAML, that defines a bounded context so that a program can check it: its roles, types,
+aggregates, state machines, commands and who may issue them, events, read models, policies, slices and example cases. It is the language that the
 event-driven services standard ([#1878](https://github.com/combsmith/.github/pull/1878)) asks for
 ([#1877](https://github.com/combsmith/.github/issues/1877)).
 Decision record: [`domain-model-language-adr.md`](../docs/initiatives/domain-model-language-adr.md).
@@ -68,6 +68,7 @@ A **context document** holds the shared definitions. Every section is optional.
 language: "1.0"
 context: lending-library        # kebab-case
 description: free text          # allowed on every definition; never checked
+roles: {}
 enums: {}
 values: {}
 entities: {}
@@ -94,7 +95,8 @@ cases: []
 ```
 
 Names of types, aggregates, events, commands, read models, queries, policies, externals, translations and rejections
-are `PascalCase` and share one namespace. Fields and enum members are `snake_case`. Contexts, slices, cases,
+are `PascalCase` and share one namespace. Fields, enum members and roles are `snake_case`; roles have a namespace of
+their own, so a role may share a word with an aggregate. Contexts, slices, cases,
 invariants and preconditions are `kebab-case`. A field that the schema does not define is an error.
 
 ## Types
@@ -195,7 +197,7 @@ What a rule may refer to depends on where it is written:
 | Invariant of a value type or entity | `self` |
 | Invariant of an aggregate | `state` |
 | Transition guard, event change | `state` (before the event), `event`. A creating event has no `state` |
-| Command precondition, `emits` | `command`, `state` (before the command). A creating command has no `state` |
+| Command precondition, `emits` | `command`, `state` (before the command). A creating command has no `state`. `issuer` where every issuer is in a role: see [who may issue a command](#who-may-issue-a-command) |
 | Projection | `event`; an `update` also has `row` |
 | Query `where` | `row`, `parameters` |
 | Policy | `event`; with `reads`, also `row` |
@@ -234,6 +236,7 @@ aggregates:
       absent: LoanNotFound            # the command needs an instance and there is none
       present: LoanAlreadyExists      # the command creates an instance that exists
       transition: LoanStageForbidsThis  # no transition allows the event in this state
+      forbidden: LoanChangeNotPermitted # the issuer is not permitted to issue the command
 ```
 
 - An event marked `creates: true` puts a new instance in the `initial` state. It triggers no transition.
@@ -270,14 +273,16 @@ What holds for it:
   precondition of a command stops it, and the instance never ends.
 - An event for an instance that does not exist is not a possible history (`case/given-not-possible`). A command for
   it is rejected with `refusals.absent`.
-- `refusals` names `absent` and `present` only. `transition` is an error here, and is required when there is a
-  lifecycle (`aggregate/transition-refusal`).
+- `refusals` never names `transition` here: it is an error without a lifecycle, and required with one
+  (`aggregate/transition-refusal`). `forbidden` does not depend on the lifecycle.
 - When some events are allowed only some of the time, that is a state: declare a lifecycle.
 
 ## Events and commands
 
 An event says which aggregate it belongs to, what it carries and what it changes. A change is one of `set` with `to`,
 `clear` (an optional field), `append` with `item` (a list), or `remove` with `as` and `where` (a list).
+`changes` is required on every event. An event that changes no state field says so with `changes: []`; leaving the
+key out is an error (`schema/missing-field`).
 
 ```yaml
 events:
@@ -297,7 +302,7 @@ events:
               due_on: { ref: event.renewal.due_on }
 ```
 
-A command names its aggregate, its fields, its preconditions and the events it emits. Every field of an emitted event
+A command names its aggregate, who may issue it, its fields, its preconditions and the events it emits. Every field of an emitted event
 is given a value by a rule over the command and the state, so every event field has a source. The identity of an
 emitted event is always the command's own: `{ ref: command.<identity> }`.
 
@@ -305,6 +310,7 @@ emitted event is always the command's own: `{ ref: command.<identity> }`.
 commands:
   RenewLoan:
     aggregate: Loan
+    issued_by: { roles: [borrower, librarian] }   # required: see "Who may issue a command"
     fields:
       loan_id: { type: id }
       renewal_id: { type: id }
@@ -329,18 +335,98 @@ commands:
 
 **How a command is decided.** The steps are fixed, so the outcome is a function of the history and the command:
 
-1. A creating command on an instance that exists is rejected with `refusals.present`. Any other command on an
+1. A command whose issuer is not permitted is rejected with `refusals.forbidden`. This comes first and reads no
+   state, so an issuer who is not permitted learns nothing about the instance, not even whether it exists.
+2. A creating command on an instance that exists is rejected with `refusals.present`. Any other command on an
    instance that does not exist is rejected with `refusals.absent`.
-2. Preconditions are checked in the order written. The first one that is false rejects with its `rejection`.
-3. Each `emits` entry whose `when` is true, or absent, builds its event from the command and the state before the
+3. Preconditions are checked in the order written. One limited with `for` is skipped when the issuer is not in one of
+   its roles. The first one that is false rejects with its `rejection`.
+4. Each `emits` entry whose `when` is true, or absent, builds its event from the command and the state before the
    command, then applies it. If no transition allows an event, the whole command is rejected with
    `refusals.transition` and nothing is emitted. An aggregate without a lifecycle has no transitions, so this
    rejection cannot happen there.
-4. After each event, every constraint and invariant must hold. A break here is not a rejection: it is a fault in the
+5. After each event, every constraint and invariant must hold. A break here is not a rejection: it is a fault in the
    model, reported as `case/invariant-violated`. Declare the precondition that prevents it.
 
 Names follow [`cqrs.md`](../docs/agents/cqrs.md): a command is an imperative verb and a noun (`ReturnCopy`), an event
 a noun and a past-tense verb (`CopyReturned`), a query starts with `Get`, `List`, `Search` or `Count`.
+
+## Who may issue a command
+
+This is a business rule, like a precondition: which role may do what. It is not authentication. The language has no
+accounts, credentials, tokens or sessions, and it does not say how a service learns that a person holds a role.
+
+A context declares its **roles**. A role is the capacity in which someone acts: one person may hold several, and a
+case names the one they act in. A role carries a description and nothing else.
+
+```yaml
+roles:
+  librarian:
+    description: Staff at the desk.
+  borrower: {}
+```
+
+Every command says who may issue it, with `issued_by`. Leaving it out is an error (`schema/missing-field`): nothing
+is open to everyone unless the model says so.
+
+| `issued_by` | Who may issue the command |
+|---|---|
+| `{ roles: [borrower, librarian] }` | Someone acting in one of these roles |
+| `{ roles: [librarian], automation: true }` | One of these roles, or an automation |
+| `{ automation: true }` | Only an automation |
+| `{ anyone: true }` | Anyone: every role, every automation, and a person with no role. It stands alone |
+
+**Automations.** A policy or a translation issues its command as an automation, never in a role. So it may issue
+only a command whose `issued_by` has `automation: true` or `anyone: true` (`command/automation-not-permitted`).
+`automation: true` also covers an automation outside the model, such as a scheduled run, so the validator does not
+ask that a policy or translation in the model issues the command. An automation has no identity.
+
+**The refusal.** A command that does not say `anyone: true` is restricted. An aggregate with a restricted command
+names `refusals.forbidden`, the rejection for an issuer who is not permitted; an aggregate with none must not name it
+(`aggregate/forbidden-refusal`). It is step 1 of [how a command is decided](#events-and-commands), before every
+other refusal.
+
+**Rules about the issuer.** A precondition may be limited to some of the permitted roles with `for`, and a rule may
+read the issuer's identity, `issuer.id`, of type `id`. That is enough for a rule such as "a borrower renews only a
+loan they hold, a librarian renews any":
+
+```yaml
+commands:
+  RenewLoan:
+    aggregate: Loan
+    issued_by: { roles: [borrower, librarian] }
+    fields:
+      loan_id: { type: id }
+    requires:
+      - name: a-borrower-renews-only-a-loan-they-hold
+        for: [borrower]               # skipped for a librarian
+        rule: { eq: [{ ref: issuer.id }, { ref: state.member_id }] }
+        rejection: LoanHeldByAnotherBorrower
+    emits:
+      - event: LoanRenewed
+        with:
+          loan_id: { ref: command.loan_id }
+```
+
+- `for` lists roles that are declared and that `issued_by` permits (`ref/unresolved`, `command/precondition-role`).
+- `issuer` is in scope only where every issuer the rule can meet is in a role, because only a role has an identity:
+  in a precondition with `for`, and, when `issued_by` is `roles` alone, in every precondition and in `emits`. Anywhere
+  else a reference to it is `expr/unknown-root`.
+- `issuer` has one field, `id`. An emitted event can record it: `renewed_by: { ref: issuer.id }`.
+- The identity is an input, like a date. The model does not say where it comes from or that it is genuine.
+
+**In a case,** `issuer` says who issues the command, in one of three forms:
+
+| `issuer` | Who |
+|---|---|
+| `{ role: borrower }` or `{ role: borrower, id: member-1 }` | Someone acting in that role |
+| `{ automation: true }` | An automation |
+| `{ anyone: true }` | A person with none of the declared roles |
+
+A case gives `id` exactly when a rule that applies to that issuer reads `issuer.id`, and never for an issuer who is
+refused (`case/issuer-identity`). Every restricted command needs a case in which the issuer is refused
+(`case/issuer-refusal-not-covered`). The validator runs it: the case counts only when the rules reject the command
+at step 1, so a precondition that happens to give the same rejection name does not cover it.
 
 ## Read models, queries, policies and translations
 
@@ -375,7 +461,7 @@ policies:
   SuspendBorrowerOfWrittenOffLoan:    # event -> read model -> command
     event: LoanWrittenOff
     reads: { read_model: LoanBorrowers, key: { ref: event.loan_id } }   # optional; no row, no command
-    issues: SuspendMembership         # `when`, a bool rule, is optional
+    issues: SuspendMembership         # `when`, a bool rule, is optional; the command permits an automation
     with:
       member_id: { ref: row.member_id }
       suspended_on: { ref: event.written_off_on }
@@ -402,7 +488,7 @@ translations:
 ```
 
 Every field has a source: a state field is set by an event, an event field by the command that emits it, a read model
-field by a projection, and a command field by the person who issues it, a policy or a translation. An event that no
+field by a projection, and a command field by whoever issues it: a person in a role, a policy or a translation. An event that no
 command emits is an error.
 
 ## Slices and cases
@@ -412,7 +498,7 @@ rule: it states an outcome, and it fails when the rules give a different one.
 
 | Slice `type` | Names | A case has | `then` |
 |---|---|---|---|
-| `state-change` | `command` | `given` events (optional), `when` the command's fields | `rejected: Name`, or `events` (empty when every `when` is false) and optionally the whole `state` |
+| `state-change` | `command` | `given` events (optional), `issuer`, `when` the command's fields | `rejected: Name`, or `events` (empty when every `when` is false) and optionally the whole `state` |
 | `state-view` | `read_model` | `given` events | `rows`, all of them |
 | `automation` | `policy` | `given` events (optional), `when` one event | `commands`, possibly empty |
 | `translation` | `translation` | `when` the external input's fields | `commands` |
@@ -433,6 +519,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { automation: true }
     when: { loan_id: loan-1, as_of: "2026-03-17" }
     then:
       events:
@@ -446,16 +533,23 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { automation: true }
     when: { loan_id: loan-1, as_of: "2026-03-16" }
     then:
       rejected: LoanNotYetDue
+  - name: only-the-nightly-run-marks-a-loan-overdue
+    issuer: { role: librarian }       # not permitted; no `given` is needed, the issuer is refused first
+    when: { loan_id: loan-1, as_of: "2026-03-17" }
+    then:
+      rejected: LoanChangeNotPermitted
 ```
 
 - Case data is checked against the declared types, constraints and invariants. Use invented values, never personal
   data or secrets.
 - The `given` events must be a history the rules allow, for every aggregate instance they mention.
-- Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case
-  and a case for each rejection its command declares.
+- Every command, read model, policy and translation has exactly one slice. A state change slice has an accepted case,
+  a case for each rejection its command declares and, when the command is restricted, a case in which the issuer is
+  refused.
 
 ### Every transition and every policy outcome needs a case
 
@@ -546,6 +640,7 @@ base model.
 | `aggregate/identity-missing` | Its commands and events carry the aggregate's identity field. |
 | `aggregate/no-creating-event` | An aggregate has an event that creates it. |
 | `aggregate/transition-refusal` | An aggregate names a transition refusal exactly when it has a lifecycle. |
+| `aggregate/forbidden-refusal` | An aggregate names a forbidden refusal exactly when one of its commands restricts who may issue it. |
 | `machine/field` | The lifecycle field is a required state field of an enum type. |
 | `machine/unreachable-state` | Every state can be reached from the initial state. |
 | `machine/dead-end` | A state with no way out is declared terminal. |
@@ -563,6 +658,8 @@ base model.
 | `command/creation-order` | A creating event is emitted first and always. |
 | `command/foreign-event` | A command emits only events of its own aggregate. |
 | `command/event-identity` | An emitted event carries the identity its command names. |
+| `command/precondition-role` | A precondition is limited only to roles that may issue its command. |
+| `command/automation-not-permitted` | A policy or translation issues only a command that an automation may issue. |
 
 ### Meaning: sources, read models and slices
 
@@ -595,6 +692,8 @@ base model.
 | `case/then-mismatch` | The outcome a case expects is the outcome the rules give. |
 | `case/transition-not-covered` | Every transition is fired by the command of a state change case. |
 | `case/policy-outcome-not-covered` | Every outcome of a policy is shown by an automation case. |
+| `case/issuer-identity` | A case gives the issuer's identity exactly when a rule that applies to the issuer reads it. |
+| `case/issuer-refusal-not-covered` | Every command that restricts who may issue it has a case in which the issuer is refused. |
 
 ## What is not checked
 
@@ -604,11 +703,26 @@ The validator proves what the table above says and no more.
   break an invariant from a state no case reaches is not found.
 - **Guards are compared, not solved.** Two transitions for one state and event are rejected when one has no guard or
   both have the same guard. Guards that differ but overlap are found only when a case makes both true.
-- **Coverage stops at transitions, rejections and policy outcomes.** The validator asks for an accepted case for
-  each command, a case for each declared rejection, each transition and each policy outcome. It does not ask for a
-  case on every conditional `emits`, every branch of an `if` or `match`, every bound of a constraint, every
-  projection or every event of an aggregate without a lifecycle. Nor does it ask for a case where a policy reads a
-  row that does not exist, or for the aggregate's own refusals (`absent`, `present`, `transition`).
+- **Coverage stops at transitions, rejections, policy outcomes and the refusal of an issuer.** The validator asks for
+  an accepted case for each command, a case for each declared rejection, each transition and each policy outcome, and
+  a refused issuer for each restricted command. It does not ask for a case on every conditional `emits`, every branch
+  of an `if` or `match`, every bound of a constraint, every projection or every event of an aggregate without a
+  lifecycle. Nor does it ask for a case where a policy reads a row that does not exist, for the aggregate's other
+  refusals (`absent`, `present`, `transition`), for a case by each permitted role, or for each kind of issuer that is
+  not permitted.
+- **No authentication.** The language says which role may issue a command. It does not say who holds a role, how a
+  service establishes that, or that an issuer's identity is genuine. Credentials, tokens, sessions and identity
+  providers are outside it.
+- **A rule sees the issuer's role and identity, nothing more.** A rule that needs anything else about the issuer,
+  such as their branch, their rank or the state of their own record in another aggregate, cannot be written. A
+  command field can carry such a fact, but nothing ties that field to the issuer. Roles have no hierarchy: a role
+  that may do everything another may is listed wherever the other is. A conditional `emits` cannot be limited to a
+  role.
+- **Automations are one kind of issuer.** A command permits every automation or none. The validator does not tell
+  one policy from another, and does not ask that a command marked `automation: true` is issued by a policy or
+  translation in the model.
+- **Who may read is not modelled.** A query and a read model declare no roles. No case runs a query, so a read
+  permission would be declared and never checked; it is left out until queries are run.
 - **Names are checked by shape.** It knows past forms by their ending and a fixed word list. It cannot tell that a
   word is a verb, so `OrderShipment` passes as a command whatever it means.
 - **Queries are type-checked, not run.** No case evaluates a `where`.

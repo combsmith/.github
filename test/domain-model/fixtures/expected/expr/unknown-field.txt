@@ -1,2 +1,2 @@
-rules/expr/unknown-field/invalid.yaml:50:25: expr/unknown-field: no field 'cost' in 'state.cost' (at /aggregates/Ticket/invariants/0/rule/lte/0/ref)
+rules/expr/unknown-field/invalid.yaml:55:25: expr/unknown-field: no field 'cost' in 'state.cost' (at /aggregates/Ticket/invariants/0/rule/lte/0/ref)
 invalid: problems found: 1

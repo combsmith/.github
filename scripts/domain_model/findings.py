@@ -55,6 +55,7 @@ RULES: Dict[str, str] = {
     "aggregate/identity": "An aggregate names a required id state field as its identity.",
     "aggregate/identity-missing": "Its commands and events carry the aggregate's identity field.",
     "aggregate/transition-refusal": "An aggregate names a transition refusal exactly when it has a lifecycle.",
+    "aggregate/forbidden-refusal": "An aggregate names a forbidden refusal exactly when one of its commands restricts who may issue it.",
     "aggregate/no-creating-event": "An aggregate has an event that creates it.",
     "machine/field": "The lifecycle field is a required state field of an enum type.",
     "machine/unreachable-state": "Every state can be reached from the initial state.",
@@ -74,6 +75,8 @@ RULES: Dict[str, str] = {
     "command/creation-order": "A creating event is emitted first and always.",
     "command/foreign-event": "A command emits only events of its own aggregate.",
     "command/event-identity": "An emitted event carries the identity its command names.",
+    "command/precondition-role": "A precondition is limited only to roles that may issue its command.",
+    "command/automation-not-permitted": "A policy or translation issues only a command that an automation may issue.",
     # Sources.
     "source/missing-field": "A mapping gives a value to every required field of its target.",
     "source/unknown-field": "A mapping names only fields of its target.",
@@ -100,6 +103,8 @@ RULES: Dict[str, str] = {
     "case/then-mismatch": "The outcome a case expects is the outcome the rules give.",
     "case/transition-not-covered": "Every transition is fired by the command of a state change case.",
     "case/policy-outcome-not-covered": "Every outcome of a policy is shown by an automation case.",
+    "case/issuer-identity": "A case gives the issuer's identity exactly when a rule that applies to the issuer reads it.",
+    "case/issuer-refusal-not-covered": "Every command that restricts who may issue it has a case in which the issuer is refused.",
 }
 
 

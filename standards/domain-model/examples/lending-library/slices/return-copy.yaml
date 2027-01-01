@@ -12,6 +12,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-12", condition: good }
     then:
       events:
@@ -35,6 +36,7 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: LoanMarkedOverdue
         with: { loan_id: loan-1, as_of: "2026-03-17" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-20", condition: scuffed }
     then:
       events:
@@ -56,6 +58,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-12", condition: damaged }
     then:
       events:
@@ -72,6 +75,7 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: LoanMarkedOverdue
         with: { loan_id: loan-1, as_of: "2026-03-17" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-16", condition: good }
     then:
       events:
@@ -85,6 +89,7 @@ cases:
           member_id: member-1
           isbn: "9780000000019"
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-01", condition: good }
     then:
       rejected: ReturnBeforeLoanStarted
@@ -98,6 +103,12 @@ cases:
           period: { starts_on: "2026-03-02", due_on: "2026-03-16" }
       - event: CopyReturned
         with: { loan_id: loan-1, returned_on: "2026-03-12", condition: good, fee: "0.00" }
+    issuer: { role: librarian }
     when: { loan_id: loan-1, returned_on: "2026-03-13", condition: good }
     then:
       rejected: LoanStageForbidsThis
+  - name: a-borrower-does-not-book-in-their-own-return
+    issuer: { role: borrower }
+    when: { loan_id: loan-1, returned_on: "2026-03-12", condition: good }
+    then:
+      rejected: LoanChangeNotPermitted

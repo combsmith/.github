@@ -1,2 +1,2 @@
-rules/source/unsourced-event/invalid.yaml:93:3: source/unsourced-event: no command emits 'TicketEscalated' (at /events/TicketEscalated)
+rules/source/unsourced-event/invalid.yaml:99:3: source/unsourced-event: no command emits 'TicketEscalated' (at /events/TicketEscalated)
 invalid: problems found: 1

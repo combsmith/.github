@@ -5,6 +5,7 @@ type: state-change
 command: OpenMembership
 cases:
   - name: a-person-joins
+    issuer: { anyone: true }
     when: { member_id: member-1, joined_on: "2026-01-05" }
     then:
       events:

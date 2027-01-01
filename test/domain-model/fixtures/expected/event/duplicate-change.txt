@@ -1,2 +1,2 @@
-rules/event/duplicate-change/invalid.yaml:92:11: event/duplicate-change: 'closed_on' is already changed by this event (at /events/TicketClosed/changes/1/set)
+rules/event/duplicate-change/invalid.yaml:98:11: event/duplicate-change: 'closed_on' is already changed by this event (at /events/TicketClosed/changes/1/set)
 invalid: problems found: 1
