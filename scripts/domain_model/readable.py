@@ -199,11 +199,19 @@ class Reader:
                  "row": "the row's %s", "parameters": "the %s asked for", "external": "the incoming %s"}
         return named[root] % label
 
+    def _summand(self, rule: dict, scope: Scope, owner: str) -> str:
+        """A term of a sum or the left of a difference: bracketed when it is a choice, which would otherwise swallow what follows."""
+        text = self.value(rule, scope, owner)
+        name, arg = operator(rule)
+        while name == "to_decimal":
+            name, arg = operator(arg)
+        return "(%s)" % text if name in ("if", "match") else text
+
     def _value_add(self, arg, scope, owner):
-        return " plus ".join(self.value(item, scope, owner) for item in arg)
+        return " plus ".join(self._summand(item, scope, owner) for item in arg)
 
     def _value_sub(self, arg, scope, owner):
-        return "%s minus %s" % (self.value(arg[0], scope, owner), self._operand(arg[1], scope, owner))
+        return "%s minus %s" % (self._summand(arg[0], scope, owner), self._operand(arg[1], scope, owner))
 
     def _value_mul(self, arg, scope, owner):
         return " times ".join(self._operand(item, scope, owner) for item in arg)

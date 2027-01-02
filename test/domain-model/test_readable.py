@@ -78,6 +78,10 @@ def test_a_condition_reads_as_a_sentence(reader, rule, expected):
 @pytest.mark.parametrize("rule,expected", [
     ({"add": [DAYS, {"int": 1}, {"neg": DAYS}]}, "the given “days” plus 1 plus minus the given “days”"),
     ({"sub": [DAYS, {"int": 1}]}, "the given “days” minus 1"),
+    ({"add": [{"int": 1}, {"if": {"cond": {"ref": "command.sure"}, "then": {"int": 2}, "else": {"int": 3}}}]},
+     "1 plus (2 if the given “sure” is yes, otherwise 3)"),
+    ({"sub": [{"if": {"cond": {"ref": "command.sure"}, "then": {"int": 2}, "else": {"int": 3}}}, {"int": 1}]},
+     "(2 if the given “sure” is yes, otherwise 3) minus 1"),
     ({"mul": [{"to_decimal": {"add": [DAYS, {"int": 1}]}}, {"decimal": "0.25"}]}, "(the given “days” plus 1) times 0.25"),
     ({"add_days": [ON, DAYS]}, "the given “on” plus the given “days” in days"),
     ({"add_days": [ON, {"int": 7}]}, "the given “on” plus 7 days"),

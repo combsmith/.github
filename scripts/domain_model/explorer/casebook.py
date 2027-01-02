@@ -22,7 +22,10 @@ def draft(workspace: Workspace, texts: Texts, start: Optional[dict], steps: List
         raise RequestError("The model has problems, so no case can be made from it.")
     case = _case(loaded.model, start, steps, _slug(name), description.strip())
     command = str(steps[-1]["command"])
-    body, src = next((body, src) for body, src in loaded.model.slices.values() if body.get("command") == command)
+    held = next(((body, src) for body, src in loaded.model.slices.values() if body.get("command") == command), None)
+    if held is None:
+        raise RequestError("The command %s has no state-change slice to hold a case, so none can be saved." % command)
+    body, src = held
     path = src.path + ("cases",)
     after = dict(texts, **{src.file: yaml_text.append(texts[src.file], path, case)})
     found = workspace.load(after).findings

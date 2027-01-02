@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -103,5 +104,6 @@ def _write(path: str, text: str) -> None:
         shutil.copymode(path, temporary)
         os.replace(temporary, path)
     except BaseException:  # also when the person stops the explorer: no half-made file stays behind
-        os.unlink(temporary)
+        with contextlib.suppress(FileNotFoundError):  # os.replace may already have moved it
+            os.unlink(temporary)
         raise

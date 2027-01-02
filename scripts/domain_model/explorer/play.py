@@ -137,7 +137,7 @@ class Player:
         if outcome.rejected:
             shown.update(result="refused", rejection=outcome.rejected, **self._refusal(name, data, state, issuer, outcome, key))
             return Turn(name, issuer, data, outcome, world, world, shown)
-        after = World(world.events + tuple(outcome.events), {**world.streams, key: outcome.state})
+        after = World(world.events + tuple(outcome.events), {**world.streams, **({key: outcome.state} if outcome.state is not None else {})})
         shown.update(result="accepted", events=[self._event(event) for event in outcome.events], changes=self._changes(aggregate, state, outcome.state))
         if not outcome.events:
             shown["why"] = "Every condition for recording something was false, so this leaves things as they were."
