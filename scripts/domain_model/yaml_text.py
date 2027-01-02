@@ -118,7 +118,9 @@ def replace(text: str, path, value) -> str:
     """The text with the value at the path replaced, written on one line."""
     key, node = _find(text, path)
     start, end = node.start_mark.index, _end(text, node)
-    if key is not None and key.end_mark.line != node.start_mark.line:
+    rest = text[end:].split("\n")[0].strip()
+    inline = bool(rest) and not rest.startswith("#")  # more flow syntax follows the value on its line: a note moved there would hide it
+    if key is not None and key.end_mark.line != node.start_mark.line and not inline:
         between = text[key.end_mark.index:start]
         comment = between[between.index("#"):].split("\n")[0].rstrip() if "#" in between else ""  # a note on the key's line stays
         if "#" in text[end:].split("\n")[0]:  # the value's own line already has a note

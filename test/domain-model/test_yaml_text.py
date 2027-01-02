@@ -114,3 +114,9 @@ def test_replacing_a_value_keeps_the_note_on_its_key() -> None:
 def test_adding_a_case_keeps_the_blank_lines_a_keep_scalar_owns() -> None:
     text = "cases:\n  - name: x\n    description: |+\n      hello\n\n\n"
     assert yaml.safe_load(yaml_text.append(text, ["cases"], {"name": "y"}))["cases"][0]["description"] == "hello\n\n\n"
+
+
+def test_replacing_a_value_in_a_flow_map_keeps_the_delimiters_outside_the_note() -> None:
+    out = yaml_text.replace("a: { rule: # why\n  { bool: false }, z: 1 }\n", ["a", "rule"], {"bool": True})
+    assert out == "a: { rule: # why\n  { bool: true }, z: 1 }\n"
+    assert yaml.safe_load(out) == {"a": {"rule": {"bool": True}, "z": 1}}

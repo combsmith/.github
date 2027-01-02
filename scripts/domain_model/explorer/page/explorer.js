@@ -415,7 +415,8 @@ function fieldInput(field, value, path, wrong) {
     const inner = field.fields.map((part) => fieldInput(part, given[part.name], [...path, part.name]));
     const read = () => {
       const data = Object.fromEntries(field.fields.map((part, index) => [part.name, inner[index].read()]));
-      const blank = Object.values(data).every((item) => item === "" || (Array.isArray(item) && !item.length));
+      const empty = (item) => item === "" || (Array.isArray(item) && item.every(empty)) || (item !== null && typeof item === "object" && !Array.isArray(item) && Object.values(item).every(empty));
+      const blank = Object.values(data).every(empty);
       return field.optional && blank ? "" : data;
     };
     return { node: el("fieldset", { class: "field" }, el("legend", {}, field.label), notes, el("div", { class: "nest" }, inner.map((part) => part.node))), read };
@@ -810,7 +811,7 @@ function comparison() {
     compared.difference ? [el("pre", { class: "diff", id: "difference", tabindex: "0", "aria-label": "The change as YAML" }, compared.difference.split("\n").filter((text, index, all) => text || index < all.length - 1).map((text) =>
       el("span", { class: /^\+(?!\+\+ )/.test(text) ? "plus" : /^-(?!-- )/.test(text) ? "minus" : null }, text || " "))),
       el("div", { class: "row" }, button("Copy the change", () => attempt(async () => { await navigator.clipboard.writeText(compared.difference); say("Copied"); }), { id: "copy" }),
-        compared.playable && !state.asking && button("Save the change to the files…", () => { state.asking = true; render(); document.getElementById("write-change").focus(); }, { id: "save-change" })),
+        compared.playable && !state.asking && button("Save the change to the files…", () => { state.asking = { edits: state.edits, version: state.version }; render(); document.getElementById("write-change").focus(); }, { id: "save-change" })),
       state.asking && compared.playable && el("div", { class: "rule stack" }, el("p", {}, compared.problems.length
         ? `This writes the change into the model's files. The validator will then report ${plural(compared.problems.length, "problem")}, until the cases and rules agree again.` : "This writes the change into the model's files."),
       el("div", { class: "row" }, button("Write it", writeChange, { class: "button main", id: "write-change" }), button("Cancel", () => { state.asking = false; render(); })))]
@@ -819,9 +820,10 @@ function comparison() {
 }
 
 function writeChange() {
+  const confirmed = state.asking; // the edits and version the confirmation showed; a change made since has dropped it
+  if (!confirmed) return;
   state.asking = false;
-  const edits = state.edits; // what the confirmation showed
-  const version = state.version; // the files those edits were confirmed against, not whatever a queued refresh reads later
+  const { edits, version } = confirmed;
   render();
   attempt(async () => {
     const saved = await ask("save_change", { edits, version });
