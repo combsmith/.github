@@ -1,13 +1,16 @@
-# Tests for the domain model language: its JSON Schema, its validator and its
-# sample domains (standards/domain-model-language.md, #1877).
+# Tests for the domain model language: its JSON Schema, its validator, its
+# sample domains (standards/domain-model-language.md, #1877) and the explorer
+# that shows a model in the browser (#1888).
 #
 # Triggered on any PR (and main push) that touches:
-#   - scripts/domain_model/**, scripts/validate-domain-model.py
-#   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt
+#   - scripts/domain_model/**, scripts/validate-domain-model.py,
+#     scripts/explore-domain-model.py
+#   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt,
+#     scripts/domain-model-browser-requirements.txt
 #   - standards/domain-model/** (schema and sample domains)
-#   - test/domain-model/** (tests and rule fixtures)
-#   - standards/domain-model-language.md and
-#     docs/initiatives/domain-model-language-adr.md (test_docs.py reads both)
+#   - test/domain-model/** (tests and rule fixtures), test/domain-model-browser/**
+#   - standards/domain-model-language.md and the two decision records
+#     docs/initiatives/domain-model-{language,explorer}-adr.md (tests read them)
 #   - .github/workflows/domain-model-tests.yml
 #
 # Gates:
@@ -17,6 +20,9 @@
 #                  language, strict YAML, determinism, and the checks that the
 #                  schema and validator hold no sample vocabulary and that
 #                  description text never changes a result
+#   4. browser   - the explorer's main path, a hostile model, the keyboard and
+#                  narrow screens, in the Chrome that is on the runner image.
+#                  Without a browser the tests fail; none is skipped
 #
 # This workflow tests the language itself. It is not a required check on any
 # other repository, and it validates no model outside this one.
@@ -28,12 +34,16 @@ on:
     paths:
       - 'scripts/domain_model/**'
       - 'scripts/validate-domain-model.py'
+      - 'scripts/explore-domain-model.py'
       - 'scripts/domain-model-requirements.txt'
+      - 'scripts/domain-model-browser-requirements.txt'
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
+      - 'test/domain-model-browser/**'
       - 'standards/domain-model-language.md'
       - 'docs/initiatives/domain-model-language-adr.md'
+      - 'docs/initiatives/domain-model-explorer-adr.md'
       - '.github/workflows/domain-model-tests.yml'
   push:
     branches:
@@ -41,12 +51,16 @@ on:
     paths:
       - 'scripts/domain_model/**'
       - 'scripts/validate-domain-model.py'
+      - 'scripts/explore-domain-model.py'
       - 'scripts/domain-model-requirements.txt'
+      - 'scripts/domain-model-browser-requirements.txt'
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
+      - 'test/domain-model-browser/**'
       - 'standards/domain-model-language.md'
       - 'docs/initiatives/domain-model-language-adr.md'
+      - 'docs/initiatives/domain-model-explorer-adr.md'
       - '.github/workflows/domain-model-tests.yml'
 
 permissions:
@@ -89,3 +103,26 @@ jobs:
           set -euo pipefail
           python3 -m pytest test/domain-model -q \
             --cov=scripts/domain_model --cov-report=term-missing --cov-fail-under=95
+
+  browser:
+    name: Explorer in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install jsonschema and PyYAML
+        run: 'pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt'
+
+      - name: Install pytest
+        run: 'pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/pytest-requirements.txt'
+
+      - name: Install Playwright
+        run: 'pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/domain-model-browser-requirements.txt'
+
+      - name: Run the browser tests
+        run: python3 -m pytest test/domain-model-browser -q

@@ -120,25 +120,27 @@ def _assemble(documents: List[Tuple[str, dict]], target: str, report: Report) ->
     return Model(context_file, context, slices, report)
 
 
-def check_documents(documents: List[Tuple[str, dict]], target: str, report: Report) -> int:
-    """Check parsed documents. Each layer runs only when the one before it found nothing.
+def checked_model(documents: List[Tuple[str, dict]], target: str, report: Report) -> Optional[Model]:
+    """The model the parsed documents make, checked up to its cases. None when a layer found something.
 
-    Return the number of cases that were run.
+    Each layer runs only when the one before it found nothing. The cases are not run.
     """
     for file, document in documents:
         structure.check(document, file, report)
     if len(report):
-        return 0
+        return None
     model = _assemble(documents, target, report)
-    if model is None or len(report):
-        return 0
-    Declarations(model).run()
-    if len(report):
-        return 0
-    Rules(model).run()
-    if len(report):
-        return 0
-    return CaseRunner(model).run()
+    for layer in (Declarations, Rules):
+        if model is None or len(report):
+            return None
+        layer(model).run()
+    return None if len(report) else model
+
+
+def check_documents(documents: List[Tuple[str, dict]], target: str, report: Report) -> int:
+    """Check parsed documents, then run their cases. Return the number of cases that were run."""
+    model = checked_model(documents, target, report)
+    return 0 if model is None else CaseRunner(model).run()
 
 
 def validate(target: str, report: Report) -> int:

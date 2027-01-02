@@ -162,5 +162,9 @@ class Report:
     def __len__(self) -> int:
         return len(self._findings)
 
+    def messages(self, start: int = 0) -> List[str]:
+        """The messages added since the report held ``start`` findings, in the order they were added."""
+        return [finding.message for finding in self._findings[start:]]
+
     def findings(self) -> List[Finding]:
         return sorted(set(self._findings))
