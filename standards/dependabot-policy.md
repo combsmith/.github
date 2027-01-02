@@ -21,8 +21,14 @@ security posture than chasing every minor/patch release.
    [codeowners-standard.md](codeowners-standard.md)), so they satisfy
    `require_code_owner_review` without any bypass. Eligible updates:
    - **GitHub Actions**: all version bumps including major (SHA-pinned, no runtime impact)
-   - **App ecosystems**: patch and minor security updates only (major requires human review)
-   - **Indirect (transitive) dependencies**: all updates regardless of version bump
+   - **App ecosystems** (npm and every other ecosystem): patch and minor security
+     updates only. A **major always needs a person**, for a direct and for an
+     indirect (transitive) dependency alike. One major in a grouped PR makes the
+     whole PR ineligible, and so does an update whose size cannot be read from
+     Dependabot's metadata.
+
+   Both workflows apply this rule: `dependabot-automerge` before it approves, and
+   `dependabot-rebase` again before it merges.
    Uses `gh pr merge --auto` to wait for required checks before merging.
 5. **Vulnerability audit CI check** runs on every PR and push to `main`, failing the
    build if any dependency has a known advisory. This is a required status check.
@@ -177,8 +183,21 @@ Behavior:
 - Fetches Dependabot metadata to determine update type and ecosystem
 - For **GitHub Actions**: approves and auto-merges all version bumps including
   major, since actions are SHA-pinned and CI catches breaking interface changes
-- For **app ecosystems**: approves **patch** and **minor** updates (and indirect
-  dependency updates); **major** updates are left for human review
+- For **app ecosystems**: approves **patch** and **minor** updates, direct or
+  indirect; **major** updates are left for human review
+- The size comes from the metadata in Dependabot's commit message: its update type
+  or, for security updates, which carry none, the old and new versions. Missing or
+  unreadable metadata, a dependency with no old version, and versions that do not
+  compare (digests) all mean not eligible
+- The size check only asks whether an update is a **major**: two different
+  versions with the same leading number count as minor, so a downgrade
+  (1.5.0 to 1.2.0) or a tag-variant change (1.2-bookworm to 1.2-alpine) is
+  eligible when no update type is present. Required checks still gate the merge.
+  A change of leading number, such as a calendar version 2025.1 to 2026.1,
+  reads as major and waits for a person
+- Auto-merge a person turned on for an ineligible PR is left alone. It waits for
+  the branch rules, including the review, like on any other PR;
+  `dependabot-rebase` does not act on it
 - Uses `gh pr merge --auto --squash` so the merge only happens after CI passes
 - **Provenance gate:** Dependabot metadata describes only Dependabot's commit, so
   before approving, every commit on the PR must be from Dependabot (or a branch
@@ -239,8 +258,9 @@ This workflow fires on every push to `main` (and can be triggered manually via
    commit from `main` onto the PR branch. CI triggers normally because the
    APP_TOKEN is a GitHub App installation token, not `GITHUB_TOKEN`.
 2. **Merges ready PRs** — directly merges any Dependabot PR that is up-to-date,
-   has auto-merge enabled, is `MERGEABLE`, and passes the merge gate (see
-   *Merge-readiness check* below). The merge is bound to the verified head SHA.
+   has auto-merge enabled, is an [eligible update](#policy), has no reviewer
+   requesting changes and no `needs-human-review` label, is `MERGEABLE`, and
+   passes the merge gate (see *Merge-readiness check* below). The merge is bound to the verified head SHA.
 
 **Where `main` requires a merge queue** (GraphQL `isMergeQueueEnabled`;
 merge-queue ADR §4.3, `docs/initiatives/merge-queue-adr.md`, #1836), the App has
@@ -333,6 +353,13 @@ requirement. Before each direct merge the workflow requires, for the PR's
 current head commit:
 
 - auto-merge requested and `mergeable` is `MERGEABLE`;
+- the update is one the [policy](#policy) lets automation merge, whoever turned
+  auto-merge on. An ineligible update is reviewed and merged by a person under
+  the branch rules;
+- no reviewer's latest review requests changes, and the PR does not have the
+  `needs-human-review` label. To hand a held PR back to this workflow, a person
+  has the review updated or dismissed, or removes the label (see *What the label
+  does not stop* below);
 - **every** check run concluded `success`, `neutral` or `skipped` and every
   commit status is `success` — a failed, cancelled, timed-out, action-required,
   stale or still-pending check (required or not) keeps the PR out of the
@@ -347,6 +374,18 @@ moved after the check. Org agent jobs (`dev-lead / *`, `pr-auto-review / *`,
 they do not test the change, unless the rulesets require them. A Dependabot PR held back by a failing non-required check
 (e.g. a gitleaks false positive) needs a human to fix the check or merge it.
 Gate logic: [`.github/scripts/dependabot/`](../.github/scripts/dependabot/README.md).
+
+**What the label does not stop:** only `dependabot-rebase` reads `needs-human-review`.
+The label is not a branch rule, and `dependabot-automerge` does not check it: an
+eligible PR with the label is still approved, and GitHub's native auto-merge still
+merges it once the branch rules are met. A label added after a PR enters a merge
+queue does not take it out of the queue. To hold an eligible PR, turn its auto-merge
+off as well, and remove it from the queue if it is there. The next push to the PR
+runs `dependabot-automerge` again, which can turn auto-merge back on.
+
+The hold and the final checks are best-effort: the gate reads them last, but the
+merge is bound only to the head SHA. A review or label that lands in the seconds
+between that last read and the merge call is not honoured; a bad merge can be reverted.
 
 **Under a merge queue ([merge-queue ADR](../docs/initiatives/merge-queue-adr.md)
 §4.3, 2026-12-27).** This workflow was built on `strict: true`. Since the strict flip

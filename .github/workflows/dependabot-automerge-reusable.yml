@@ -5,9 +5,11 @@
 #
 # Auto-approves and enables auto-merge for Dependabot PRs that are:
 #   - GitHub Actions updates (any version bump, including major)
-#   - Security updates for any ecosystem (patch or minor)
-#   - Indirect (transitive) dependency updates
-# Major version updates for non-Actions ecosystems are left for human review.
+#   - Patch or minor security updates for any other ecosystem, direct or
+#     indirect (transitive)
+# Every other update needs a person: a major in a non-Actions ecosystem, a
+# grouped PR with one such major in it, and an update whose size the metadata
+# does not show. dependabot-rebase applies the same rule before it merges.
 # Uses --auto so the merge waits for all required CI checks to pass.
 #
 # Safety model: application ecosystems use open-pull-requests-limit: 0 in
@@ -55,29 +57,6 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
           skip-commit-verification: true
-
-      - name: Determine if auto-merge eligible
-        id: eligible
-        run: |
-          UPDATE_TYPE="${{ steps.metadata.outputs.update-type }}"
-          DEP_TYPE="${{ steps.metadata.outputs.dependency-type }}"
-          ECOSYSTEM="${{ steps.metadata.outputs.package-ecosystem }}"
-
-          # GitHub Actions are SHA-pinned and don't affect app runtime,
-          # so all version bumps (including major) are eligible.
-          # App ecosystem PRs can only exist as security updates (limit: 0)
-          # and must be patch/minor/indirect — major requires human review.
-          if [[ "$ECOSYSTEM" != "github_actions" && \
-                "$UPDATE_TYPE" != "version-update:semver-patch" && \
-                "$UPDATE_TYPE" != "version-update:semver-minor" && \
-                "$DEP_TYPE" != "indirect" ]]; then
-            echo "eligible=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping: major update for $ECOSYSTEM requires human review"
-            exit 0
-          fi
-
-          echo "eligible=true" >> "$GITHUB_OUTPUT"
-          echo "Auto-merge eligible: ecosystem=$ECOSYSTEM update=$UPDATE_TYPE"
 
       # These three run even when Dependabot metadata cannot be read: a force-push
       # of someone else's commit makes fetch-metadata fail, and the withdrawal
@@ -154,9 +133,35 @@ jobs:
           READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
 
-      # Eligibility can change with a new head. The merger trusts the auto-merge
-      # request, so an update that now needs human review must not keep the
-      # automation an earlier head earned. Auto-merge a human enabled is theirs.
+      # The rule is dependabot_update_gate (lib/gates.sh), shared with the merger.
+      # The verdict is on the live commits; the approval step below then checks
+      # their provenance and that the head is still this event's. An unreadable
+      # PR fails the step: no verdict, so nothing is approved or withdrawn.
+      - name: Determine if auto-merge eligible
+        id: eligible
+        run: |
+          # shellcheck source=/dev/null
+          . .dependabot-tooling/.github/scripts/dependabot/lib/gates.sh
+          # shellcheck source=/dev/null
+          . .dependabot-tooling/.github/scripts/dependabot/lib/gh-io.sh
+
+          rc=0
+          dependabot_update_check "$REPO" "$PR_NUMBER" || rc=$?
+          case "$rc" in
+            0) echo "eligible=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "eligible=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Cannot decide eligibility of PR #$PR_NUMBER — $DEPENDABOT_GATE_REASON"; exit 1 ;;
+          esac
+          echo "PR #$PR_NUMBER: $DEPENDABOT_GATE_REASON"
+        env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Eligibility can change with a new head, so an update that now needs human
+      # review must not keep the automation an earlier head earned. Auto-merge a
+      # human enabled is theirs: it waits for the branch rules, and the merger
+      # does not act on it.
       - name: Withdraw automation from an ineligible update
         if: steps.eligible.outputs.eligible == 'false'
         run: |

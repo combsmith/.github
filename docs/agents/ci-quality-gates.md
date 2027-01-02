@@ -119,8 +119,8 @@ The `dependabot-automerge.yml` workflow handles automatic merging of Dependabot 
 
 | Behavior | Detail |
 |----------|--------|
-| **Eligible updates** | Patch, minor, and indirect dependency bumps |
-| **Major version bumps** | Require manual review and approval |
+| **Eligible updates** | Patch and minor bumps, direct or indirect; GitHub Actions bumps of any size |
+| **Major version bumps** | Outside GitHub Actions, require manual review and approval, indirect dependencies and grouped PRs included |
 | **Merge strategy** | `gh pr merge --squash --auto` (queues merge until all checks pass) |
 | **AI reviewers** | Copilot/CodeRabbit threads are auto-resolved by the workflow |
 | **Approval** | GitHub App token provides the required approving review |

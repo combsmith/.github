@@ -245,6 +245,138 @@ dependabot_provenance_gate() {
   return 2
 }
 
+# dependabot_update_gate HEAD_REF COMMITS_JSON
+#   HEAD_REF     the PR's head branch; its segment after `dependabot` names the
+#                ecosystem (dependabot/npm_and_yarn/…, or another separator).
+#   COMMITS_JSON REST `GET /repos/{r}/pulls/{n}/commits`, flat or paged.
+#
+#   Which updates automation may approve and merge (dependabot-policy.md):
+#     - GitHub Actions: any size;
+#     - every other ecosystem: patch and minor only, direct or indirect. A major
+#       needs a person, and one major makes a whole grouped PR ineligible.
+#   Both reusables use this one rule. It reads the metadata Dependabot writes in
+#   its commit message, for every Dependabot commit on the PR. The caller must
+#   have checked provenance: a commit message proves nothing by itself.
+#
+#   Security updates carry no update-type, so the size is then worked out from
+#   the "Bumps … from A to B." / "Updates `x` from A to B" lines. A major there
+#   wins over a smaller update-type. Anything that cannot be read or compared
+#   (no metadata, no old version, digests) is ineligible.
+dependabot_update_gate() {
+  local ref="${1:-}" commits_json="${2:-}" out verdict reason
+
+  out=$(jq -r --arg ref "$ref" --arg bot "$DEPENDABOT_LOGIN" '
+    def unquote: if test("^\".*\"$|^\u0027.*\u0027$") then .[1:-1] else . end;
+    def major_of: (capture("^v?(?<m>[0-9]+)([.][0-9A-Za-z.+_-]+)?$") | .m) // null;
+    def size:
+      (.from | major_of) as $a | (.to | major_of) as $b
+      | if $a == null or $b == null or .from == .to then "unknown"
+        elif $a == $b then "minor" else "major" end;
+    # The metadata block, line by line; any line of another form is an error.
+    def dependencies($lines):
+      ($lines | indices("---")) as $s | ($lines | indices("...")) as $e
+      | if ($s | length) != 1 or ($e | length) != 1 or $s[0] > $e[0]
+           or $lines[$s[0] + 1] != "updated-dependencies:"
+        then error("no metadata") else . end
+      | reduce $lines[$s[0] + 2:$e[0]][] as $line ([];
+          (($line | capture("^(?<lead>- |  )(?<key>[a-z-]+):( +(?<value>.*))?$"))
+            // error("unreadable metadata")) as $m
+          | if $m.lead == "- " then . + [{}]
+            elif length == 0 then error("unreadable metadata") else . end
+          | .[-1][$m.key] = (($m.value // "") | unquote))
+      | if length == 0 or any(.[]; (.["dependency-name"] // "") == "")
+        then error("no dependency named") else . end;
+    # Prints one reason per dependency (or version line) that is not eligible.
+    def problems:
+      (.commit.message | gsub("\r"; "") | split("\n")) as $lines
+      | dependencies($lines) as $deps
+      | [$lines[] | capture("^Updates `(?<name>[^`]+)` from (?<from>\\S+) to (?<to>\\S+)$")] as $updates
+      | [$lines[] | capture("^Bumps (?<name>.+) from (?<from>\\S+) to (?<to>\\S+)[.]$")] as $bumps
+      | if ($ref | test("^dependabot(?<sep>[^0-9A-Za-z])github_actions\\k<sep>")) then empty
+        else
+          ($updates + $bumps | .[] | select(size == "major")
+            | "major update of \(.name | sub("^\\[(?<n>[^\\]]+)\\].*$"; "\(.n)"))"),
+          ($deps[] as $d
+            | $d["dependency-name"] as $name | ($d["update-type"] // "") as $type
+            | (if ($deps | length) == 1 and ($updates | length) == 0 then $bumps
+               else [$updates[] | select(.name == $name)] end) as $versions
+            | if $type == "version-update:semver-major" then "major update of \($name)"
+              elif ($type | IN("version-update:semver-minor", "version-update:semver-patch")) then empty
+              elif $type == ""
+                   and ($versions | length) >= ([$deps[] | select(.["dependency-name"] == $name)] | length)
+                   and all($versions[]; size == "minor")
+                   and (($d["dependency-version"] // "") as $v
+                        | $v == "" or any($versions[]; .to == $v)) then empty
+              elif any($versions[]; size == "major") then empty # named above
+              else "cannot tell the size of the update of \($name)" end)
+        end;
+    [if type == "array" then flatten[] else error("not a list") end
+      | select(.author.login == $bot)] as $commits
+    | if ($commits | length) == 0 then "block\tno Dependabot commit to read the update from"
+      else ([$commits[] | problems] | unique) as $problems
+        | if ($problems | length) > 0
+          then "block\t\($problems | join(", ")) — needs a person"
+          else "pass\tupdate eligible for automation" end
+      end
+  ' <<<"$commits_json" 2>/dev/null) || out=""
+
+  verdict="${out%%$'\t'*}"
+  reason="${out#*$'\t'}"
+  if [[ "$verdict" == "pass" ]]; then
+    echo "$reason"
+    return 0
+  fi
+  if [[ "$verdict" == "block" ]]; then
+    echo "$reason"
+  else
+    echo "no readable Dependabot metadata — needs a person"
+  fi
+  return 1
+}
+
+# The label that holds a PR for a person (matched case-insensitively). The
+# rebase merger never merges past it; native auto-merge enabled by
+# dependabot-automerge is not stopped by this label.
+DEPENDABOT_HOLD_LABEL="needs-human-review"
+
+# dependabot_hold_gate PR_JSON
+#   PR_JSON  GraphQL `pullRequest` object with reviewDecision,
+#            latestOpinionatedReviews{pageInfo{hasNextPage} nodes{state
+#            author{login}}} and labels{pageInfo{hasNextPage} nodes{name}}.
+#   Blocks while any reviewer's latest review requests changes, or the PR has
+#   DEPENDABOT_HOLD_LABEL. The App bypasses the rulesets, so nothing else holds
+#   its merge for a review. Any reviewer counts, with write access or not. Blocks
+#   too when either list is missing or longer than the page read.
+dependabot_hold_gate() {
+  local pr_json="${1:-}" out verdict reason
+
+  out=$(jq -r --arg label "$DEPENDABOT_HOLD_LABEL" '
+    def nodes_of: if (.pageInfo.hasNextPage == false) and (.nodes | type) == "array"
+        and all(.nodes[]; type == "object") then .nodes else error("not fully read") end;
+    if has("reviewDecision") then . else error("no review decision") end
+    | (.latestOpinionatedReviews | nodes_of) as $reviews
+    | (.labels | nodes_of) as $labels
+    | [$reviews[] | select(.state == "CHANGES_REQUESTED") | .author.login // "a deleted account"] as $by
+    | if ($by | length) > 0 then "block\tchanges requested by \($by | join(", "))"
+      elif .reviewDecision == "CHANGES_REQUESTED" then "block\tchanges requested"
+      elif any($labels[]; (.name | type) == "string" and (.name | ascii_downcase) == $label) then "block\tlabelled \($label)"
+      else "pass\tno hold" end
+  ' <<<"$pr_json" 2>/dev/null) || out=""
+
+  verdict="${out%%$'\t'*}"
+  reason="${out#*$'\t'}"
+  if [[ "$verdict" == "pass" ]]; then
+    echo "$reason"
+    return 0
+  fi
+  if [[ "$verdict" == "block" ]]; then
+    echo "$reason"
+  else
+    echo "could not read the reviews or labels"
+  fi
+  return 1
+}
+
 # dependabot_required_contexts RULES_JSON
 #   RULES_JSON  REST `GET /repos/{r}/rules/branches/{b}` — a flat array of
 #               rules or the array of pages `--paginate --slurp` produces.

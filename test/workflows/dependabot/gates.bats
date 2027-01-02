@@ -651,3 +651,219 @@ _dep_commit() { tt_commit "$1" 'dependabot[bot]' web-flow true 1; }
   run dependabot_rebase_plan true maybe 0
   [ "$output" = "unknown" ]
 }
+
+# ── dependabot_update_gate (which updates automation may merge) ─────────────
+
+NPM_REF="dependabot/npm_and_yarn/foo-2.0.0"
+ACTIONS_REF="dependabot/github_actions/actions/checkout-8"
+
+# _update_gate REF MESSAGE — the gate on a PR with one Dependabot commit.
+_update_gate() {
+  run dependabot_update_gate "$1" "[$(tt_commit "$HEAD_SHA" 'dependabot[bot]' web-flow true 1 "$2")]"
+}
+
+# _group_message ENTRY... — a grouped update; ENTRY is "NAME FROM TO [UPDATE_TYPE]".
+#   FROM "-" leaves the old version out, as Dependabot does for an added package.
+_group_message() {
+  local e name from to type lines="" yaml=""
+  for e in "$@"; do
+    read -r name from to type <<<"$e"
+    if [ "$from" = "-" ]; then lines+="Updates \`${name}\` to ${to}"$'\n\n'
+    else lines+="Updates \`${name}\` from ${from} to ${to}"$'\n\n'; fi
+    yaml+="- dependency-name: \"${name}\""$'\n'"  dependency-version: ${to}"$'\n'"  dependency-type: indirect"$'\n'
+    if [ -n "$type" ]; then yaml+="  update-type: version-update:semver-${type}"$'\n'; fi
+    yaml+="  dependency-group: all"$'\n'
+  done
+  printf 'chore(deps): bump the all group\n\nBumps the all group with %s updates:\n\n%s---\nupdated-dependencies:\n%s...\n\nSigned-off-by: x' "$#" "$lines" "$yaml"
+}
+
+@test "update: patch and minor app updates are eligible, direct or indirect" {
+  local type
+  for type in direct:production direct:development indirect; do
+    _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 1.2.4 foo "$type")"
+    [ "$status" -eq 0 ] || { echo "patch $type: $output"; return 1; }
+    _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 1.3.0 foo "$type")"
+    [ "$status" -eq 0 ] || { echo "minor $type: $output"; return 1; }
+    _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 1.3.0 foo "$type" minor)"
+    [ "$status" -eq 0 ] || { echo "typed minor $type: $output"; return 1; }
+  done
+}
+
+@test "update: a major app update needs a person, direct or indirect" {
+  local type
+  for type in direct:production direct:development indirect; do
+    _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 2.0.0 foo "$type")"
+    [ "$status" -eq 1 ] || { echo "$type: $output"; return 1; }
+    [[ "$output" == *"major update of foo"* ]]
+    _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 2.0.0 foo "$type" major)"
+    [ "$status" -eq 1 ] || { echo "typed $type: $output"; return 1; }
+  done
+}
+
+@test "update: every ecosystem except GitHub Actions holds a major" {
+  local eco
+  for eco in npm_and_yarn pip go_modules cargo docker terraform bundler some_new_one; do
+    _update_gate "dependabot/${eco}/foo-2.0.0" "$(tt_dep_message 1.2.3 2.0.0 foo indirect)"
+    [ "$status" -eq 1 ] || { echo "$eco: $output"; return 1; }
+  done
+}
+
+@test "update: GitHub Actions updates of any size are eligible" {
+  _update_gate "$ACTIONS_REF" "$(tt_dep_message 7 8 actions/checkout direct:production major)"
+  [ "$status" -eq 0 ]
+  _update_gate "$ACTIONS_REF" "$(tt_dep_message 7.0.0 7.0.1 actions/checkout direct:production patch)"
+  [ "$status" -eq 0 ]
+  _update_gate "$ACTIONS_REF" "$(_group_message "a/b 1.0.0 2.0.0 major" "c/d 1.0.0 1.0.1 patch")"
+  [ "$status" -eq 0 ]
+  # A custom branch separator.
+  _update_gate "dependabot-github_actions-actions-checkout-8" "$(tt_dep_message 7 8 actions/checkout)"
+  [ "$status" -eq 0 ]
+}
+
+@test "update: the ecosystem comes from the branch's own segment, not from a package name" {
+  _update_gate "dependabot/npm_and_yarn/github_actions/x-2.0.0" "$(tt_dep_message 1.0.0 2.0.0 github_actions/x)"
+  [ "$status" -eq 1 ]
+  _update_gate "dependabot/github_actions_tools/x-2.0.0" "$(tt_dep_message 1.0.0 2.0.0 x)"
+  [ "$status" -eq 1 ]
+  _update_gate "" "$(tt_dep_message 1.0.0 2.0.0 x)"
+  [ "$status" -eq 1 ]
+}
+
+@test "update: one major in a group makes the whole PR ineligible" {
+  _update_gate "$NPM_REF" "$(_group_message "a 1.0.0 1.0.1" "@b/c 1.9.0 2.0.0" "d 3.1.0 3.2.0")"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"@b/c"* ]]
+  _update_gate "$NPM_REF" "$(_group_message "a 1.0.0 1.0.1 patch" "b 1.9.0 2.0.0 major")"
+  [ "$status" -eq 1 ]
+  # The versions decide even when the metadata calls it minor.
+  _update_gate "$NPM_REF" "$(_group_message "a 1.0.0 1.0.1 patch" "b 1.9.0 2.0.0 minor")"
+  [ "$status" -eq 1 ]
+}
+
+@test "update: a group of patches and minors is eligible" {
+  _update_gate "$NPM_REF" "$(_group_message "a 1.0.0 1.0.1" "@b/c 1.9.0 1.10.0" "d 3.1.0 3.2.0 minor")"
+  [ "$status" -eq 0 ]
+}
+
+@test "update: one dependency of unknown size makes the whole group ineligible" {
+  _update_gate "$NPM_REF" "$(_group_message "a 1.0.0 1.0.1 patch" "b - 2.0.0")"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot tell"*"b"* ]]
+  # The same package twice, with only one old version given.
+  _update_gate "$NPM_REF" "$(_group_message "b 1.0.0 1.0.1" "b - 1.0.1")"
+  [ "$status" -eq 1 ]
+}
+
+@test "update: versions that do not compare are ineligible" {
+  local pair
+  for pair in "1.2.3 1.2.3" "9c346e4 d75cdd7" "\`1234567\` \`1234568\`" "latest 2.0.0" "1.2.3 main"; do
+    _update_gate "$NPM_REF" "$(tt_dep_message "${pair% *}" "${pair#* }")"
+    [ "$status" -eq 1 ] || { echo "$pair: $output"; return 1; }
+  done
+  # Forms Dependabot does use and that do compare.
+  for pair in "1.24-alpine 1.27-alpine" "v1.2.3 v1.3.0" "2026.6.17 2026.10.19" "0.23 0.23.1" "9.1 9.10"; do
+    _update_gate "$NPM_REF" "$(tt_dep_message "${pair% *}" "${pair#* }")"
+    [ "$status" -eq 0 ] || { echo "$pair: $output"; return 1; }
+  done
+}
+
+@test "update: a version that disagrees with the metadata is ineligible" {
+  _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 1.2.4 | sed 's/dependency-version: 1.2.4/dependency-version: 2.0.0/')"
+  [ "$status" -eq 1 ]
+}
+
+@test "update: an update type it does not know is ineligible" {
+  _update_gate "$NPM_REF" "$(tt_dep_message 1.2.3 1.2.4 foo indirect enormous)"
+  [ "$status" -eq 1 ]
+}
+
+@test "update: missing or unparseable metadata is ineligible, GitHub Actions too" {
+  local ref msg
+  for ref in "$NPM_REF" "$ACTIONS_REF"; do
+    for msg in "" "Bumps foo from 1.0.0 to 1.0.1." \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nupdated-dependencies:\n...' \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nupdated-dependencies:\n- dependency-name: foo\n' \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nupdated-dependencies:\n- dependency-name:\n...' \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nupdated-dependencies:\n  dependency-name: foo\n...' \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nupdated-dependencies: [{{\n...' \
+      $'Bumps foo from 1.0.0 to 1.0.1.\n\n---\nsomething-else:\n- dependency-name: foo\n...'; do
+      _update_gate "$ref" "$msg"
+      [ "$status" -eq 1 ] || { echo "$ref accepted: $msg"; return 1; }
+    done
+  done
+}
+
+@test "update: malformed or empty commit input is ineligible" {
+  local input
+  for input in "" "not json" "{}" "[]" "[null]" '[{"author":{"login":"dependabot[bot]"}}]'; do
+    run dependabot_update_gate "$ACTIONS_REF" "$input"
+    [ "$status" -eq 1 ] || { echo "accepted: $input"; return 1; }
+    [ -n "$output" ]
+  done
+}
+
+@test "update: every Dependabot commit must be eligible; branch updates are not judged" {
+  local patch major merge
+  patch=$(tt_commit "$DEP_SHA" 'dependabot[bot]' web-flow true 1)
+  major=$(tt_commit "$HEAD_SHA" 'dependabot[bot]' web-flow true 1 "$(tt_dep_message 1.0.0 2.0.0)")
+  merge=$(tt_commit "$HEAD_SHA" "$APP_LOGIN_FIXTURE" web-flow true 2 "Merge branch 'main' into x")
+  run dependabot_update_gate "$NPM_REF" "[[${patch}],[${merge}]]"
+  [ "$status" -eq 0 ]
+  run dependabot_update_gate "$NPM_REF" "[[${patch}],[${major}]]"
+  [ "$status" -eq 1 ]
+  run dependabot_update_gate "$NPM_REF" "[${merge}]"
+  [ "$status" -eq 1 ]
+}
+
+# ── dependabot_hold_gate (a person's hold) ──────────────────────────────────
+
+_hold_state() { tt_pr_state "$(_ok_nodes)" | jq -c "$1"; }
+
+@test "hold: no requested changes and no hold label passes" {
+  run dependabot_hold_gate "$(_hold_state .)"
+  [ "$status" -eq 0 ]
+  run dependabot_hold_gate "$(_hold_state '.reviewDecision = null | .labels.nodes = []')"
+  [ "$status" -eq 0 ]
+  run dependabot_hold_gate "$(_hold_state '.latestOpinionatedReviews.nodes = [{state:"APPROVED",author:{login:"alice"}},{state:"DISMISSED",author:{login:"bob"}}]')"
+  [ "$status" -eq 0 ]
+}
+
+@test "hold: requested changes block, by decision or by any one review" {
+  run dependabot_hold_gate "$(_hold_state '.reviewDecision = "CHANGES_REQUESTED"')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"changes requested"* ]]
+  run dependabot_hold_gate "$(_hold_state '.reviewDecision = "APPROVED" | .latestOpinionatedReviews.nodes = [{state:"APPROVED",author:{login:"alice"}},{state:"CHANGES_REQUESTED",author:{login:"bob"}}]')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bob"* ]]
+  # A deleted account's review still counts.
+  run dependabot_hold_gate "$(_hold_state '.latestOpinionatedReviews.nodes = [{state:"CHANGES_REQUESTED",author:null}]')"
+  [ "$status" -eq 1 ]
+}
+
+@test "hold: the label matches case-insensitively" {
+  run dependabot_hold_gate "$(_hold_state '.labels.nodes += [{name:"Needs-Human-Review"}]')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs-human-review"* ]]
+}
+
+@test "hold: the needs-human-review label blocks" {
+  run dependabot_hold_gate "$(_hold_state '.labels.nodes += [{name:"needs-human-review"}]')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs-human-review"* ]]
+}
+
+@test "hold: reviews or labels that were not fully read block" {
+  local edit
+  for edit in 'del(.reviewDecision)' 'del(.latestOpinionatedReviews)' 'del(.labels)' \
+    '.latestOpinionatedReviews = null' '.labels.nodes = null' \
+    '.latestOpinionatedReviews.pageInfo.hasNextPage = true' '.labels.pageInfo.hasNextPage = true' \
+    'del(.labels.pageInfo)' '.labels.nodes = [null]'; do
+    run dependabot_hold_gate "$(_hold_state "$edit")"
+    [ "$status" -eq 1 ] || { echo "passed: $edit"; return 1; }
+    [ -n "$output" ]
+  done
+  run dependabot_hold_gate ""
+  [ "$status" -eq 1 ]
+  run dependabot_hold_gate "not json"
+  [ "$status" -eq 1 ]
+}

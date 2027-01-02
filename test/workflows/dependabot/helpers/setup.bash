@@ -179,6 +179,9 @@ tt_pr_state() {
     {id:"PR_node5", isMergeQueueEnabled:false, mergeQueueEntry:null,
      headRefOid:$head, baseRefName:"main", mergeable:$m,
      autoMergeRequest:(if $am == "true" then {enabledAt:"2026-01-01T00:00:00Z"} else null end),
+     reviewDecision:"REVIEW_REQUIRED",
+     latestOpinionatedReviews:{pageInfo:{hasNextPage:false}, nodes:[]},
+     labels:{pageInfo:{hasNextPage:false}, nodes:[{name:"dependencies"}]},
      commits:{nodes:[{commit:{oid:$oid,statusCheckRollup:{contexts:{
        pageInfo:{hasNextPage:($next == "true")}, nodes:$nodes}}}}]}}'
 }
@@ -190,20 +193,33 @@ tt_with_queue() {
     mergeQueueEntry:(if $q == "true" then {state:"QUEUED"} else null end)}' <<<"$1"
 }
 
-# tt_commit SHA AUTHOR COMMITTER [VERIFIED true|false] [PARENTS]
+# tt_dep_message FROM TO [NAME] [TYPE] [UPDATE_TYPE] — the commit message
+#   Dependabot writes for a single-dependency update. Security updates carry no
+#   update-type, so it is left out unless given.
+tt_dep_message() {
+  printf 'chore(deps): bump %s from %s to %s\n\nBumps [%s](https://github.com/o/r) from %s to %s.\n- [Commits](https://github.com/o/r/compare/a...b)\n\n---\nupdated-dependencies:\n- dependency-name: %s\n  dependency-version: %s\n  dependency-type: %s\n%s...\n\nSigned-off-by: dependabot[bot]' \
+    "${3:-foo}" "$1" "$2" "${3:-foo}" "$1" "$2" "${3:-foo}" "$2" "${4:-direct:production}" \
+    "${5:+  update-type: version-update:semver-$5
+}"
+}
+
+# tt_commit SHA AUTHOR COMMITTER [VERIFIED true|false] [PARENTS] [MESSAGE]
+#   MESSAGE defaults to a patch update of one npm package.
 tt_commit() {
-  jq -cn --arg sha "$1" --arg a "$2" --arg c "$3" --arg v "${4:-true}" --argjson p "${5:-1}" '
+  jq -cn --arg sha "$1" --arg a "$2" --arg c "$3" --arg v "${4:-true}" --argjson p "${5:-1}" \
+    --arg m "${6-$(tt_dep_message 1.2.3 1.2.4)}" '
     {sha:$sha,
      author:(if $a == "" then null else {login:$a} end),
      committer:(if $c == "" then null else {login:$c} end),
      parents:[range(0;$p) | {sha:"p\(.)"}],
-     commit:{verification:{verified:($v == "true"), reason:(if $v == "true" then "valid" else "unsigned" end)}}}'
+     commit:{message:$m, verification:{verified:($v == "true"), reason:(if $v == "true" then "valid" else "unsigned" end)}}}'
 }
 
-# tt_pr_rest [HEAD] [COMMIT_COUNT] [AUTO_MERGE true|false] — REST pull request object.
+# tt_pr_rest [HEAD] [COMMIT_COUNT] [AUTO_MERGE true|false] [HEAD_REF] — REST pull request object.
 tt_pr_rest() {
   jq -cn --arg head "${1:-$HEAD_SHA}" --argjson n "${2:-1}" --arg am "${3:-false}" \
-    '{number:5,head:{sha:$head},base:{ref:"main"},commits:$n,
+    --arg ref "${4:-dependabot/npm_and_yarn/foo-1.2.4}" \
+    '{number:5,head:{sha:$head,ref:$ref},base:{ref:"main"},commits:$n,
       auto_merge:(if $am == "true" then {merge_method:"squash"} else null end)}'
 }
 
