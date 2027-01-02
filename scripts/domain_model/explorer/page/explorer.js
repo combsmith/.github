@@ -166,6 +166,7 @@ async function issue(name, who, data) {
   const formAtSend = structuredClone(state.form);
   const steps = [...state.steps.slice(0, state.at), step];
   const answer = await ask("play", { ...session(steps), focus: null });
+  if (!answer.playable) throw new Error(answer.problems.map((problem) => problem.message).join(". ") || "The rules do not allow this start.");
   const turn = answer.turns[answer.turns.length - 1];
   if (turn.result === "incomplete") {
     state.wrong = turn.problems;
@@ -182,6 +183,7 @@ async function issue(name, who, data) {
 }
 
 async function goTo(at) {
+  at = Math.max(0, Math.min(at, state.steps.length));
   Object.assign(state, { at, chosen: null, wrong: [], save: null });
   await play();
   say(at ? `After step ${at}` : "At the start");
@@ -241,7 +243,7 @@ function header() {
     parts.push(el("div", { class: "notice row" }, el("span", {}, el("strong", {}, "You are trying a change. "),
       `${plural(state.edits.length, "edit")} to the rules, only on this page. The model's files are as they were.`),
       state.tab !== "what" && button("Compare before and after", () => show("what"), { id: "to-compare" }),
-      button("Discard the change", () => attempt(async () => { state.edits = []; await refresh(); }), { id: "discard" })));
+      button("Discard the change", () => attempt(async () => { state.asking = false; state.edits = []; await refresh(); }), { id: "discard" })));
   }
   return parts;
 }
@@ -501,6 +503,11 @@ function historyPart(now, turn) {
 function savePart(turn) {
   if (["broken", "incomplete"].includes(turn.result)) return null;
   const save = state.save;
+  // A preview was checked against one set of rule edits; it is dropped when they change.
+  if (save && save.draft && !save.done && save.checked && JSON.stringify(save.checked.edits) !== JSON.stringify(state.edits)) {
+    save.draft = null;
+    save.checked = null;
+  }
   if (!save) {
     return el("section", {}, button("Save this as a case", () => { state.save = { name: "", description: "", draft: null }; render(); document.getElementById("case-name").focus(); }, { id: "save" }));
   }
@@ -682,6 +689,7 @@ async function change(edit) {
   const inside = (one, other) => place(one) === place(other) || place(one).startsWith(place(other) + "/");
   const whole = (one) => !["operator", "literal"].includes(one.kind);
   const earlier = state.edits;
+  state.asking = false; // a confirmation belongs to the change it showed
   state.edits = [...earlier.filter((old) => place(old) !== place(edit) && !(whole(edit) && inside(old, edit)) && !(whole(old) && inside(edit, old))), edit];
   try {
     await refresh();
@@ -748,7 +756,7 @@ function editor(rule) {
     })),
     el("div", { class: "row" },
       rule.off && button("Switch this rule off", () => make(rule.path, "off", null), { id: "off", disabled: Boolean(whole && whole.kind === "off") }),
-      edits.length > 0 && button("Undo my change to this rule", () => attempt(async () => { state.edits = state.edits.filter((edit) => !edits.includes(edit)); await refresh(); }), { id: "undo" })),
+      edits.length > 0 && button("Undo my change to this rule", () => attempt(async () => { state.asking = false; state.edits = state.edits.filter((edit) => !edits.includes(edit)); await refresh(); }), { id: "undo" })),
     rule.yaml && !rule.permission && el("details", {}, el("summary", { id: "own-rule" }, "Write the rule yourself, as YAML"), el("div", { class: "stack" },
       el("label", { for: "yaml", class: "small" }, "For people who know the model language. The validator checks what you write."),
       el("textarea", { id: "yaml", spellcheck: "false", value: whole && whole.kind === "rule" ? whole.value : rule.yaml }),
@@ -812,8 +820,10 @@ function comparison() {
 
 function writeChange() {
   state.asking = false;
+  const edits = state.edits; // what the confirmation showed
+  render();
   attempt(async () => {
-    const saved = await ask("save_change", { edits: state.edits, version: state.version });
+    const saved = await ask("save_change", { edits, version: state.version });
     if (!saved.saved) throw new Error("The change was not saved, because the model would not hold together.");
     state.edits = [];
     state.compared = null;
