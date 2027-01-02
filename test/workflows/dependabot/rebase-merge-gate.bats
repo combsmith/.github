@@ -320,15 +320,20 @@ _edit_state() {
     jq -c ".data.repository.pullRequest |= (${edit})" "${FIX_DIR}/graphql_5.json" > "${FIX_DIR}/held.json"
     # The hold lands right after the second read of the commits, the one for
     # eligibility. The first is for provenance, so a hold check that ran between
-    # the two would miss it.
+    # the two would miss it. Count only matching REST API calls to /pulls/5/commits
+    # and inject the held state only after the second read.
     echo 0 > "${FIX_DIR}/commit_reads"
     [ -e "${TT_BIN}/gh-inner" ] || mv "${TT_BIN}/gh" "${TT_BIN}/gh-inner"
     cat > "${TT_BIN}/gh" <<WRAP
 #!/usr/bin/env bash
 "${TT_BIN}/gh-inner" "\$@"; rc=\$?
 case "\$*" in *"pulls/5/commits"*)
-  n=\$(( \$(cat "${FIX_DIR}/commit_reads") + 1 )); echo "\$n" > "${FIX_DIR}/commit_reads"
-  if [ "\$n" -eq 2 ]; then cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"; fi
+  read -r n < "${FIX_DIR}/commit_reads" 2>/dev/null || n=0
+  n=\$((n + 1))
+  echo "\$n" > "${FIX_DIR}/commit_reads"
+  if [ "\$n" -eq 2 ]; then
+    cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"
+  fi
   ;;
 esac
 exit \$rc
