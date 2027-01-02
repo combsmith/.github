@@ -326,16 +326,20 @@ _edit_state() {
     [ -e "${TT_BIN}/gh-inner" ] || mv "${TT_BIN}/gh" "${TT_BIN}/gh-inner"
     cat > "${TT_BIN}/gh" <<WRAP
 #!/usr/bin/env bash
-"${TT_BIN}/gh-inner" "\$@"; rc=\$?
-case "\$*" in *"pulls/5/commits"*)
-  read -r n < "${FIX_DIR}/commit_reads" 2>/dev/null || n=0
-  n=\$((n + 1))
-  echo "\$n" > "${FIX_DIR}/commit_reads"
-  if [ "\$n" -eq 2 ]; then
-    cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"
-  fi
-  ;;
+case "\$*" in
+  *"pulls/5/commits"*)
+    read -r n < "${FIX_DIR}/commit_reads" 2>/dev/null || n=0
+    n=\$((n + 1))
+    echo "\$n" > "${FIX_DIR}/commit_reads"
+    ;;
+  *"graphql"*)
+    read -r n < "${FIX_DIR}/commit_reads" 2>/dev/null || n=0
+    if [ "\$n" -eq 2 ]; then
+      cp "${FIX_DIR}/held.json" "${FIX_DIR}/graphql_5.json"
+    fi
+    ;;
 esac
+"${TT_BIN}/gh-inner" "\$@"; rc=\$?
 exit \$rc
 WRAP
     chmod +x "${TT_BIN}/gh"
