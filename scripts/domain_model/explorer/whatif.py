@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+from collections import Counter
 from typing import Dict, Iterator, List, Optional, Tuple
 
 from .. import strict_yaml, yaml_text
@@ -277,13 +278,26 @@ def _cases(before: Loaded, after: Loaded) -> dict:
         new = after.runner.gave[key]
         body = before.model.slices[key[0]][0]
         told = [_told(before.model, body, old), _told(after.model, body, new)]
-        if told[0] != told[1]:
+        fails = (key in before.runner.failed, key in after.runner.failed)
+        if told[0] != told[1] or old != new or fails[0] != fails[1]:
             slice_name, case = key
             part = "lines" if told[0]["lines"] != told[1]["lines"] else "state"
-            lines = [[line for line in side[part] if line not in other[part]] for side, other in ((told[0], told[1]), (told[1], told[0]))]
+            lines = [_apart(side[part], other[part]) for side, other in ((told[0], told[1]), (told[1], told[0]))]
             changes.append({"slice": slice_name, "case": case, "label": title(case), "about": title(slice_name), "before": dict(told[0], lines=lines[0]),
-                            "after": dict(told[1], lines=lines[1]), "fails": key in after.runner.failed})
+                            "after": dict(told[1], lines=lines[1]), "fails": fails[1]})
     return {"total": len(before.runner.gave), "changed": changes}
+
+
+def _apart(side: List[str], other: List[str]) -> List[str]:
+    """The lines of one side that the other lacks, each repeat counted. When only their order differs, the whole sequence."""
+    left = Counter(other)
+    lacking = []
+    for line in side:
+        if left[line] > 0:
+            left[line] -= 1
+        else:
+            lacking.append(line)
+    return lacking if lacking or side == other else list(side)
 
 
 def _told(model: Model, body: dict, gave: Tuple[str, object]) -> Dict[str, object]:

@@ -114,6 +114,7 @@ const same = (one, other) => one.aggregate === other.aggregate && one.id === oth
 async function readModel() {
   const told = await ask("model");
   Object.assign(state, { model: told.model, rules: told.rules, version: told.version, path: told.path, problems: told.problems });
+  if (state.save && state.save.draft && !state.save.done) state.save.draft = null; // a preview belongs to the model version it was checked on
   if (state.model) state.identified = state.model.identified; // until a play says which the changed rules ask for
   if (state.model && !state.who) state.who = firstWho();
   if (state.model) await play();
@@ -162,12 +163,14 @@ function unused(aggregate, name) {
 
 async function issue(name, who, data) {
   const step = { command: name, who, data };
+  const formAtSend = structuredClone(state.form);
   const steps = [...state.steps.slice(0, state.at), step];
   const answer = await ask("play", { ...session(steps), focus: null });
   const turn = answer.turns[answer.turns.length - 1];
   if (turn.result === "incomplete") {
     state.wrong = turn.problems;
-    state.form = data;
+    // Edits made while the command was pending stay; the submitted values are only put back when nothing was typed since.
+    if (JSON.stringify(state.form) === JSON.stringify(formAtSend)) state.form = data;
     say(turn.headline + ". " + turn.problems.map((problem) => `${problem.label}: ${problem.message}`).join(". "));
     return;
   }
@@ -510,10 +513,17 @@ function savePart(turn) {
   };
   const check = (event) => {
     event.preventDefault();
-    attempt(async () => { save.draft = await ask("draft_case", request()); say(save.draft.valid ? "The validator accepts this case" : "The validator does not accept this case"); });
+    attempt(async () => {
+      const sent = request();
+      const draft = await ask("draft_case", sent);
+      if (JSON.stringify(sent) !== JSON.stringify(request())) return; // what was checked is no longer what is asked for
+      save.draft = draft;
+      save.checked = sent;
+      say(save.draft.valid ? "The validator accepts this case" : "The validator does not accept this case");
+    });
   };
   const write = () => attempt(async () => {
-    const saved = await ask("save_case", request());
+    const saved = await ask("save_case", save.checked || request());
     save.draft = saved;
     if (!saved.saved) return;
     state.save = { ...save, done: `Saved in ${saved.file} as ${saved.name}.` };
@@ -751,10 +761,16 @@ function permission(rule, allowed, make) {
   const every = { roles: state.model.roles.map((role) => role.name), automation: true };
   const now = allowed.anyone ? every : { roles: allowed.roles || [], automation: Boolean(allowed.automation) };
   const set = (next) => make(rule.path, "permission", next);
+  // A click builds on the latest pending choice, not on what was drawn before an earlier click finished.
+  const latest = () => {
+    const pending = state.edits.find((edit) => place(edit) === rule.id && edit.kind === "permission");
+    const value = pending ? pending.value : allowed;
+    return value.anyone ? every : { roles: value.roles || [], automation: Boolean(value.automation) };
+  };
   return el("fieldset", { class: "tight" }, el("legend", { class: "unseen" }, "Who may do this"),
     state.model.roles.map((role) => box("may-" + role.name, role.label, now.roles.includes(role.name),
-      (on) => set({ ...now, roles: on ? [...now.roles, role.name] : now.roles.filter((name) => name !== role.name) }))),
-    box("may-automation", "An automation", now.automation, (on) => set({ ...now, automation: on })),
+      (on) => { const base = latest(); set({ ...base, roles: on ? [...base.roles.filter((name) => name !== role.name), role.name] : base.roles.filter((name) => name !== role.name) }); })),
+    box("may-automation", "An automation", now.automation, (on) => set({ ...latest(), automation: on })),
     box("may-anyone", "Anyone, also without a role", Boolean(allowed.anyone), (on) => set(on ? { anyone: true } : every)));
 }
 
@@ -810,6 +826,8 @@ function writeChange() {
 function begin() {
   token = location.hash.slice(1) || (history.state && history.state.token) || "";
   history.replaceState({ token }, "", "/");
+  // The skip link moves the focus and leaves the address, and with it the token, alone.
+  document.querySelector("a.skip").addEventListener("click", (event) => { event.preventDefault(); document.getElementById("main").focus(); });
   attempt(readModel);
 }
 begin();

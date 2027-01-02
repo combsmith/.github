@@ -47,20 +47,20 @@ STAGE, RETURNED, RENEWALS, LATE = {"ref": "state.stage"}, {"ref": "state.returne
 IS_OPEN = {"eq": [STAGE, {"enum": "LoanStage.on_loan"}]}
 
 
-@pytest.mark.parametrize("rule, labels", [
-    ({"bool": True}, []),
-    ({"not": IS_OPEN}, [STAGE]),
-    ({"and": [IS_OPEN, {"present": RETURNED}]}, [STAGE, RETURNED]),
-    ({"if": {"cond": IS_OPEN, "then": {"present": RETURNED}, "else": {"bool": False}}}, [STAGE, RETURNED]),
-    ({"all": {"in": RENEWALS, "as": "renewal", "that": {"bool": True}}}, [RENEWALS]),
-    ({"unwrap": {"of": RETURNED, "as": "day", "then": {"bool": True}, "else": {"bool": True}}}, [RETURNED]),
+@pytest.mark.parametrize("rule, labels, values", [
+    ({"bool": True}, [], []),
+    ({"not": IS_OPEN}, [STAGE], ["on loan"]),
+    ({"and": [IS_OPEN, {"present": RETURNED}]}, [STAGE, RETURNED], ["on loan", "not filled in"]),
+    ({"if": {"cond": IS_OPEN, "then": {"present": RETURNED}, "else": {"bool": False}}}, [STAGE, RETURNED], ["on loan", "not filled in"]),
+    ({"all": {"in": RENEWALS, "as": "renewal", "that": {"bool": True}}}, [RENEWALS], ["none"]),
+    ({"unwrap": {"of": RETURNED, "as": "day", "then": {"bool": True}, "else": {"bool": True}}}, [RETURNED], ["not filled in"]),
 ])
-def test_the_facts_are_the_values_an_answer_turned_on(model, facts, rule, labels):
+def test_the_facts_are_the_values_an_answer_turned_on(model, facts, rule, labels, values):
     scope = {"state": model.fields("aggregates", "Loan")}
     env = {"state": _loan(returned_on=None)}
     found = facts.of(rule, env, scope, "the loan's")
     assert [fact["label"].lower() for fact in found] == [facts.reader.value(part, scope, "the loan's").lower() for part in labels]
-    assert all(fact["value"] for fact in found)
+    assert [fact["value"] for fact in found] == values
 
 
 def test_a_fact_that_cannot_be_worked_out_says_so(model, facts):

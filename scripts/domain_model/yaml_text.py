@@ -104,12 +104,26 @@ def _end(text: str, node: Node) -> int:
     return len(text[:end].rstrip()) if isinstance(node, ScalarNode) and node.style in ("|", ">") else end
 
 
+def _kept_end(text: str, node: Node) -> int:
+    """Where the node's text ends, counting the blank lines that a keep-style block scalar (`|+`, `>+`) owns."""
+    if isinstance(node, (MappingNode, SequenceNode)) and not node.flow_style:
+        last = node.value[-1]
+        return _kept_end(text, last[1] if isinstance(last, tuple) else last)
+    if isinstance(node, ScalarNode) and node.style in ("|", ">") and re.match(r"[|>][0-9]*\+", text[node.start_mark.index:node.start_mark.index + 3]):
+        return node.end_mark.index
+    return _end(text, node)
+
+
 def replace(text: str, path, value) -> str:
     """The text with the value at the path replaced, written on one line."""
     key, node = _find(text, path)
     start, end = node.start_mark.index, _end(text, node)
     if key is not None and key.end_mark.line != node.start_mark.line:
-        return text[:key.end_mark.index] + ": " + flow(value) + text[end:]
+        between = text[key.end_mark.index:start]
+        comment = between[between.index("#"):].split("\n")[0].rstrip() if "#" in between else ""  # a note on the key's line stays
+        if "#" in text[end:].split("\n")[0]:  # the value's own line already has a note
+            comment = ""
+        return text[:key.end_mark.index] + ": " + flow(value) + ("  " + comment if comment else "") + text[end:]
     return text[:start] + flow(value) + text[end:]
 
 
@@ -133,7 +147,10 @@ def append(text: str, path, item) -> str:
     indent = " " * node.start_mark.column
     first, *rest = block(item)
     added = newline.join([indent + "- " + first] + [indent + "  " + line for line in rest]) + newline
-    after = text.find("\n", _end(text, node))
+    kept = _kept_end(text, node)
+    if kept > 0 and text[kept - 1] == "\n" and kept != _end(text, node):  # a keep scalar already ends at a line start
+        return text[:kept] + added + text[kept:]
+    after = text.find("\n", kept)
     if after < 0:
         return text + newline + added
     return text[:after + 1] + added + text[after + 1:]

@@ -97,7 +97,12 @@ class Player:
         problems = []
         for field, kind in self.model.fields("commands", name).items():
             given = typed(form.get(field), kind, self.model)
-            decoded = self.engine.decode_record({} if given is None else {field: given}, {field: kind}, _FORM, name)
+            try:
+                decoded = self.engine.decode_record({} if given is None else {field: given}, {field: kind}, _FORM, name)
+            except EvalError as broken:  # a rule of the type cannot be worked out for this value
+                self._taken()
+                problems.append({"field": field, "label": title(field), "message": capital(in_words(self.model, str(broken)))})
+                continue
             messages = self._taken()
             if decoded is None:
                 whole = kind.element[0] == "record" or kind.is_list

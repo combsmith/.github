@@ -1,6 +1,7 @@
 """Edits that change only the text they are about, and data written as strict YAML."""
 
 import pytest
+import yaml
 
 from domain_model import strict_yaml, yaml_text
 from domain_model.findings import Report
@@ -104,3 +105,12 @@ def test_appending_keeps_indent_and_line_ends():
 def test_appending_needs_a_list():
     with pytest.raises(yaml_text.NoSuchPath):
         yaml_text.append(TEXT, ("a",), ITEM)
+
+
+def test_replacing_a_value_keeps_the_note_on_its_key() -> None:
+    assert yaml_text.replace("a:\n  rule: # why\n    { bool: false }\n  z: 1\n", ["a", "rule"], {"bool": True}) == "a:\n  rule: { bool: true }  # why\n  z: 1\n"
+
+
+def test_adding_a_case_keeps_the_blank_lines_a_keep_scalar_owns() -> None:
+    text = "cases:\n  - name: x\n    description: |+\n      hello\n\n\n"
+    assert yaml.safe_load(yaml_text.append(text, ["cases"], {"name": "y"}))["cases"][0]["description"] == "hello\n\n\n"

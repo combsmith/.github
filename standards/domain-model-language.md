@@ -68,7 +68,8 @@ code. The explorer writes a file only when the person confirms a save, and keeps
 
 Limits:
 
-- A model with problems cannot be tried. The page lists the problems.
+- A model with problems found before its cases are run cannot be tried. The page lists the problems. A model whose
+  cases fail can still be tried, and the failing cases stay visible in the problems list.
 - The diagram is drawn up to 12 states. An aggregate with more than 12 states is shown as a list of its transitions.
 - Whether a command is permitted can depend on a field that is not filled in yet. The page then says "depends" and
   names the field; it does not guess.
