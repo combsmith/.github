@@ -246,6 +246,11 @@ SPLIT = {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "100.00"}]},
 add("transition/may-overlap", {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "200.00"}]}}, old=SPLIT, also=["transition/guard-loosened"])
 add("transition/may-overlap", {TRANSITIONS + ".+": {"from": "open", "to": "open", "event": "TicketClosed", "guard": {"gte": [PRICE, {"decimal": "90.00"}]}}},
     old=CHEAP, also=["transition/added"], name="added")
+# Every guard of an event is worked out, so one that may have no value stops an event that another transition took.
+BEFORE_THE_END = {"lt": [{"add_days": [ref("event.closed_on"), {"int": 1}]}, {"date": "9999-12-31"}]}
+NEW_GUARD = {"from": "open", "to": "open", "event": "TicketClosed", "guard": {"and": [{"gte": [PRICE, {"decimal": "100.00"}]}, BEFORE_THE_END]}}
+add("transition/may-overlap", {TRANSITIONS + ".+": NEW_GUARD}, old=CHEAP, also=["transition/added"], name="a-new-guard-without-a-value")
+add("transition/added", {TRANSITIONS + ".+": {**NEW_GUARD, "from": "held", "to": "shut"}}, old=HELD, name="a-guard-without-a-value-beside-none")
 add("transition/guard-loosened", {TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "100.00"}]}},
     old={**SPLIT, TRANSITIONS + ".1.guard": {"lt": [PRICE, {"decimal": "90.00"}]}}, name="still-apart")
 

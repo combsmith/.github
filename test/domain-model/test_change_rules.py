@@ -110,6 +110,14 @@ def test_every_rule_says_who_breaks_exactly_when_it_is_not_safe():
         assert bool(rule.who) == (rule.verdict in UNSAFE) and set(rule.who) <= set(AUDIENCES), name
 
 
+def test_a_view_whose_type_allows_less_is_not_called_safe():
+    """A stored event may hold a value that the narrower type refuses, and then the view cannot be rebuilt."""
+    own = edited({"values.ViewLabel": {"base": "text", "max_length": 100}, "read_models.TicketList.fields.label.type": "ViewLabel"})
+    found = changes(own, edited({"values.ViewLabel.max_length": 15}, own))
+    assert [(change.rule, change.unsafe) for change in found if change.rule not in INVALID] == [("read-model/type-narrowed", True)]
+    assert RULES["read-model/type-narrowed"].verdict == UNDECIDED
+
+
 @functools.lru_cache(maxsize=None)
 def found_in(fixture):
     return changes(fixture.old, fixture.new)
