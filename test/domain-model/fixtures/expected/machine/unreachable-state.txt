@@ -1,2 +1,2 @@
-rules/machine/unreachable-state/invalid.yaml:56:5: machine/unreachable-state: state 'parked' cannot be reached from 'open' (at /aggregates/Ticket/lifecycle)
+rules/machine/unreachable-state/invalid.yaml:57:5: machine/unreachable-state: state 'parked' cannot be reached from 'open' (at /aggregates/Ticket/lifecycle)
 invalid: problems found: 1

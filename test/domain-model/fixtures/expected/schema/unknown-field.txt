@@ -1,2 +1,2 @@
-rules/schema/unknown-field/invalid.yaml:55:9: schema/unknown-field: unknown field: notes (at /aggregates/Ticket/invariants/0/notes)
+rules/schema/unknown-field/invalid.yaml:56:9: schema/unknown-field: unknown field: notes (at /aggregates/Ticket/invariants/0/notes)
 invalid: problems found: 1

@@ -414,5 +414,5 @@ add("old-case/outcome-changed", {POLICY + ".when.eq.1.text": "close it", "slices
 add("old-case/not-comparable", {"externals.Mail.fields.reason": TEXT, "slices.file-mail-as-note.cases.0.when.reason": "asked"}, also=["external/required-field-added", "slice/changed"])
 
 # Rules that come from files, versions and folders rather than from one edit. test_change_files.py and test_change_rules.py show them.
-ELSEWHERE = {"context/added", "context/removed", "context/moved", "context/duplicated", "context/unclassified", "base/invalid", "head/invalid",
+ELSEWHERE = {"context/added", "context/removed", "context/empty-removed", "context/moved", "context/duplicated", "context/unclassified", "base/invalid", "head/invalid",
              "language/minor-changed", "language/major-changed"}

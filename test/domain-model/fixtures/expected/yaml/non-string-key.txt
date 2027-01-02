@@ -1,2 +1,2 @@
-rules/yaml/non-string-key/invalid.yaml:13:3: yaml/non-string-key: key '7' is not a string; quote it (at /enums)
+rules/yaml/non-string-key/invalid.yaml:14:3: yaml/non-string-key: key '7' is not a string; quote it (at /enums)
 invalid: problems found: 1

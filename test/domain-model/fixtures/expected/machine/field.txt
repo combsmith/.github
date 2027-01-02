@@ -1,5 +1,5 @@
-rules/machine/field/invalid.yaml:47:7: source/unsourced-field: no event sets state field 'phase' (at /aggregates/Ticket/state/phase)
-rules/machine/field/invalid.yaml:57:7: machine/field: lifecycle field 'label' must be a required state field of an enum type (at /aggregates/Ticket/lifecycle/field)
-rules/machine/field/invalid.yaml:78:5: event/creation-incomplete: a creating event sets every required state field; not set: phase (at /events/TicketOpened/changes)
-rules/machine/field/invalid.yaml:80:11: event/sets-lifecycle-field: 'label' is the lifecycle field; only a transition changes it (at /events/TicketOpened/changes/1/set)
+rules/machine/field/invalid.yaml:48:7: source/unsourced-field: no event sets state field 'phase' (at /aggregates/Ticket/state/phase)
+rules/machine/field/invalid.yaml:58:7: machine/field: lifecycle field 'label' must be a required state field of an enum type (at /aggregates/Ticket/lifecycle/field)
+rules/machine/field/invalid.yaml:79:5: event/creation-incomplete: a creating event sets every required state field; not set: phase (at /events/TicketOpened/changes)
+rules/machine/field/invalid.yaml:81:11: event/sets-lifecycle-field: 'label' is the lifecycle field; only a transition changes it (at /events/TicketOpened/changes/1/set)
 invalid: problems found: 4

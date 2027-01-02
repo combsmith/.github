@@ -1,4 +1,4 @@
-rules/aggregate/no-creating-event/invalid.yaml:43:3: aggregate/no-creating-event: no event creates 'Ticket'; mark one with creates: true (at /aggregates/Ticket)
-rules/aggregate/no-creating-event/invalid.yaml:70:3: machine/untriggered-event: 'TicketOpened' triggers no transition of Ticket, so no state allows it (at /events/TicketOpened)
-rules/aggregate/no-creating-event/invalid.yaml:78:11: event/changes-identity: 'ticket_id' is the identity; it is set once, at creation (at /events/TicketOpened/changes/0/set)
+rules/aggregate/no-creating-event/invalid.yaml:44:3: aggregate/no-creating-event: no event creates 'Ticket'; mark one with creates: true (at /aggregates/Ticket)
+rules/aggregate/no-creating-event/invalid.yaml:71:3: machine/untriggered-event: 'TicketOpened' triggers no transition of Ticket, so no state allows it (at /events/TicketOpened)
+rules/aggregate/no-creating-event/invalid.yaml:79:11: event/changes-identity: 'ticket_id' is the identity; it is set once, at creation (at /events/TicketOpened/changes/0/set)
 invalid: problems found: 3

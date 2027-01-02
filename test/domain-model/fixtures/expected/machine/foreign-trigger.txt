@@ -1,2 +1,2 @@
-rules/machine/foreign-trigger/invalid.yaml:65:35: machine/foreign-trigger: 'QueueCreated' is an event of Queue, not of Ticket (at /aggregates/Ticket/lifecycle/transitions/2/event)
+rules/machine/foreign-trigger/invalid.yaml:66:35: machine/foreign-trigger: 'QueueCreated' is an event of Queue, not of Ticket (at /aggregates/Ticket/lifecycle/transitions/2/event)
 invalid: problems found: 1

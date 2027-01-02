@@ -71,9 +71,15 @@ def compared(run):
         code, out, err = run("--base", "HEAD", "--format", "json", "models")
         assert err == ""
         payload = json.loads(out)
-        assert payload["blocking"] == (code == 1)
+        assert payload["fails"] == (code == 1)
         return code, [(c["rule"], c["side"], c["file"], c["message"]) for c in payload["changes"]]
     return call
+
+
+def at(version, text=BASE):
+    """The model at another version than the first."""
+    assert 'version: "1.0.0"' in text
+    return text.replace('version: "1.0.0"', 'version: "%s"' % version)
 
 
 def rules(found):
@@ -130,7 +136,7 @@ def test_a_renamed_context_is_a_removal_and_an_addition(compared):
 
 
 def test_a_split_context_loses_what_moved_out(compared):
-    other = 'language: "1.0"\ncontext: tickets-search\nroles:\n  reader: {}\n'
+    other = 'language: "1.0"\ncontext: tickets-search\nversion: "1.0.0"\nroles:\n  reader: {}\n'
     code, found = compared(MODEL, {"models/desk/context.yaml": BASE.replace(QUERY, ""), "models/search/context.yaml": other})
     assert (code, rules(found)) == (1, ["query/removed", "context/added"])
 
@@ -256,7 +262,7 @@ def test_usage_errors_give_no_verdict(run, repo):
         assert run(*args)[0] == 2
     assert run("--help")[0] == 0
     code, out, _ = run("--list-rules")
-    assert code == 0 and out == report.rule_table()
+    assert code == 0 and out == report.rule_table() + "\n" + report.version_rule_table()
 
 
 # The base of a GitHub event.
@@ -266,10 +272,10 @@ def test_a_pull_request_is_compared_with_the_base_branch_as_it_is_now(run, repo)
     write(MODEL)
     save()
     git("checkout", "-q", "-b", "feature")
-    write({"models/desk/context.yaml": BASE.replace(*CLOSED_LOOSER)})
+    write({"models/desk/context.yaml": at("1.1.0", BASE.replace(*CLOSED_LOOSER))})
     save()
     git("checkout", "-q", "main")
-    write({"models/other/context.yaml": 'language: "1.0"\ncontext: other\n'})
+    write({"models/other/context.yaml": 'language: "1.0"\ncontext: other\nversion: "1.0.0"\n'})
     tip = save()
     git("merge", "-q", "--no-ff", "-m", "merge", "feature")
     code, out, _ = run("--event", "pull_request", "--head", "HEAD", "--format", "json", "models")
@@ -313,19 +319,58 @@ def test_the_text_names_the_place_the_rule_who_breaks_and_the_alternative(run, r
     assert lines[1:4] == ["    what: A query is gone.", "    breaks: whoever reads the read model or runs the query",
                           "    instead: Add the new one beside the old one, move its users over, and remove the old one in a later, approved change."]
     assert lines[4].startswith("safe: models/desk/context.yaml:") and "invariant/loosened" in lines[4]
-    assert lines[-2] == "changes: 1 breaking, 0 undecided, 1 safe. A person must approve the 1 that are not safe"
-    assert re.fullmatch(r"what an approval would cover: sha256:[0-9a-f]{64}", lines[-1])
+    at_version = BASE.splitlines().index('version: "1.0.0"') + 1
+    assert lines[-4:] == [
+        "version/too-small: models/desk/context.yaml:%d:1: help-desk: needs a major bump, found none (1.0.0 -> 1.0.0). Use 2.0.0, or a change that needs less" % at_version,
+        "    because of: query/removed at /queries/ListTickets",
+        "changes: 1 breaking, 0 undecided, 1 safe. Models compared: 1. Versions that do not fit: 1",
+        "A major bump declares a break. It does not show that a person approved it: that happens in the review of the pull request."]
     assert run("--base", "HEAD", "models")[1] == out
 
 
 def test_a_safe_change_that_needs_something_says_so(run, repo):
     write(MODEL)
     save()
-    write({"models/desk/context.yaml": BASE.replace("      added_on: { type: date }\n      note: { type: Note }\n    changes:",
+    write({"models/desk/context.yaml": at("1.1.0", BASE).replace("      added_on: { type: date }\n      note: { type: Note }\n    changes:",
                                                     "      added_on: { type: date }\n      note: { type: Note }\n      via: { type: text, optional: true }\n    changes:")})
     code, out, _ = run("--base", "HEAD", "models")
     assert code == 0 and "    note: Raise the event's schema_version by one. It is not in the model.\n" in out
-    assert "approval" not in out
+    assert "version: models/desk/context.yaml:3:1: help-desk: needs a minor bump, found a minor one (1.0.0 -> 1.1.0)\n    because of: event/optional-field-added at " in out
+    assert "approved" not in out
+
+
+def test_a_sufficient_bump_passes_and_still_lists_what_breaks(run, repo):
+    write(MODEL)
+    save()
+    write({"models/desk/context.yaml": at("2.0.0", BASE.replace(QUERY, ""))})
+    code, out, _ = run("--base", "HEAD", "models", "--annotations")
+    assert code == 0 and out.startswith("breaking: models/desk/context.yaml:") and "query/removed" in out
+    assert "version: models/desk/context.yaml:3:1: help-desk: needs a major bump, found a major one (1.0.0 -> 2.0.0)" in out
+    assert "It does not show that a person approved it" in out
+    assert "::warning title=breaking query/removed::" in out and "::error" not in out
+
+
+def test_a_break_of_stored_events_is_said_plainly_however_large_the_bump(run, repo):
+    write(MODEL)
+    save()
+    write({"models/desk/context.yaml": at("2.0.0", BASE).replace("values: [low, high]", "values: [low, high, urgent]")})
+    code, out, _ = run("--base", "HEAD", "models")
+    assert code == 0
+    assert "    stored events: no version makes events already stored readable again. This breaks them, or may: event/type-widened at " in out
+    assert "the alternative given with each" in out
+
+
+def test_each_context_needs_a_bump_of_its_own(run, repo):
+    other = BASE.replace("context: help-desk", "context: front-desk")
+    write({"models/a/context.yaml": BASE, "models/b/context.yaml": other})
+    save()
+    write({"models/a/context.yaml": at("2.0.0", BASE.replace(QUERY, "")), "models/b/context.yaml": other.replace(QUERY, "")})
+    code, out, _ = run("--base", "HEAD", "models", "--annotations", "--format", "json")
+    payload = json.loads(out[:out.index("\n::")])
+    assert code == 1 and {one["context"]: one["problem"] for one in payload["versions"]} == {"help-desk": "", "front-desk": "version/too-small"}
+    assert payload["versions"][0]["causes"] == [{"rule": "query/removed", "file": "models/b/context.yaml", "line": payload["changes"][0]["line"], "path": "/queries/ListTickets"}]
+    levels = [line.split(" ")[0] for line in out.splitlines() if line.startswith("::")]
+    assert sorted(levels) == ["::error", "::error", "::warning"]  # the version and the break of one context, the break of the other
 
 
 def test_report_mode_says_the_same_and_does_not_block(run, repo):
@@ -344,24 +389,6 @@ def test_an_error_is_annotated_too(run, repo):
     assert code == 2 and out.startswith("::error title=domain models not compared::'nowhere' names no commit here")
 
 
-def subject(run):
-    return json.loads(run("--base", "HEAD", "--format", "json", "models")[1])["approval_subject"]
-
-
-def test_an_approval_covers_exactly_one_change(run, repo):
-    other = {"models/b/context.yaml": 'language: "1.0"\ncontext: other\n'}
-    write({**MODEL, **other})
-    save()
-    write({"models/desk/context.yaml": BASE.replace(QUERY, "")})
-    first = subject(run)
-    write({"models/b/context.yaml": 'language: "1.0"\ncontext: other\nroles:\n  reader: {}\n'})
-    assert subject(run) == first != ""
-    write({"models/desk/context.yaml": BASE.replace(QUERY, "") + "# more\n"})
-    assert subject(run) not in (first, "")
-    write({"models/desk/context.yaml": BROKEN})
-    assert subject(run) not in (first, "")
-
-
 HOSTILE = "::error::x\n##[add-mask]y%0A```\n</details>@someone \u202e \x1b[31m"
 
 
@@ -377,7 +404,7 @@ def test_a_summary_that_cannot_be_written_is_an_error(run, repo, monkeypatch):
 def test_model_text_cannot_issue_a_command_or_leave_the_summary(run, repo, monkeypatch):
     """Names, file names and values come from a pull request."""
     name = "models/a\n::error::b,c=d%0A`````.yaml"
-    write({"models/x.yaml": 'language: "1.0"\ncontext: x\n'})
+    write({"models/x.yaml": 'language: "1.0"\ncontext: x\nversion: "1.0.0"\n'})
     save()
     write({name: "context: %s\n" % json.dumps(HOSTILE)})
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", "summary.md")
@@ -389,7 +416,7 @@ def test_model_text_cannot_issue_a_command_or_leave_the_summary(run, repo, monke
     text = (repo / "summary.md").read_text(encoding="utf-8")
     fence = re.search(r"^(`+)text$", text, flags=re.M).group(1)
     assert len(fence) == 6 and text.count(fence) == 2 and text.endswith(fence + "\n")
-    assert "This check blocks while a change is not safe. It cannot record an approval yet" in text
+    assert "This check fails while a version does not fit the change." in text
     assert report.clean(HOSTILE) == ": :error: :x\\n## [add-mask]y%0A```\\n</details>@someone \\u202e \\x1b[31m"
     assert "::" not in report.clean(":::::")
 
@@ -438,7 +465,7 @@ def test_the_output_does_not_depend_on_the_hash_seed(repo):
 
 
 def test_a_path_may_hold_several_lines(run, repo):
-    write({**MODEL, "more/context.yaml": 'language: "1.0"\ncontext: other\n'})
+    write({**MODEL, "more/context.yaml": 'language: "1.0"\ncontext: other\nversion: "1.0.0"\n'})
     save()
     assert "Models compared: 2" in run("--base", "HEAD", "models\nmore\n\n")[1]
 

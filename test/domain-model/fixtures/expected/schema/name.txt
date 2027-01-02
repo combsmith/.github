@@ -1,2 +1,2 @@
-rules/schema/name/invalid.yaml:152:3: schema/name: 'ticket_list' is not a valid name here; it must match ^[A-Z][A-Za-z0-9]*$(?!\n) (at /read_models/ticket_list)
+rules/schema/name/invalid.yaml:153:3: schema/name: 'ticket_list' is not a valid name here; it must match ^[A-Z][A-Za-z0-9]*$(?!\n) (at /read_models/ticket_list)
 invalid: problems found: 1

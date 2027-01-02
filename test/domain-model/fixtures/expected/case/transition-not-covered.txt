@@ -1,2 +1,2 @@
-rules/case/transition-not-covered/invalid.yaml:66:11: case/transition-not-covered: no state change case fires this transition of Ticket (from 'open' to 'shut' on TicketClosed, with its guard true); the command in 'when' must cause it, and a 'given' history does not count (at /aggregates/Ticket/lifecycle/transitions/2)
+rules/case/transition-not-covered/invalid.yaml:67:11: case/transition-not-covered: no state change case fires this transition of Ticket (from 'open' to 'shut' on TicketClosed, with its guard true); the command in 'when' must cause it, and a 'given' history does not count (at /aggregates/Ticket/lifecycle/transitions/2)
 invalid: problems found: 1

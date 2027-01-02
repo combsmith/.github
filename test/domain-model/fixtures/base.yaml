@@ -1,5 +1,6 @@
 language: "1.0"
 context: help-desk
+version: "1.0.0"
 description: A small model used by the validator's tests.
 
 roles:

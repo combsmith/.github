@@ -42,7 +42,7 @@ step() { yq -r "$JOB.steps[] | select(.name == \"$1\") | $2" "$REUSABLE"; }
   [ "$status" -eq 1 ]
 }
 
-@test "reusable: offers no approval that an agent could give" {
+@test "reusable: takes nothing an agent could write for an approval" {
   # No environment, and nothing read from labels, comments, reviews, authors or pull request text.
   [ "$(yq -r "$JOB | has(\"environment\")" "$REUSABLE")" = "false" ]
   run grep -nE '^[^#]*github\.(actor|triggering_actor|event\.(pull_request|label|comment|review|sender))' "$REUSABLE"

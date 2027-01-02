@@ -1,3 +1,3 @@
-rules/case/unknown-rejection/invalid.yaml:222:5: slice/rejection-not-covered: no case shows the rejection 'NoteIsEmpty' (at /slices/add-note/cases)
-rules/case/unknown-rejection/invalid.yaml:240:11: case/unknown-rejection: AddNote cannot be rejected with 'TicketGone' (at /slices/add-note/cases/1/then/rejected)
+rules/case/unknown-rejection/invalid.yaml:223:5: slice/rejection-not-covered: no case shows the rejection 'NoteIsEmpty' (at /slices/add-note/cases)
+rules/case/unknown-rejection/invalid.yaml:241:11: case/unknown-rejection: AddNote cannot be rejected with 'TicketGone' (at /slices/add-note/cases/1/then/rejected)
 invalid: problems found: 2

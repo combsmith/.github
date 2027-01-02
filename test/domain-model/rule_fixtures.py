@@ -104,7 +104,7 @@ read_models:
 ]
 def GUARDED(g1, g2):
     return (TRANS, "        - from: open\n          to: shut\n          event: TicketClosed\n          guard: %s\n        - from: open\n          to: shut\n          event: TicketClosed\n          guard: %s\n" % (g1, g2))
-TINY = 'language: "1.0"\ncontext: %s\n'
+TINY = 'language: "1.0"\ncontext: %s\nversion: "1.0.0"\n'
 TL_START, TL_END = "  ticket-list:\n", "  close-ticket-on-request:\n"
 TL_BLOCK = BASE[BASE.index(TL_START):BASE.index(TL_END)]
 NO_TL = cut(BASE, TL_START, TL_END)

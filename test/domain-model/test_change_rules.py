@@ -10,7 +10,7 @@ import change_fixtures
 from change_fixtures import BASE, FIXTURES, edited
 from conftest import REPO, SCHEMA
 from domain_model_changes import looser, report
-from domain_model_changes.rules import AUDIENCES, BLOCKING, BREAKING, CONSTRUCTS, RULES, SAFE, UNDECIDED
+from domain_model_changes.rules import AUDIENCES, BREAKING, CONSTRUCTS, RULES, SAFE, UNDECIDED, UNSAFE, VERSION_RULES
 from domain_model_changes.compare import compare
 from domain_model_changes.sides import units
 
@@ -99,7 +99,7 @@ def test_every_operator_of_the_schema_can_be_compared():
 
 
 def test_every_rule_a_construct_names_exists_and_every_rule_has_a_fixture():
-    assert {rule for rules in CONSTRUCTS.values() for rule in rules} <= set(RULES)
+    assert {rule for rules in CONSTRUCTS.values() for rule in rules} <= set(RULES) | set(VERSION_RULES)
     assert {fixture.rule for fixture in FIXTURES} == set(RULES) - change_fixtures.ELSEWHERE
     assert len({fixture.id for fixture in FIXTURES}) == len(FIXTURES)
 
@@ -107,7 +107,7 @@ def test_every_rule_a_construct_names_exists_and_every_rule_has_a_fixture():
 def test_every_rule_says_who_breaks_exactly_when_it_is_not_safe():
     for name, rule in RULES.items():
         assert rule.verdict in (SAFE, BREAKING, UNDECIDED) and rule.meaning.endswith("."), name
-        assert bool(rule.who) == (rule.verdict in BLOCKING) and set(rule.who) <= set(AUDIENCES), name
+        assert bool(rule.who) == (rule.verdict in UNSAFE) and set(rule.who) <= set(AUDIENCES), name
 
 
 @functools.lru_cache(maxsize=None)
@@ -156,14 +156,14 @@ def test_every_construct_is_changed_by_a_fixture_that_gives_one_of_its_verdicts(
         rules = {change.rule for change in found_in(fixture)}
         shown |= {construct for construct in differing(fixture.old, fixture.new) if rules & set(CONSTRUCTS.get(construct, ()))}
     cases = {construct for construct in CONSTRUCTS if construct.startswith("slices.")}
-    assert set(CONSTRUCTS) - cases - shown == {"language", "context"}  # shown below and in test_change_files.py
+    assert set(CONSTRUCTS) - cases - shown == {"language", "context", "version"}  # shown below, in test_change_files.py and in test_change_versions.py
 
 
 def test_a_change_to_cases_alone_is_safe():
     assert {CONSTRUCTS[construct] for construct in CONSTRUCTS if construct.startswith("slices.")} == {("slice/changed",)}
     for name in BASE["slices"]:
         found = changes(BASE, edited({"slices.%s.cases.0.name" % name: "another-name", "slices.%s.cases.0.description" % name: "Why."}))
-        assert [(change.rule, change.blocks, change.message) for change in found] == [("slice/changed", False, "slice '%s' changed" % name)]
+        assert [(change.rule, change.unsafe, change.message) for change in found] == [("slice/changed", False, "slice '%s' changed" % name)]
 
 
 def test_the_reference_holds_the_table_the_tool_prints():
@@ -176,7 +176,7 @@ def test_a_difference_no_rule_claims_is_never_passed_over(monkeypatch):
 
     monkeypatch.setattr(Comparison, "_queries", lambda self: None)
     found = changes(BASE, edited({"queries.ListTickets.where": {"ref": "row.is_closed"}}))
-    assert [change.rule for change in found] == ["context/unclassified"] and found[0].blocks
+    assert [change.rule for change in found] == ["context/unclassified"] and found[0].unsafe
     found = changes(BASE, edited({"queries.ListTickets.where": {"ref": "row.is_closed"}, "description": "Another text."}))
     assert [change.rule for change in found] == ["context/unclassified", "description/changed"]
 
@@ -200,7 +200,7 @@ def test_everything_is_reported_in_one_order_and_what_blocks_comes_first():
     new = edited({"commands.CloseTicket.issued_by": {"anyone": True}, "queries.ListTickets": change_fixtures.GONE, "roles.caller.description": "Calls."})
     found = changes(BASE, new)
     assert found == changes(BASE, new)
-    assert [change.blocks for change in found] == sorted((change.blocks for change in found), reverse=True)
+    assert [change.unsafe for change in found] == sorted((change.unsafe for change in found), reverse=True)
     assert {"query/removed", "command/issuer-added", "description/changed"} <= {change.rule for change in found}
 
 

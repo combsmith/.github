@@ -1,2 +1,2 @@
-rules/yaml/anchor/invalid.yaml:12:13: yaml/anchor: anchor '&phases' is not allowed (at /enums/Phase/values)
+rules/yaml/anchor/invalid.yaml:13:13: yaml/anchor: anchor '&phases' is not allowed (at /enums/Phase/values)
 invalid: problems found: 1
