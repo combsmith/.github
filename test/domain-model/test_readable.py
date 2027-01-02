@@ -82,6 +82,8 @@ def test_a_condition_reads_as_a_sentence(reader, rule, expected):
      "1 plus (2 if the given “sure” is yes, otherwise 3)"),
     ({"sub": [{"if": {"cond": {"ref": "command.sure"}, "then": {"int": 2}, "else": {"int": 3}}}, {"int": 1}]},
      "(2 if the given “sure” is yes, otherwise 3) minus 1"),
+    ({"add": [{"unwrap": {"of": {"ref": "command.extra"}, "as": "it", "then": {"length": {"ref": "it"}}, "else": {"int": 0}}}, {"int": 1}]},
+     "(when the given “extra” is filled in (called “it” here): the number of characters in “it”; when it is not: 0) plus 1"),
     ({"mul": [{"to_decimal": {"add": [DAYS, {"int": 1}]}}, {"decimal": "0.25"}]}, "(the given “days” plus 1) times 0.25"),
     ({"add_days": [ON, DAYS]}, "the given “on” plus the given “days” in days"),
     ({"add_days": [ON, {"int": 7}]}, "the given “on” plus 7 days"),

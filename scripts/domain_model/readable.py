@@ -205,7 +205,7 @@ class Reader:
         name, arg = operator(rule)
         while name == "to_decimal":
             name, arg = operator(arg)
-        return "(%s)" % text if name in ("if", "match") else text
+        return "(%s)" % text if name in ("if", "match", "unwrap") else text
 
     def _value_add(self, arg, scope, owner):
         return " plus ".join(self._summand(item, scope, owner) for item in arg)
