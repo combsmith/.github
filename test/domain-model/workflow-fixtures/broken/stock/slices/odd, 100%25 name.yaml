@@ -1,0 +1,7 @@
+# Broken on purpose: see context.yaml. The file name needs escaping too.
+language: "1.0"
+context: stock
+slice: count-stock
+type: state-change
+command: CountStock
+cases: []

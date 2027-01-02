@@ -1,0 +1,109 @@
+# Reusable domain model check (#1877): validates the models a repository keeps in
+# the domain model language. Standard: standards/domain-model-language.md →
+# "In CI". Other repos call it through the stub standards/workflows/domain-model.yml.
+#
+# Report only, until the pilot passes: problems in a model are annotated at file
+# and line and listed in the job summary, and the job passes. `blocking: true`
+# makes them fail it. A run that gives no verdict (a crash, a missing dependency,
+# a path or file that cannot be read) fails in both modes.
+#
+# Everything here comes from one version. Callers pin the `standards/v1-stable`
+# channel, and the check, its requirements and the schema are checked out from
+# combsmith/.github at this reusable's own commit (`job.workflow_sha`).
+#
+# The caller's files are untrusted data. The caller and the tools are checked out
+# side by side, and the check runs from inside the caller, so the validator's
+# confinement to the working directory is confinement to the caller's checkout.
+# Python runs with -I, so no module in the caller is ever imported. File names and
+# model text are escaped in scripts/domain_model_ci/github_output.py. Needs no secrets.
+#
+# The decision is in scripts/domain_model_ci/check.py, tested in
+# test/domain-model/test_ci.py. Not a required check anywhere.
+
+name: Domain Model Check (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      path:
+        description: >-
+          Folder that holds the models, one folder for each context. It must exist.
+          Empty means _bmad-output/planning-artifacts/event-model, which may be absent.
+        type: string
+        required: false
+        default: ''
+      blocking:
+        description: "Fail the job when a model is invalid. Leave it off until the pilot has passed."
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      result:
+        description: "none (no models), clean, findings or error"
+        value: ${{ jobs.domain-model.outputs.result }}
+      findings:
+        description: "How many problems were found"
+        value: ${{ jobs.domain-model.outputs.findings }}
+
+permissions: {}
+
+jobs:
+  domain-model:
+    name: domain-model
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+      findings: ${{ steps.check.outputs.findings }}
+    steps:
+      - name: Refuse an unresolved reusable commit
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        # An empty ref would check out the default branch, so a caller would quietly
+        # run main's copy instead of the version it pinned.
+        run: |
+          if ! printf '%s' "${WORKFLOW_SHA}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::job.workflow_sha did not resolve to a commit; refusing to run another copy of the check"
+            exit 1
+          fi
+          echo "domain-model: running the check at combsmith/.github@${WORKFLOW_SHA}"
+
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: caller
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out the check at this reusable's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: combsmith/.github
+          # `job.workflow_sha`, not `github.job_workflow_sha`, which is empty at step level (#839).
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          # Cone mode: these folders plus the files directly under scripts/.
+          sparse-checkout: |
+            scripts/domain_model
+            scripts/domain_model_ci
+            standards/domain-model
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install the validator's requirements
+        working-directory: tooling
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/python" -m pip install --quiet --retries 3 --timeout 30 --require-hashes --only-binary :all: -r scripts/domain-model-requirements.txt
+
+      - name: Check the domain models
+        id: check
+        working-directory: caller
+        env:
+          MODEL_PATH: ${{ inputs.path }}
+          BLOCKING: ${{ inputs.blocking }}
+        run: |
+          "${RUNNER_TEMP}/venv/bin/python" -I "${GITHUB_WORKSPACE}/tooling/scripts/check-domain-models.py" \
+            "--path=${MODEL_PATH}" "--blocking=${BLOCKING}"

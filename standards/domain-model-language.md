@@ -46,6 +46,24 @@ The validator never repairs a file and never skips one. Problems are sorted by f
 order: strict YAML, then structure, then names and types, then rules, then cases. A layer runs only when the one before
 it found nothing, so fix what is reported and run it again.
 
+## In CI
+
+Copy [`standards/workflows/domain-model.yml`](workflows/domain-model.yml) to `.github/workflows/`. It calls
+[`domain-model-reusable.yml`](../.github/workflows/domain-model-reusable.yml) at the `standards/v1-stable` channel; the
+workflow, the validator, its requirements and the schema all come from that one release.
+
+- **Where it looks.** `_bmad-output/planning-artifacts/event-model/`, one folder for each context. A repo without that
+  folder, or with no YAML in it, passes with "no models found". The input `path` names another folder, which must exist.
+- **It only reports, until the pilot has passed.** Problems appear at file and line on the pull request and in the job
+  summary, and the job passes. `blocking: true` makes them fail it. Do not turn it on or require the check before then.
+- **No verdict is a failure in both modes:** a crash, a missing dependency, a path or file that cannot be read, a
+  link to a folder below the path, or a YAML file whose name ends in neither `.yaml` nor `.yml`. The path itself may be
+  a link, if it stays inside the repo.
+- **Annotations stop at 10 in a run**, which is GitHub's limit for a step. The summary and the log list the rest.
+
+The check needs `contents: read` and no secrets, and treats everything in the pull request as data. The result is
+decided in [`scripts/domain_model_ci/check.py`](../scripts/domain_model_ci/check.py).
+
 ## Strict YAML
 
 A file is one YAML document in UTF-8. These are rejected, because parsers disagree on them or because they hide what a
