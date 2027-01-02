@@ -195,3 +195,52 @@ print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["health-survey
   grep -q 'default_branch' <<< "$script"
   [[ "$script" != *'branches/main/protection'* ]]
 }
+
+# ── audit that did not succeed: its report is still read (#1828) ─────────────
+# On 2026-12-25 the audit job timed out after its scan had finished. It uploaded
+# findings.json, and analyze skipped the download and reported it as missing.
+
+PARTIAL_DOWNLOAD="Download report of an audit that did not succeed"
+
+@test "partial report: downloaded after a failed or cancelled audit, to the path the prompt reads" {
+  step analyze "$PARTIAL_DOWNLOAD" if
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "\"needs.audit.result == 'failure' || needs.audit.result == 'cancelled'\"" ]
+  # There may be no artifact when the audit died early; the survey is still analysed.
+  step analyze "$PARTIAL_DOWNLOAD" continue-on-error
+  [ "$output" = "true" ]
+  local required
+  step analyze "$DOWNLOAD" with
+  required="$output"
+  step analyze "$PARTIAL_DOWNLOAD" with
+  [ "$output" = "$required" ]
+}
+
+@test "partial report: the prompt judges completeness by audit-status.json" {
+  step analyze "Run Claude Code for combined analysis" with
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local prompt
+  prompt="$(jq -r .prompt <<< "$output")"
+  grep -q 'compliance-report/audit-status.json' <<< "$prompt"
+  grep -q '`scan_complete: true`' <<< "$prompt"
+  grep -q '`scan_complete: false`' <<< "$prompt"
+  grep -q '`issue_management`' <<< "$prompt"
+}
+
+@test "audit job: the timeout leaves room above the 26-minute runs seen in December 2026" {
+  run python3 -c '
+import sys, yaml
+print(yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["audit"]["timeout-minutes"])' "$WF"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" -ge 45 ]
+}
+
+@test "survey: every failed telemetry read logs its error" {
+  step health-survey "Collect runtime health telemetry" run
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local script read
+  script="$(jq -r . <<< "$output")"
+  for read in workflow_runs open_prs default_branch workflow_inventory open_issues; do
+    grep -q "health_read_warning \"\$FULL_REPO\" $read " <<< "$script" || { echo "$read: error not logged"; return 1; }
+  done
+}

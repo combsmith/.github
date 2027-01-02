@@ -503,3 +503,24 @@ _bp() { _ha "health_branch_protection_json '$1' '$2'"; }
   [ "$status" -eq 0 ]
   [ "$(jq -c .configured <<< "$output")" = "null" ]
 }
+
+# ── health_read_warning (#1828) ─────────────────────────────────────────────
+
+@test "read warning: names the repo, the read and gh's error on one line" {
+  printf 'gh: Resource not accessible by personal access token (HTTP 403)\n::error::second line\n' > "$STUB_DIR/err"
+  run --separate-stderr _ha "health_read_warning combsmith/demo workflow_runs '$STUB_DIR/err'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(printf '%s\n' "$stderr" | wc -l)" -eq 1 ]
+  [[ "$stderr" == "::warning::combsmith/demo: workflow_runs read failed"*"(HTTP 403)"* ]]
+}
+
+@test "read warning: an empty or missing error file is reported, not fatal" {
+  : > "$STUB_DIR/err"
+  local f
+  for f in "$STUB_DIR/err" "$STUB_DIR/absent"; do
+    run --separate-stderr _ha "health_read_warning combsmith/demo open_prs '$f'"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"open_prs read failed"*"no error text"* ]]
+  done
+}
