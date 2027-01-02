@@ -64,7 +64,8 @@ accepts commands or consumes events, simple or complex. It makes the rule in
 ### Repeated commands
 
 - Every command that changes state carries a command id. The caller creates it once for each intent and sends the same id on
-  every retry. A command issued by an automation derives its id from the triggering event's id, the automation's name, the command name and its target (or a stable item key), so two commands issued for the same event get different ids.
+  every retry. A command issued by an automation derives its id from the triggering event's id, the automation's name, the command name
+  and its target (or a stable item key), so two commands issued for the same event get different ids.
 - Every command declares how it handles a repeat, in one of these ways:
 
 | Way | What a repeat does | Use when |
