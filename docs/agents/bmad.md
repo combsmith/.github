@@ -23,6 +23,8 @@ BMAD provides structured agents, workflows, and planning artifacts that ensure e
    - Product Brief — vision, target users, success criteria
    - PRD — functional and non-functional requirements
    - Architecture — technical decisions, component design, data model
+   - Event model — YAML files holding slices with commands, events, read models and given/when/then cases, for contexts that
+     [Event-Driven Services](../../standards/event-driven-services.md) calls complex
    - UX Design Specification — user flows, wireframes, accessibility
    - Epics & Stories — implementation-ready backlog with acceptance criteria
 3. **Always consult planning artifacts before implementing.** They are the source of truth for what to build and how.
