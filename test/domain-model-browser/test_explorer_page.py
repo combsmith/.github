@@ -465,3 +465,20 @@ def test_taking_one_away_from_anyone_keeps_the_others(serve, visit):
     page.uncheck("#may-librarian")
     page.wait_for_selector("#difference")
     assert "+    issued_by: { roles: [borrower], automation: true }" in page.locator("#difference").inner_text()
+
+
+def test_permission_clicks_made_quickly_all_count(serve, visit):
+    """Each box builds on the clicks before it, even when they come before the first answer."""
+    page = visit(serve(LIBRARY))
+    page.click("#tab-what")
+    page.click(choice("commands/OpenMembership/issued_by"))
+    page.route("**/api/compare", lambda route: (page.wait_for_timeout(150), route.continue_()))
+    page.evaluate("""() => {
+        const tick = (id, on) => { const node = document.getElementById(id); node.checked = on; node.dispatchEvent(new Event('change')); };
+        tick('may-librarian', false);
+        tick('may-borrower', false);
+        tick('may-librarian', true);
+    }""")
+    page.wait_for_load_state("networkidle")
+    page.wait_for_selector("#difference")
+    assert "+    issued_by: { roles: [librarian], automation: true }" in page.locator("#difference").inner_text()

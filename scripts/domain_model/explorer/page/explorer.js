@@ -734,7 +734,8 @@ const editsOf = (rule) => state.edits.filter((edit) => place(edit) === rule.id |
 
 function editor(rule) {
   const edits = editsOf(rule);
-  const make = (path, kind, value) => attempt(() => change({ file: rule.file, path, kind, value }));
+  // A value given as a function is worked out when its turn comes, so it builds on the choices made before it.
+  const make = (path, kind, value) => attempt(() => change({ file: rule.file, path, kind, value: typeof value === "function" ? value() : value }));
   const now = (control) => { const found = edits.find((edit) => place(edit) === `${rule.file}#${control.path.join("/")}`); return found ? found.value : control.value; };
   const whole = edits.find((edit) => place(edit) === rule.id);
   // A rule with one comparison needs no more than "Comparison" and "Value"; in a longer one each says which part it is in.
@@ -778,8 +779,8 @@ function permission(rule, allowed, make) {
   };
   return el("fieldset", { class: "tight" }, el("legend", { class: "unseen" }, "Who may do this"),
     state.model.roles.map((role) => box("may-" + role.name, role.label, now.roles.includes(role.name),
-      (on) => { const base = latest(); set({ ...base, roles: on ? [...base.roles.filter((name) => name !== role.name), role.name] : base.roles.filter((name) => name !== role.name) }); })),
-    box("may-automation", "An automation", now.automation, (on) => set({ ...latest(), automation: on })),
+      (on) => set(() => { const base = latest(); return { ...base, roles: on ? [...base.roles.filter((name) => name !== role.name), role.name] : base.roles.filter((name) => name !== role.name) }; })),
+    box("may-automation", "An automation", now.automation, (on) => set(() => ({ ...latest(), automation: on }))),
     box("may-anyone", "Anyone, also without a role", Boolean(allowed.anyone), (on) => set(on ? { anyone: true } : every)));
 }
 
