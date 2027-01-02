@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare domain models with their version on a base commit and label every change safe or breaking.
+"""Compare domain models with a base commit: label every change, and check that the version of the model rose far enough.
 
 Usage:
     compare-domain-models.py --base REV [--head REV] PATH [PATH ...]
@@ -9,9 +9,9 @@ PATH is a folder that holds models, or one model. Without --head the working tre
 folder a product repo keeps its models in is compared, and may be absent.
 
 Exit codes:
-    0   nothing blocks (or --blocking=false)
-    1   a change is breaking, or a person must decide whether it is
-    2   usage error, or a version that cannot be read; no verdict
+    0   the version of every model fits its changes (or --blocking=false)
+    1   a version does not fit, or a change is one that no version settles
+    2   usage error, or a commit or a file that cannot be read; no verdict
     70  a fault in this script; the traceback is printed and no verdict is given
 
 Rules and limits: standards/domain-model-changes.md

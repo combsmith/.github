@@ -1,16 +1,18 @@
 # Reusable check for breaking changes to domain models (#1887): compares the
-# models of a pull request or a merge queue entry with their version on the base.
+# models of a pull request or a merge queue entry with the base, and checks that the
+# version of each model rose far enough: a breaking change needs a major bump.
 # Standard: standards/domain-model-changes.md. Other repos call it through the
 # stub standards/workflows/domain-model-breaking.yml.
 #
-# Report only, until the pilot passes: changes that are not safe are annotated and
-# listed in the job summary, and the job passes. `blocking: true` makes them fail
-# it. A run that gives no verdict (a base that cannot be read, a crash) fails in
-# both modes: it never means "no changes".
+# Report only, until the pilot passes: changes that are not safe and versions that do
+# not fit are annotated and listed in the job summary, and the job passes.
+# `blocking: true` makes a version that does not fit fail it. A run that gives no
+# verdict (a base that cannot be read, a crash) fails in both modes: it never means
+# "no changes".
 #
-# THERE IS NO WAY TO APPROVE A CHANGE HERE, on purpose. Nothing in the org tells the
-# Maintainer from an agent that acts as the Maintainer, so this check accepts no label,
-# comment, review or text. Options:
+# A BUMP IS NOT AN APPROVAL. It declares a break, and an agent can write it. A person
+# approves in the review of the pull request (docs/agents/breaking-changes.md). This
+# check does not see that, and reads no label, comment or review. Decision:
 # docs/initiatives/domain-model-breaking-changes-adr.md.
 #
 # Callers pin the `standards/v1-stable` channel. The script, its requirements and the
@@ -36,7 +38,7 @@ on:
         required: false
         default: ''
       blocking:
-        description: "Fail the job when a change is breaking or undecided. Leave it off until the pilot has passed."
+        description: "Fail the job when the version of a model rose too little for its changes, or no version settles them. Leave it off until the pilot has passed."
         type: boolean
         required: false
         default: false

@@ -1,7 +1,7 @@
-# ADR: Changes to a domain model are compared with the base, and only a person may approve a break
+# ADR: Changes to a domain model are compared with the base, and a break needs a major version
 
-- **Status:** Proposed (2027-01-01). Merging this record accepts the detector and the report-only check. The
-  [approval](#approval) is an open choice for the Maintainer.
+- **Status:** Proposed (2027-01-01). The Maintainer decided that a break needs a
+  [major version](#a-break-needs-a-major-version); merging this record accepts the detail, the detector and the report-only check.
 - **Date:** 2027-01-01
 - **Issue:** [#1887](https://github.com/combsmith/.github/issues/1887), part of
   [#1877](https://github.com/combsmith/.github/issues/1877)
@@ -10,8 +10,8 @@
   [breaking changes](../agents/breaking-changes.md)
 
 **Verdict:** a script labels every change to a model safe, breaking or undecided, by fixed rules, and a check reports it.
-Undecided counts as breaking. Nothing in the org today can tell the Maintainer from an agent that acts as the
-Maintainer, so the check offers no approval until the Maintainer has chosen a way that can.
+Undecided counts as breaking. Every model carries a version, and a breaking change must raise its major number. The bump
+declares the break. It is not an approval, which a person still gives in the review of the pull request.
 
 ## Context
 
@@ -42,8 +42,9 @@ The validator says whether a model is sound, not whether it still keeps its prom
 5. **A rename is a removal and an addition.** The report says so. It does not guess.
 6. **Old cases run against the new rules.** See below.
 7. **Models are matched by context name.** A moved folder is the same model. A renamed or split context is not.
-8. **A base that cannot be read is an error**, and a base that is not valid needs a person. Neither is ever "no changes".
-9. **Report only until the pilot passes**, with an input that turns on blocking.
+8. **A base that cannot be read is an error**, and a base that is not valid needs a major bump above the version it names. Neither is ever "no changes".
+9. **Every model has a version, and it must rise as far as the changes ask.** See below.
+10. **Report only until the pilot passes**, with an input that makes a version that does not fit fail the check.
 
 ### Running old cases earns its place
 
@@ -59,54 +60,59 @@ is not taken for a change. A refused command that is now accepted is safe.
   "undecided" costs one look.
 - **Guessing renames by likeness.** A wrong guess hides a break.
 - **A safe label for what no consumer uses.** One repo cannot know its consumers.
-- **Blocking on a wider permission or a new policy.** They deserve a look, and break nobody. They are listed as safe.
+- **Calling a wider permission or a new policy breaking.** They deserve a look, and break nobody. They are listed as safe.
 
-## Approval
+## A break needs a major version
 
-The requirement is that an agent cannot approve. Agents here push, comment and call the API as the Maintainer's own account:
-the dev-lead bot acts as `don-petry` ([persona standards](../../standards/persona-standards.md)). So anything that account can do through
-the API, an agent that holds its token can do.
+Decided by the Maintainer on 2027-01-01: "Lets include a version in the DSL and require major version bump if breaking change".
+The question had been how a person approves a breaking change, when agents act through the Maintainer's own account. The
+decision replaces it: the check asks for a declaration, and approval stays where it was.
 
-### What exists does not tell a person from an agent
+### What the bump is, and what it is not
 
-| Mechanism | Why it is not enough |
+- **It makes a break explicit.** Nobody can break a model and have the check stay silent. The declaration is one line in the diff, beside the
+  change, and the report lists what made it necessary.
+- **It is not proof that a person approved.** An agent can write it. [Breaking changes](../agents/breaking-changes.md) still
+  requires human approval, which happens in the review of the pull request. The check does not see it and does not claim to.
+- **It does not make stored events readable.** They keep the shape they were stored in. The report says so for each break that reaches them
+  and points to the alternative. There is no separate gate for it: with a major bump such a change passes. That is a known limit.
+
+### The detail, which was left to this record
+
+- **The field is `version`, in the context document.** It is required. `language` stays what it was, the version of the language.
+- **MAJOR is at least 1.** In common use, 0.x means that anything may change, so a model could stay there and never declare a break.
+  The case for 0.x is a model still being drafted. That model lives on its branch, where only the last state is compared with
+  the base. Once merged, others can rely on it.
+- **Three plain numbers, and nothing else.** A pre-release or build suffix would need rules of its own for what is higher, and a model on
+  the main branch is not a pre-release. At most nine digits each, so that every tool can hold them as a whole number.
+- **Three levels.** Anything breaking or undecided needs MAJOR. Of what is safe, whatever changes what the model means needs MINOR, and wording,
+  cases, order and rewritten rules need PATCH. The table of rules names the level of each.
+- **What the script does not see needs no bump:** comments, layout, the order of keys. Nor does moving a model or a slice
+  to another file: the model is the same. A bump for these could not be checked.
+- **Too large is allowed, down is not.** A larger bump hides nothing. The author may know of a break that the script cannot see.
+  A lower version would make two different models share one version.
+- **A base without a version counts as 1.0.0.** Every model today is such a base. Taking any first version as enough would
+  have let a break through once in each model.
+- **No bump settles** a new version that is not valid, two models with one context, a base whose version cannot be read, or a deleted
+  context. A deletion that passed would be the way around every rule: rename the context, and change what you like.
+  So a context is retired in two steps: emptied with a major bump, which reports every part that goes, and then deleted.
+
+**No new version of the language.** The field is required, which would normally need a new major version. The language was merged on
+2027-01-01, in [#1879](https://github.com/combsmith/.github/pull/1879). On that day no release tag of the standards held it, and a
+search of the organization's repositories found no model outside this one. The skills in `bmad-bgreat-suite` describe how
+to write a model and hold none.
+
+### Options not taken
+
+| Option | Why not |
 |---|---|
-| Code owners and the `pr-quality` ruleset | The owners are `@combsmith/org-leads`: the Maintainer's account, which agents use, and `donpetry-bot`, a machine user that approves |
-| A label, a comment, a tick box or text in the pull request | Any agent can write it, as the Maintainer |
-| "Trusted human" checks in the mention workflows | They look at the login and the author association, which an agent acting as the Maintainer shares |
-| A manually started workflow, as in `canary-rollout.yml` | It is started with the same token |
-| Admin bypass of a ruleset | It follows the account too, and an agent with an admin token has it |
-| A protected environment | The one used nowhere yet: this repo and `markets` have no environment with a required reviewer |
+| A label, a comment, a tick box, a code owner's review or a manually started workflow, read by the check | Each can come from the Maintainer's account, which agents use. It would look like proof and be none |
+| A protected environment with the Maintainer as reviewer | The same: GitHub's API approves a waiting deployment with that account's token |
+| A protected environment with a second account that only the Maintainer uses | It holds against ordinary agent work, but not against an agent with an admin token. One more account, and a tap for every break |
+| A signature by a hardware key over the findings | It holds as well, with the same admin limit. Scripts and a key to look after |
+| Identities of their own for all agents | The only full separation, and a change to every workflow and session, far beyond this check |
 
-### Options
-
-| | Option | Can an agent pass it? | Cost and limits |
-|---|---|---|---|
-| A | Protected environment, with `don-petry` as the reviewer | **Yes.** GitHub's REST API approves a waiting deployment with a classic token with `repo` scope of a reviewer | None, and no protection |
-| B | Protected environment, with a separate account that only the Maintainer uses as the only reviewer, and admin bypass off | Not by approving, as long as no token or signed-in browser of that account is anywhere agents run. An agent with an **admin** token could still change the environment or bypass the ruleset | One more account, and a tap in the browser or phone. On the org's plan required reviewers work in public repos only |
-| C | A signature by a hardware key over the report's fingerprint, checked against a pinned public key | Not without a touch of the key. The same admin limit holds, and an agent on the same computer can ask for a touch the Maintainer did not mean to give | Scripts and a key to look after. Works in private repos. Clumsy away from the desk |
-| D | Agents get identities of their own, and the Maintainer's account and its admin rights leave every place agents run | No, and then A or a review by the Maintainer is enough | The most work: every workflow and session that uses the Maintainer's token changes |
-
-**Recommendation: B now, and D as the goal.** B is small, uses what GitHub offers, binds an approval to one run of one commit, and keeps a
-record. It holds against an agent doing ordinary work. **It does not hold against an agent with an organization admin
-token, and nor does any other setting on GitHub**, because such an agent can change the setting. Only D closes that, so the
-requirement is fully met when B is in place *and* no agent holds an admin credential. Option A must not be used: it looks like a
-human gate and is not one.
-
-### What is built, and what waits
-
-Built: the verdict, the blocking input, and a fingerprint (`what an approval would cover`) over both versions of each affected
-context and its blocking findings. An approval bound to it is void when any of them changes.
-
-Waiting for the choice. For B:
-
-1. The Maintainer creates the account and the environment, with that account as the only reviewer and admin bypass off.
-2. A second job, which runs only when the comparison blocks, waits in that environment and shows the fingerprint. It must
-   first read the environment's rules and fail when the reviewer is missing, because GitHub creates an environment that does
-   not exist, without any rules.
-3. One final job, the required check, passes when nothing blocks or the second job was approved.
-
-Until then `blocking: true` has no approval path: a blocked change is merged only through an organization admin's ruleset bypass.
+Nothing here prevents one of them later. Until then the check claims only what it can show.
 
 ### The caller file is part of the gate
 
@@ -116,7 +122,8 @@ itself. Before the check is trusted to block, the caller must be required throug
 
 ## Consequences
 
-- A change to a model shows who it breaks, before it merges.
+- A change to a model shows who it breaks, before it merges, and its version says that it does.
+- Nearly every change to a model edits its version, so two pull requests on one model conflict there. That is the moment to compare again.
 - Some harmless changes are undecided and need a look. That is the intended side to err on.
-- The language, its schema and the change rules now move together: a new construct needs a rule and a fixture.
+- The language, its schema and the change rules now move together: a new construct needs a rule, a bump and a fixture.
 - It compares models, not services. A service that does not do what its model says is not found.

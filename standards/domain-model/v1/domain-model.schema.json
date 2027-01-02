@@ -1674,6 +1674,12 @@
         "context": {
           "$ref": "#/$defs/kebabName"
         },
+        "version": {
+          "$comment": "model version",
+          "description": "The version of this model, MAJOR.MINOR.PATCH. It is not the version of the language, which is in the field language.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,8}\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$(?!\\n)"
+        },
         "description": {
           "type": "string"
         },
@@ -1797,7 +1803,8 @@
       },
       "required": [
         "language",
-        "context"
+        "context",
+        "version"
       ]
     }
   }

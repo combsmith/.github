@@ -6,7 +6,8 @@ event-driven services standard ([#1878](https://github.com/combsmith/.github/pul
 ([#1877](https://github.com/combsmith/.github/issues/1877)).
 Decision record: [`domain-model-language-adr.md`](../docs/initiatives/domain-model-language-adr.md).
 
-- **Version:** 1.0. Every file names the version it is written in.
+- **Language version:** 1.0. Every file names the one it is written in, in `language`. That is not the
+  [version of the model](#the-version-of-a-model), which is in `version`.
 - **Schema:** [`domain-model/v1/domain-model.schema.json`](domain-model/v1/domain-model.schema.json) (JSON Schema, draft 2020-12).
 - **Validator:** [`scripts/validate-domain-model.py`](../scripts/validate-domain-model.py).
 - **Samples:** [`domain-model/examples/`](domain-model/examples/): a lending library, split into files, and a parcel locker, in one file.
@@ -62,11 +63,12 @@ is one of the ambiguous words; that is why a transition names its `event`, not w
 
 ## Documents
 
-A **context document** holds the shared definitions. Every section is optional.
+A **context document** holds the shared definitions. `language`, `context` and `version` are required; every section is optional.
 
 ```yaml
-language: "1.0"
+language: "1.0"                 # the version of the language
 context: lending-library        # kebab-case
+version: "1.0.0"                # the version of this model; required
 description: free text          # allowed on every definition; never checked
 roles: {}
 enums: {}
@@ -98,6 +100,22 @@ Names of types, aggregates, events, commands, read models, queries, policies, ex
 are `PascalCase` and share one namespace. Fields, enum members and roles are `snake_case`; roles have a namespace of
 their own, so a role may share a word with an aggregate. Contexts, slices, cases,
 invariants and preconditions are `kebab-case`. A field that the schema does not define is an error.
+
+### The version of a model
+
+Two fields hold a version, and they have nothing to do with each other:
+
+| Field | Version of | Form | Who raises it | Where |
+|---|---|---|---|---|
+| `language` | the language the file is written in | `"1.0"` | The Maintainer, with a release of this standard | Every file |
+| `version` | this model | `"1.0.0"` | Whoever changes the model, in the same change | The context document only; slices share it |
+
+`version` is MAJOR.MINOR.PATCH: three plain numbers of at most nine digits each, without leading zeros and with nothing before or after
+them. MAJOR is at least 1, so no model is ever exempt from the rules for breaking changes. A new model starts at `1.0.0`.
+
+A breaking change raises MAJOR, a safe change to what the model means raises MINOR, and a change of wording or of cases
+raises PATCH. [Domain model changes](domain-model-changes.md#the-version) says which is which, and a script compares the version
+with the base branch. The validator sees one version only, so it checks the form and not the rise.
 
 ## Types
 
@@ -877,6 +895,8 @@ The validator proves what the table above says and no more.
 - **Numbers have no size limit.** Overflow in the language a service is written in is not modelled.
 
 ## Versions
+
+This is about the language. For the version of a model see [above](#the-version-of-a-model).
 
 - `language` is `major.minor`. The validator accepts the versions it knows and rejects every other one.
 - A minor version only adds: a model that was valid stays valid and means the same.

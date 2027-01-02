@@ -5,17 +5,17 @@ Model text, file names and git messages come from a pull request, so every one i
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-from typing import Dict, List
+from typing import Dict, List, NamedTuple
 
-from .rules import AUDIENCES, BLOCKING, RULES
+from .rules import AUDIENCES, LEVELS, NEVER, NONE, RULES, UNSAFE, VERSION_RULES
 from .compare import HEAD, Change
-from .sides import Unit
+from .versions import Judgement
 
 # GitHub cuts a job summary at 1 MiB; the log always holds everything.
 SUMMARY_LIMIT = 200_000
+NOT_AN_APPROVAL = ("A major bump declares a break. It does not show that a person approved it: that happens in the review of the pull request.")
 _UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
 
@@ -32,52 +32,69 @@ def counts(changes: List[Change]) -> Dict[str, int]:
     return found
 
 
-def approval_subject(old: List[Unit], new: List[Unit], changes: List[Change]) -> str:
-    """A fingerprint of exactly what a person would approve; empty when nothing needs approval.
-
-    It covers both versions of every file of each context that has a blocking change, and those changes. So an approval
-    bound to it is void as soon as one of them changes, and is not void because another context did.
-    """
-    blocking = [change for change in changes if change.blocks]
-    if not blocking:
-        return ""
-    contexts, places = {change.context for change in blocking}, {change.file for change in blocking}
-    content = [[[unit.place, sorted(unit.files.items())] for unit in units if (unit.context or "") in contexts or places & set(unit.files)] for units in (old, new)]
-    return "sha256:" + hashlib.sha256(json.dumps([content, blocking], sort_keys=True).encode("utf-8")).hexdigest()
-
-
 def _who(change: Change) -> str:
     return "; ".join(AUDIENCES[who] for who in change.meaning.who)
 
 
-def headline(changes: List[Change], models: int) -> str:
-    found = counts(changes)
-    total = "%d breaking, %d undecided, %d safe" % (found["breaking"], found["undecided"], found["safe"])
-    if found["breaking"] or found["undecided"]:
-        return "changes: %s. A person must approve the %d that are not safe" % (total, found["breaking"] + found["undecided"])
-    return "changes: %s. Models compared: %d" % (total, models)
+def headline(changes: List[Change], judgements: List[Judgement], models: int) -> str:
+    found, wrong = counts(changes), sum(1 for one in judgements if one.problem)
+    return "changes: %d breaking, %d undecided, %d safe. Models compared: %d%s" % (
+        found["breaking"], found["undecided"], found["safe"], models, ". Versions that do not fit: %d" % wrong if wrong else "")
 
 
-def text(changes: List[Change], models: int, subject: str) -> str:
+def _place(found: NamedTuple) -> str:
+    return "%s:%d:%d%s" % (found.file, found.line, found.column, "" if found.side == HEAD else " (base)")
+
+
+def _causes(changes: List[Change]) -> str:
+    return ", ".join("%s at %s" % (change.rule, change.path) for change in changes)
+
+
+def _version(one: Judgement) -> str:
+    """The bump that is needed, the one that was found, and what is wrong with it."""
+    was = one.base + (", assumed: the base names none" if one.assumed else "")
+    if one.problem == "version/no-bump-counts":
+        return one.message
+    if not one.base:
+        return one.message or "new, at %s" % one.head
+    if not one.head:
+        return "gone, was at %s" % was
+    asked = "needs no bump" if one.needed == NONE else "needs a %s bump" % one.needed
+    found = {NONE: "none", "down": "a lower version"}.get(one.found, "a %s one" % one.found)
+    return "%s, found %s (%s -> %s)%s" % (asked, found, was, one.head, ". " + one.message[0].upper() + one.message[1:] if one.problem else "")
+
+
+def text(changes: List[Change], judgements: List[Judgement], models: int) -> str:
     lines = []
     for change in changes:
         meaning = change.meaning
-        where = "%s:%d:%d%s" % (change.file, change.line, change.column, "" if change.side == HEAD else " (base)")
-        lines.append("%s: %s: %s: %s (at %s)" % (meaning.verdict, where, change.rule, change.message, change.path))
+        lines.append("%s: %s: %s: %s (at %s)" % (meaning.verdict, _place(change), change.rule, change.message, change.path))
         lines.append("    what: " + meaning.meaning)
         if meaning.who:
             lines.append("    breaks: " + _who(change))
         if meaning.advice:
-            lines.append("    %s: %s" % ("instead" if change.blocks else "note", meaning.advice))
-    lines.append(headline(changes, models))
-    if subject:
-        lines.append("what an approval would cover: " + subject)
+            lines.append("    %s: %s" % ("instead" if change.unsafe else "note", meaning.advice))
+    for one in judgements:
+        lines.append("%s: %s: %s: %s" % (one.problem or "version", _place(one), one.context or "a model that names no context", _version(one)))
+        if one.causes:
+            lines.append("    because of: " + _causes(one.causes))
+        if one.stored_events:
+            lines.append("    stored events: no version makes events already stored readable again. This breaks them, or may: %s. Use the alternative given with each, "
+                         "or show in the pull request how the old events are still read" % _causes(one.stored_events))
+    lines.append(headline(changes, judgements, models))
+    if any(change.unsafe for change in changes):
+        lines.append(NOT_AN_APPROVAL)
     return "".join(clean(line) + "\n" for line in lines)
 
 
-def as_json(changes: List[Change], models: int, subject: str) -> str:
+def _cause(change: Change) -> Dict[str, object]:
+    return {"rule": change.rule, "file": change.file, "line": change.line, "path": change.path}
+
+
+def as_json(changes: List[Change], judgements: List[Judgement], models: int) -> str:
     listed = [dict(change._asdict(), verdict=change.meaning.verdict, breaks=list(change.meaning.who), advice=change.meaning.advice) for change in changes]
-    payload = {"blocking": any(change.blocks for change in changes), "counts": counts(changes), "models": models, "approval_subject": subject, "changes": listed}
+    judged = [dict(one._asdict(), causes=[_cause(change) for change in one.causes], stored_events=[_cause(change) for change in one.stored_events]) for one in judgements]
+    payload = {"fails": any(one.problem for one in judgements), "counts": counts(changes), "models": models, "changes": listed, "versions": judged}
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
@@ -85,21 +102,30 @@ def _property(value: str) -> str:
     return clean(value).replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
 
 
-def annotations(changes: List[Change], level: str) -> str:
-    """One annotation for each change that is not safe. A thing that is gone has no line in the new version to point at."""
+def _annotation(level: str, found: NamedTuple, title: str, body: str) -> str:
+    """A thing that is gone has no line in the new version to point at."""
+    place = "file=%s,line=%d,col=%d," % (_property(found.file), found.line, found.column) if found.side == HEAD else ""
+    return "::%s %stitle=%s::%s\n" % (level, place, _property(title), clean(body).replace("%", "%25"))
+
+
+def annotations(changes: List[Change], judgements: List[Judgement], level: str) -> str:
+    """One annotation for each change that is not safe and each version that does not fit. A break whose version fits is a warning."""
+    wrong = {one.context for one in judgements if one.problem}
     lines = []
     for change in changes:
-        if change.blocks:
-            place = "file=%s,line=%d,col=%d," % (_property(change.file), change.line, change.column) if change.side == HEAD else ""
+        if change.unsafe:
             body = "%s. Breaks: %s. Instead: %s" % (change.message, _who(change), change.meaning.advice or "ask the Maintainer")
-            lines.append("::%s %stitle=%s::%s\n" % (level, place, _property("%s %s" % (change.meaning.verdict, change.rule)), clean(body).replace("%", "%25")))
+            lines.append(_annotation(level if change.context in wrong else "warning", change, "%s %s" % (change.meaning.verdict, change.rule), body))
+    for one in judgements:
+        if one.problem and not any(change.unsafe and LEVELS[change.rule] == NEVER for change in one.causes):  # that change is annotated already
+            rules = ", ".join(sorted({change.rule for change in one.causes}))
+            lines.append(_annotation(level, one, one.problem, "%s: %s%s" % (one.context, _version(one), ". Because of: " + rules if rules else "")))
     return "".join(lines)
 
 
 def summary(body: str, blocking: bool) -> str:
     """The text report as a job summary, inside a fence that nothing in it can close."""
-    note = ("This check blocks while a change is not safe. It cannot record an approval yet: see docs/initiatives/domain-model-breaking-changes-adr.md "
-            "in combsmith/.github." if blocking else "This check only reports. It does not block.")
+    note = ("This check fails while a version does not fit the change. " + NOT_AN_APPROVAL if blocking else "This check only reports. It does not block.")
     if len(body) > SUMMARY_LIMIT:
         body = body[:SUMMARY_LIMIT].rsplit("\n", 1)[0] + "\n[cut here; the job log holds the whole report]\n"
     fence = "`" * (max([2] + [len(run) for run in re.findall("`+", body)]) + 1)
@@ -108,7 +134,13 @@ def summary(body: str, blocking: bool) -> str:
 
 def rule_table() -> str:
     """Every change rule as the Markdown table in the reference; a test holds the two together."""
-    rows = ["| Rule | Verdict | Who breaks | What changed |", "|---|---|---|---|"]
+    rows = ["| Rule | Verdict | Bump | Who breaks | What changed |", "|---|---|---|---|---|"]
     for name, rule in sorted(RULES.items()):
-        rows.append("| `%s` | %s | %s | %s |" % (name, "**%s**" % rule.verdict if rule.verdict in BLOCKING else rule.verdict, ", ".join(rule.who) or "nobody", rule.meaning))
+        rows.append("| `%s` | %s | %s | %s | %s |" % (name, "**%s**" % rule.verdict if rule.verdict in UNSAFE else rule.verdict, LEVELS[name], ", ".join(rule.who) or "nobody", rule.meaning))
     return "\n".join(rows) + "\n"
+
+
+def version_rule_table() -> str:
+    """Every rule about versions as the Markdown table in the reference."""
+    rows = ["| Rule | What must hold |", "|---|---|"]
+    return "\n".join(rows + ["| `%s` | %s |" % item for item in sorted(VERSION_RULES.items())]) + "\n"

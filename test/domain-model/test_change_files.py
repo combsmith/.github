@@ -135,6 +135,22 @@ def test_a_renamed_context_is_a_removal_and_an_addition(compared):
     assert "new in the same change: front-desk. A rename or a split cannot be told from a removal and an addition" in found[0][3]
 
 
+def test_a_context_is_retired_by_emptying_it_and_then_deleting_it(run, repo):
+    place = "models/desk/context.yaml"
+    write(MODEL)
+    save()
+    write({place: None})
+    code, out, _ = run("--base", "HEAD", "models")
+    assert code == 1 and "version/no-bump-counts: models/desk/context.yaml:2:1 (base): help-desk: no version settles this. A model that is gone has none to raise" in out
+    write({place: 'language: "1.0"\ncontext: help-desk\nversion: "2.0.0"\n'})
+    code, out, _ = run("--base", "HEAD", "models")
+    assert code == 0 and "aggregate/removed" in out and "found a major one (1.0.0 -> 2.0.0)" in out
+    save()
+    write({place: None})
+    code, out, _ = run("--base", "HEAD", "models")
+    assert code == 0 and "context/empty-removed" in out and "version: models/desk/context.yaml:2:1 (base): help-desk: gone, was at 2.0.0" in out
+
+
 def test_a_split_context_loses_what_moved_out(compared):
     other = 'language: "1.0"\ncontext: tickets-search\nversion: "1.0.0"\nroles:\n  reader: {}\n'
     code, found = compared(MODEL, {"models/desk/context.yaml": BASE.replace(QUERY, ""), "models/search/context.yaml": other})

@@ -9,7 +9,7 @@ import itertools
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from . import looser, old_cases
-from .rules import BLOCKING, RULES, SHAPES, ChangeRule
+from .rules import RULES, SHAPES, UNSAFE, ChangeRule
 from domain_model.findings import Src, pointer
 from domain_model.model import Model
 from .sides import Unit
@@ -24,6 +24,8 @@ _TYPES = ("enums", "values", "entities")
 _UNORDERED = ("values", "roles", "for", "terminal", "transitions", "invariants", "changes", "projections")
 # Findings that do not explain a difference between the rules of two versions.
 _BESIDE_THE_MODEL = ("context", "description", "language", "slice", "old-case")
+# What a context file says of itself. The rest declares something.
+_HEADER = ("language", "context", "version", "description")
 _NO_ROLE = "a person with no role"
 _AUTOMATION = "an automation"
 
@@ -45,8 +47,8 @@ class Change(NamedTuple):
         return RULES[self.rule]
 
     @property
-    def blocks(self) -> bool:
-        return self.meaning.verdict in BLOCKING
+    def unsafe(self) -> bool:
+        return self.meaning.verdict in UNSAFE
 
 
 def _rule_of(node: dict, key: str) -> dict:
@@ -201,8 +203,8 @@ class Comparison:
         changed = [path for path in sorted(set(old) | set(new), key=repr) if old.get(path) != new.get(path)]
         if changed:
             self._here(changed[0], "description/changed", "%d descriptions differ" % len(changed))
-        # A slice may move between files, and the version of the language has its own rule.
-        before, after = (_undescribed(_without(model.document, "slices", "language")) for model in (self.old, self.new))
+        # A slice may move between files, and the version of the language and that of the model have their own rules.
+        before, after = (_undescribed(_without(model.document, "slices", "language", "version")) for model in (self.old, self.new))
         if before == after or any(change.rule.split("/")[0] not in _BESIDE_THE_MODEL for change in self.found):
             return
         if _unordered(before) == _unordered(after):
@@ -635,12 +637,12 @@ def _plain_finding(unit: Unit, side: str, rule: str, message: str, path: Tuple[o
 def _invalid(unit: Unit, side: str) -> Change:
     first = unit.findings[0]
     compared = "compared all the same" if unit.model else "not compared"
-    return Change(unit.context or "", side, first.file, first.line, first.column, first.path, side + "/invalid",
+    return Change(unit.claims.context or "", side, first.file, first.line, first.column, first.path, side + "/invalid",
                   "%d problems, the model is %s. The first: %s: %s" % (len(unit.findings), compared, first.rule, first.message))
 
 
 def compare(old: List[Unit], new: List[Unit]) -> List[Change]:
-    """Every change between two versions of a set of models, in one fixed order: what blocks comes first, then by place."""
+    """Every change between two versions of a set of models, in one fixed order: what is not safe comes first, then by place."""
     found: List[Change] = []
     sides = {BASE: old, HEAD: new}
     files = {side: [unit.files for unit in units] for side, units in sides.items()}
@@ -663,7 +665,10 @@ def compare(old: List[Unit], new: List[Unit]) -> List[Change]:
         elif after:
             found.append(_plain_finding(after, HEAD, "context/added", "the context '%s' is new" % name))
         elif before.place not in unreadable:  # otherwise its new version is invalid, and that is reported
+            if not any(before.model.section(section) for section in before.model.document if section not in _HEADER) and not before.model.slices:
+                found.append(_plain_finding(before, BASE, "context/empty-removed", "the context '%s' is gone; it declared nothing" % name))
+                continue
             added = sorted(set(contexts[HEAD]) - set(contexts[BASE]))
             note = "; new in the same change: %s. A rename or a split cannot be told from a removal and an addition" % ", ".join(added) if added else ""
             found.append(_plain_finding(before, BASE, "context/removed", "the context '%s' is gone%s" % (name, note)))
-    return sorted(set(found), key=lambda change: (not change.blocks, change.context, change.file, change.line, change.column, change.rule, change.message, change.side))
+    return sorted(set(found), key=lambda change: (not change.unsafe, change.context, change.file, change.line, change.column, change.rule, change.message, change.side))

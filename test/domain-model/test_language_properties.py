@@ -226,7 +226,7 @@ def _patterns(node):
 
 
 WELL_FORMED = ["Urgency", "TicketOpened", "ticket_id", "help-desk", "bool", "12.50", "-0.5", "2026-02-03",
-               "2026-02-03T04:05:06Z", "state.price", "Urgency.low"]
+               "2026-02-03T04:05:06Z", "state.price", "Urgency.low", "1.0.0"]
 
 
 def test_no_pattern_in_the_schema_accepts_a_trailing_newline():

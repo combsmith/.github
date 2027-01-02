@@ -9,8 +9,10 @@ from __future__ import annotations
 from typing import Dict, NamedTuple, Tuple
 
 SAFE, BREAKING, UNDECIDED = "safe", "breaking", "undecided"
-# The verdicts that need a person. "undecided" is treated as breaking until one has decided.
-BLOCKING = (BREAKING, UNDECIDED)
+# The verdicts that need a major version. "undecided" is treated as breaking.
+UNSAFE = (BREAKING, UNDECIDED)
+# What the version of the model must do for a change. NEVER: no version settles it.
+MAJOR, MINOR, PATCH, NONE, NEVER = "major", "minor", "patch", "none", "no version settles it"
 
 # Who a change can break.
 AUDIENCES: Dict[str, str] = {
@@ -34,6 +36,7 @@ class ChangeRule(NamedTuple):
 
 
 _ADD_BESIDE = "Add the new one beside the old one, move its users over, and remove the old one in a later, approved change."
+_RETIRE = "Add the new context beside the old one and move its users over. Then empty the old one with a major bump, and delete it in a later, approved change."
 _NEW_EVENT = "Leave this event as it is and add a new event type."
 _NEW_FIELD = "Keep the old field and add an optional one beside it."
 _NEW_COMMAND = "Keep this command as it is and add a new command with the new behaviour."
@@ -53,7 +56,8 @@ def _rule(verdict: str, who: str, meaning: str, advice: str = "") -> ChangeRule:
 RULES: Dict[str, ChangeRule] = {
     # The model as a whole.
     "context/added": _rule(SAFE, "", "A context is new."),
-    "context/removed": ChangeRule(BREAKING, EVERYONE, "A context is gone. A renamed or split context looks like this too.", _ADD_BESIDE),
+    "context/removed": ChangeRule(BREAKING, EVERYONE, "A context is gone. A renamed or split context looks like this too.", _RETIRE),
+    "context/empty-removed": _rule(SAFE, "", "A context is gone that declared nothing any more."),
     "context/moved": _rule(SAFE, "", "The files of a context moved; its name did not change."),
     "context/duplicated": ChangeRule(UNDECIDED, EVERYONE, "Two models name the same context, so the versions cannot be matched.",
                                      "Keep one model for each context."),
@@ -252,11 +256,28 @@ _EFFECT = ("event/effect-changed", "event/effect-added", _UNFIT)
 _TRANSITION = ("transition/added", "transition/removed")
 _PROJECTION = ("read-model/projection-changed", "read-model/projection-added", "read-model/projection-removed", "read-model/projection-for-new-event")
 
+# How far the version must rise. Whatever is not safe needs the largest bump, and what is not named here is new and needs MINOR.
+LEVELS: Dict[str, str] = {name: MINOR if rule.verdict == SAFE else MAJOR for name, rule in RULES.items()}
+LEVELS.update(dict.fromkeys(("description/changed", "language/minor-changed", "order/changed", "rule/rewritten", "slice/changed"), PATCH))
+LEVELS.update(dict.fromkeys(("context/added", "context/empty-removed", "context/moved"), NONE))
+LEVELS.update(dict.fromkeys(("context/removed", "context/duplicated", "head/invalid"), NEVER))
+
+# What can be wrong with the version of a model that changed. Each of these fails the run.
+VERSION_RULES: Dict[str, str] = {
+    "version/too-small": "The version rises at least as far as the changes ask.",
+    "version/went-down": "The version never goes down.",
+    "version/not-reset": "When a number rises, the ones after it go back to 0.",
+    "version/new-model": "A new model starts at 1.0.0.",
+    "version/no-bump-counts": "The change is one that a version can settle: not a deleted context, two models with one context, a new version that is not valid, "
+                              "or a base whose version cannot be read.",
+}
+
 # Every construct of the language's schema and the rules a change to it can fall under. A test derives the constructs from the
 # schema, so one that is added to the language without a verdict here fails. Descriptions are left out: they are never read.
 CONSTRUCTS: Dict[str, Tuple[str, ...]] = {
     "language": ("language/minor-changed", "language/major-changed"),
     "context": ("context/added", "context/removed"),
+    "version": tuple(VERSION_RULES),
     "enums.*.values[]": _LIMIT + _TYPE,
     "values.*.base": _shaped("field-type-changed") + _TYPE,
     "values.*.scale": _LIMIT,

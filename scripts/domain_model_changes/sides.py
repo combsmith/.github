@@ -13,7 +13,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 from domain_model import strict_yaml, structure
 from domain_model.cases import CaseRunner
 from domain_model.cli import _SUFFIXES, ReadError, _assemble, read_text
-from domain_model.findings import Finding, Report
+from domain_model.findings import Finding, Report, Src
 from domain_model.model import Model
 from domain_model.static import Declarations, Rules
 
@@ -21,7 +21,18 @@ Files = Dict[str, str]
 # Problems with slices and cases leave the rules sound, so the model can still be compared.
 _ABOUT_CASES = ("slice/", "case/")
 _REGULAR = ("100644", "100755")
+# The version of a new model, and the one that a base from before models had versions counts as.
+FIRST_VERSION = "1.0.0"
 _COMMIT = re.compile(r"([0-9a-f]{40,64}) commit [0-9]+\n")
+
+
+class Claims(NamedTuple):
+    """What the context file says of itself, read even when the model is not valid. Nothing here is checked."""
+
+    file: str
+    context: Optional[str]
+    version: object
+    assumed: bool  # the file has no version, and FIRST_VERSION stands in for it
 
 
 class Unit(NamedTuple):
@@ -32,6 +43,10 @@ class Unit(NamedTuple):
     report: Report
     findings: List[Finding]
     model: Optional[Model]
+    claims: Claims
+
+    def version_position(self) -> Tuple[int, int]:
+        return self.report.position(Src(self.claims.file, ("version",)))
 
     @property
     def context(self) -> Optional[str]:
@@ -130,9 +145,24 @@ def _place(path: str) -> str:
     return os.path.dirname(folder) if os.path.basename(folder) == "slices" else folder
 
 
-def _check(place: str, files: Files, documents: List[Tuple[str, dict]], report: Report) -> Unit:
+def _claims(documents: List[Tuple[str, dict]], base: bool) -> Tuple[Claims, List[Tuple[str, dict]]]:
+    """What the one context file claims, and the documents to check. In a base without a version, the first one stands in."""
+    about = [(file, document) for file, document in documents if isinstance(document, dict) and "slice" not in document]
+    if len(about) != 1:
+        return Claims(documents[0][0], None, None, False), documents
+    file, document = about[0]
+    assumed = base and "version" not in document
+    if assumed:
+        document = dict(document, version=FIRST_VERSION)
+        documents = [(name, document if name == file else other) for name, other in documents]
+    context = document.get("context")
+    return Claims(file, context if isinstance(context, str) else None, document.get("version"), assumed), documents
+
+
+def _check(place: str, files: Files, documents: List[Tuple[str, dict]], report: Report, base: bool) -> Unit:
     """Run the validator's layers. A model is given back when its names, types and rules are sound, whatever its cases are."""
     model = None
+    claims, documents = _claims(documents, base)
     for file, document in documents:
         if not len(report):
             structure.check(document, file, report)
@@ -142,14 +172,17 @@ def _check(place: str, files: Files, documents: List[Tuple[str, dict]], report: 
         if model is not None and not len(report):
             layer(model).run()
     if any(not finding.rule.startswith(_ABOUT_CASES) for finding in report.findings()):
-        return Unit(place, files, report, report.findings(), None)
+        return Unit(place, files, report, report.findings(), None, claims)
     if not len(report):
         CaseRunner(model).run()
-    return Unit(place, files, report, report.findings(), model)
+    return Unit(place, files, report, report.findings(), model, claims)
 
 
-def units(files: Files) -> List[Unit]:
-    """The models in a set of files: one for each folder, or one for each file where a folder holds several whole models."""
+def units(files: Files, base: bool = False) -> List[Unit]:
+    """The models in a set of files: one for each folder, or one for each file where a folder holds several whole models.
+
+    A ``base`` may be older than the field ``version``; the new version may not.
+    """
     folders: Dict[str, List[str]] = {}
     for path in sorted(files):
         folders.setdefault(_place(path), []).append(path)
@@ -162,7 +195,7 @@ def units(files: Files) -> List[Unit]:
         if len(whole) > 1 and len(whole) + len(unread) == len(paths):
             for path in paths:
                 alone = Report()
-                found.append(_check(path, {path: files[path]}, [(path, strict_yaml.load(files[path], path, alone))], alone))
+                found.append(_check(path, {path: files[path]}, [(path, strict_yaml.load(files[path], path, alone))], alone, base))
         else:
-            found.append(_check(folder, {path: files[path] for path in paths}, documents, report))
+            found.append(_check(folder, {path: files[path] for path in paths}, documents, report, base))
     return found
