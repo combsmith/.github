@@ -13,6 +13,8 @@ from .findings import Report, Src
 
 SUPPORTED = ("1.0",)
 _SCHEMA_DIR = FilePath(__file__).resolve().parent.parent.parent / "standards" / "domain-model"
+# `version` and `language` are easily taken for one another, so a problem with the first says which is which.
+_MODEL_VERSION = "'version' is the version of this model: MAJOR.MINOR.PATCH, plain numbers with MAJOR at least 1, such as \"1.0.0\"; 'language' is the version of the language"
 _QUOTED = re.compile(r"'([^']+)'")
 _KIND = {
     "required": "schema/missing-field",
@@ -49,6 +51,10 @@ def _describe(error):
     keyword = error.validator
     if error.schema is False:
         return "schema/unknown-field", (), "this field is not allowed here"
+    if error.schema.get("$comment") == "model version":
+        return _KIND.get(keyword, "schema/value"), (), _MODEL_VERSION
+    if keyword == "required" and "'version'" in error.message:
+        return _KIND[keyword], (), "%s. %s" % (error.message, _MODEL_VERSION)
     if "propertyNames" in error.absolute_schema_path:
         message = "'%s' is not a valid name here; it must match %s" % (error.instance, error.validator_value)
         return "schema/name", (error.instance,), message

@@ -1,5 +1,6 @@
 language: "1.0"
 context: parcel-locker
+version: "1.0.0"
 description: >-
   A second, small sample with nothing in common with the first. A courier leaves a
   parcel in a locker compartment; the recipient collects it with a code before

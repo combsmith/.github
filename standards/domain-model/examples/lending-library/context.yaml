@@ -1,5 +1,6 @@
 language: "1.0"
 context: lending-library
+version: "1.0.0"
 description: >-
   A sample model. A library lends copies of books to its members, charges a fee
   for late or damaged returns, and suspends a member whose loan is written off.

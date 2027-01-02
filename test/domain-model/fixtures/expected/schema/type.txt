@@ -1,2 +1,2 @@
-rules/schema/type/invalid.yaml:55:9: schema/type: a rule is written as one operator with its operands, never as text or a bare value (at /aggregates/Ticket/invariants/0/rule)
+rules/schema/type/invalid.yaml:56:9: schema/type: a rule is written as one operator with its operands, never as text or a bare value (at /aggregates/Ticket/invariants/0/rule)
 invalid: problems found: 1

@@ -1,2 +1,2 @@
-rules/aggregate/transition-refusal/invalid.yaml:63:5: aggregate/transition-refusal: 'Ticket' has a lifecycle; name the rejection for a command that no transition allows: 'transition' (at /aggregates/Ticket/refusals)
+rules/aggregate/transition-refusal/invalid.yaml:64:5: aggregate/transition-refusal: 'Ticket' has a lifecycle; name the rejection for a command that no transition allows: 'transition' (at /aggregates/Ticket/refusals)
 invalid: problems found: 1

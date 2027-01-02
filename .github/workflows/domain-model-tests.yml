@@ -3,11 +3,12 @@
 #
 # Triggered on any PR (and main push) that touches:
 #   - scripts/domain_model/**, scripts/validate-domain-model.py
+#   - scripts/domain_model_changes/**, scripts/compare-domain-models.py (#1887)
 #   - scripts/domain-model-requirements.txt, scripts/pytest-requirements.txt
 #   - standards/domain-model/** (schema and sample domains)
 #   - test/domain-model/** (tests and rule fixtures)
-#   - standards/domain-model-language.md and
-#     docs/initiatives/domain-model-language-adr.md (test_docs.py reads both)
+#   - standards/domain-model-language.md, standards/domain-model-changes.md and
+#     docs/initiatives/domain-model-language-adr.md (the tests read them)
 #   - .github/workflows/domain-model-tests.yml
 #
 # Gates:
@@ -28,11 +29,14 @@ on:
     paths:
       - 'scripts/domain_model/**'
       - 'scripts/validate-domain-model.py'
+      - 'scripts/domain_model_changes/**'
+      - 'scripts/compare-domain-models.py'
       - 'scripts/domain-model-requirements.txt'
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
       - 'standards/domain-model-language.md'
+      - 'standards/domain-model-changes.md'
       - 'docs/initiatives/domain-model-language-adr.md'
       - '.github/workflows/domain-model-tests.yml'
   push:
@@ -41,11 +45,14 @@ on:
     paths:
       - 'scripts/domain_model/**'
       - 'scripts/validate-domain-model.py'
+      - 'scripts/domain_model_changes/**'
+      - 'scripts/compare-domain-models.py'
       - 'scripts/domain-model-requirements.txt'
       - 'scripts/pytest-requirements.txt'
       - 'standards/domain-model/**'
       - 'test/domain-model/**'
       - 'standards/domain-model-language.md'
+      - 'standards/domain-model-changes.md'
       - 'docs/initiatives/domain-model-language-adr.md'
       - '.github/workflows/domain-model-tests.yml'
 
@@ -88,4 +95,4 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pytest test/domain-model -q \
-            --cov=scripts/domain_model --cov-report=term-missing --cov-fail-under=95
+            --cov=scripts/domain_model --cov=scripts/domain_model_changes --cov-report=term-missing --cov-fail-under=95

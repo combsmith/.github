@@ -1,2 +1,2 @@
-rules/ref/unresolved/invalid.yaml:48:16: ref/unresolved: no type named 'Lable' (at /aggregates/Ticket/state/label/type)
+rules/ref/unresolved/invalid.yaml:49:16: ref/unresolved: no type named 'Lable' (at /aggregates/Ticket/state/label/type)
 invalid: problems found: 1

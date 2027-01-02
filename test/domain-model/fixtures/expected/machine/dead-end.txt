@@ -1,2 +1,2 @@
-rules/machine/dead-end/invalid.yaml:56:5: machine/dead-end: state 'shut' has no transition out and is not declared terminal (at /aggregates/Ticket/lifecycle)
+rules/machine/dead-end/invalid.yaml:57:5: machine/dead-end: state 'shut' has no transition out and is not declared terminal (at /aggregates/Ticket/lifecycle)
 invalid: problems found: 1

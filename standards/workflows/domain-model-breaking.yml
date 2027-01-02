@@ -1,0 +1,47 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# SOURCE OF TRUTH: combsmith/.github/standards/workflows/domain-model-breaking.yml
+# Standard:        combsmith/.github/standards/domain-model-changes.md#in-ci
+# Reusable:        combsmith/.github/.github/workflows/domain-model-breaking-reusable.yml
+#
+# AGENTS — READ BEFORE EDITING:
+#   • This file is a THIN CALLER STUB. The check, its requirements and the schema
+#     come from combsmith/.github at the pinned channel. Do not copy them.
+#   • You MUST NOT change: trigger events, permissions, concurrency, the `uses:`
+#     line or the job id. `merge_group` is part of the standard trigger set.
+#     There is no `push` trigger: a push to main has no base to compare with.
+#   • You MAY add `with:` and set
+#       path:     the folder that holds the models. Only when it is not
+#                 _bmad-output/planning-artifacts/event-model. A path you set must
+#                 hold a model.
+#       blocking: true makes the check fail when the version of a model rose too
+#                 little: a breaking or undecided change needs a major bump. Only
+#                 the Maintainer turns it on. Leave it out: until the pilot has
+#                 passed, the check only reports.
+#   • Do NOT make this a required check yet, for the same reason.
+#   • If you need different behaviour, open a PR against the reusable in the
+#     central repo.
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# domain-model-breaking — labels every change to the repo's domain models safe or
+# breaking, and checks that the version of the model rose far enough. A repo without
+# models passes.
+# To adopt: copy this file to .github/workflows/domain-model-breaking.yml in your repo.
+name: domain-model-breaking
+
+on:
+  pull_request:
+  merge_group:
+
+permissions: {}
+
+# A merge queue ejects a group whose required check is cancelled, so a
+# merge_group run is never cancelled; superseded pull_request runs are.
+concurrency:
+  group: domain-model-breaking-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+jobs:
+  domain-model-breaking:
+    permissions:
+      contents: read
+    uses: combsmith/.github/.github/workflows/domain-model-breaking-reusable.yml@standards/v1-stable  # NOSONAR(githubactions:S7637) first-party channel ref

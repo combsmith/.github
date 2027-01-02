@@ -37,6 +37,8 @@ description only; and the schema must be generic, with a sample domain to prove 
 9. **Every command says how it handles a repeat.** `repeat` is by key, by nature or by refusal. The validator derives
    the repeat from each accepted case and runs it, straight after the case and, in a bounded search, after later
    commands. Detail under "Decided by the Maintainer on 2027-01-01".
+10. **Every model has a version.** `version` in the context document is MAJOR.MINOR.PATCH and required. It is the version of
+    the model, and `language` is the version of the language. Detail under "Decided by the Maintainer on 2027-01-01".
 
 Limits: the validator does not prove that invariants hold in every reachable state, or that guards never overlap. The
 reference lists what is not checked.
@@ -222,6 +224,19 @@ caught, and is now recorded by key. `WriteOffLoan` is the sample's command safe 
 terminal, so the result holds for good; it gained a condition on its event and a case. Two commands are recorded by
 key, one is safe by nature and seven refuse a repeat. No command of either sample refuses by a state that can be
 left again.
+
+The Maintainer also decided that a model carries a version, and that a breaking change must raise its major number.
+
+- **The field is `version`,** in the context document only: a model has one version, and its slices are part of it. The name is the
+  common one. To keep it apart from `language`, the message for a missing or malformed version names both fields.
+- **MAJOR starts at 1.** Under 0.x nothing would count as breaking. The forms with a suffix are refused.
+- **The validator checks the form.** Whether the version rose far enough needs the base branch, and is checked by another script:
+  [`domain-model-breaking-changes-adr.md`](domain-model-breaking-changes-adr.md#a-break-needs-a-major-version).
+- **The language stays at 1.0.** A required field makes every older model invalid, which a minor version may not do. It is accepted
+  because nothing else uses the language yet: it was merged the same day, no release of the standards holds it, and a search of the
+  organization's repositories found no model outside this one.
+
+This makes one field required and adds no rule to the validator.
 
 ## Open for the Maintainer
 

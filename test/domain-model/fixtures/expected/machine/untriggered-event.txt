@@ -1,2 +1,2 @@
-rules/machine/untriggered-event/invalid.yaml:82:3: machine/untriggered-event: 'NoteAdded' triggers no transition of Ticket, so no state allows it (at /events/NoteAdded)
+rules/machine/untriggered-event/invalid.yaml:83:3: machine/untriggered-event: 'NoteAdded' triggers no transition of Ticket, so no state allows it (at /events/NoteAdded)
 invalid: problems found: 1

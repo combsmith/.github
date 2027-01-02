@@ -1,2 +1,2 @@
-rules/aggregate/identity-missing/invalid.yaml:85:5: aggregate/identity-missing: 'NoteAdded' needs the field 'ticket_id' of type id, the identity of Ticket (at /events/NoteAdded/fields)
+rules/aggregate/identity-missing/invalid.yaml:86:5: aggregate/identity-missing: 'NoteAdded' needs the field 'ticket_id' of type id, the identity of Ticket (at /events/NoteAdded/fields)
 invalid: problems found: 1

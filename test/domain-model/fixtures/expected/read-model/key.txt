@@ -1,3 +1,3 @@
-rules/read-model/key/invalid.yaml:153:5: read-model/key: key 'tickets' must be a required field of a scalar type (at /read_models/TicketList/key)
-rules/read-model/key/invalid.yaml:155:7: source/unsourced-field: no projection sets field 'ticket_id' (at /read_models/TicketList/fields/ticket_id)
+rules/read-model/key/invalid.yaml:154:5: read-model/key: key 'tickets' must be a required field of a scalar type (at /read_models/TicketList/key)
+rules/read-model/key/invalid.yaml:156:7: source/unsourced-field: no projection sets field 'ticket_id' (at /read_models/TicketList/fields/ticket_id)
 invalid: problems found: 2
