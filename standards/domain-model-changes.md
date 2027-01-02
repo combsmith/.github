@@ -90,7 +90,7 @@ finding for each kind of place.
 | A field of | Accepting or giving less | Accepting or giving more |
 |---|---|---|
 | a command, an external input, a query | Breaks the sender | Safe |
-| a read model | Safe | Breaks the reader, except that a new field is safe |
+| a read model | Safe, except that a narrower type is undecided: a stored event may give the view a value the type refuses | Breaks the reader, except that a new field is safe |
 | the state of an aggregate | Breaks existing instances | Safe |
 | an event | Breaks stored events | Breaks consumers, except that a new optional field is safe |
 
@@ -306,7 +306,7 @@ constructs from the language's schema and fails when one has no rule.
 | `read-model/projection-value-changed` | **undecided** | major | readers | A projection gives a field another value. |
 | `read-model/removed` | **breaking** | major | readers | A read model is gone. |
 | `read-model/required-field-added` | safe | minor | nobody | A required field is new in a read model. |
-| `read-model/type-narrowed` | safe | minor | nobody | A type that allows less is used in a read model. |
+| `read-model/type-narrowed` | **undecided** | major | readers | A type that allows less is used in a read model. |
 | `read-model/type-unclear` | **undecided** | major | readers | A type whose limits cannot be compared is used in a read model. |
 | `read-model/type-widened` | **breaking** | major | readers | A type that allows more is used in a read model. |
 | `role/added` | safe | minor | nobody | A role is new. |
@@ -327,7 +327,7 @@ constructs from the language's schema and fails when one has no rule.
 | `transition/guard-loosened` | safe | minor | nobody | A guard allows everything it did, and more. |
 | `transition/guard-tightened` | **breaking** | major | instances, callers | A guard allows less. A stored event may not replay. |
 | `transition/guard-unclear` | **undecided** | major | instances, callers | A guard changed, and it cannot be shown that it only got looser. |
-| `transition/may-overlap` | **undecided** | major | instances, callers | Two transitions for one event may now both hold. Only one may, so the event would fail. |
+| `transition/may-overlap` | **undecided** | major | instances, callers | Two transitions for one event may now both hold, or a new guard beside an old one may have no value. Then the event fails. |
 | `transition/removed` | **breaking** | major | instances, callers | A transition is gone. Instances in its state lose that way out, and a stored event may not replay. |
 | `translation/added` | safe | minor | nobody | A translation is new. It issues commands nobody issued before; it breaks nobody. |
 | `translation/removed` | **breaking** | major | senders, reactions | A translation is gone, so its command is no longer issued. |

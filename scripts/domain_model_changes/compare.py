@@ -416,12 +416,16 @@ class Comparison:
         for a, b in pairs:
             self._condition(_rule_of(old[a], "guard"), _rule_of(new[b], "guard"), here + (b,), "transition/guard-", "the guard of %s" % shown(new[b]))
 
-        # Only one transition may fire. What is new or allows more may now hold together with one that was there.
+        # Only one transition may fire, and every guard for the event is worked out. What is new or allows more may now hold
+        # together with one that was there, and what is new may have no value. A guard that is only looser has one wherever it had.
         kept = {b for _, b in pairs}
         wider = set(after) | {b for a, b in pairs if looser.compare(_rule_of(old[a], "guard"), _rule_of(new[b], "guard")) == looser.LOOSER}
         for one, other in itertools.combinations(range(len(new)), 2):
             if {one, other} & wider and {one, other} & kept and all(new[one][key] == new[other][key] for key in ("from", "event")):
-                if not looser.exclusive(_rule_of(new[one], "guard"), _rule_of(new[other], "guard")):
+                fails = [index for index in (one, other) if index in after and looser.may_fail(_rule_of(new[index], "guard"))]
+                if fails:
+                    self._here(here + (fails[0],), "transition/may-overlap", "the guard of %s may have no value, and then no transition on the event fires" % shown(new[fails[0]]))
+                elif not looser.exclusive(_rule_of(new[one], "guard"), _rule_of(new[other], "guard")):
                     self._here(here + (one if one in wider else other,), "transition/may-overlap",
                                "%s and %s may both hold now" % (shown(new[one]), shown(new[other])))
 

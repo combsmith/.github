@@ -106,8 +106,8 @@ RULES: Dict[str, ChangeRule] = {
     "transition/guard-loosened": _rule(SAFE, "", "A guard allows everything it did, and more."),
     "transition/guard-tightened": _rule(BREAKING, "instances callers", "A guard allows less. A stored event may not replay.", _ALLOW_OLD),
     "transition/guard-unclear": _rule(UNDECIDED, "instances callers", "A guard changed, and it cannot be shown that it only got looser.", _ALLOW_OLD),
-    "transition/may-overlap": _rule(UNDECIDED, "instances callers", "Two transitions for one event may now both hold. Only one may, so the event would fail.",
-                                    "Write the guards so that no two can hold together."),
+    "transition/may-overlap": _rule(UNDECIDED, "instances callers", "Two transitions for one event may now both hold, or a new guard beside an old one may have no value. Then the event fails.",
+                                    "Write the guards so that no two can hold together and each always has a value."),
     # Events.
     "event/added": _rule(SAFE, "", "An event type is new."),
     "event/removed": _rule(BREAKING, "stored-events consumers", "An event type is gone, but events of that type stay stored.",
@@ -205,7 +205,7 @@ _SHAPES = {
     "field-now-required": ("An optional field became required in %s", ("output",), "Keep the field optional."),
     "field-now-optional": ("A required field became optional in %s", ("state", "input"), _NEW_FIELD),
     "field-type-changed": ("A field has another type in %s", (), _NEW_FIELD),
-    "type-narrowed": ("A type that allows less is used in %s", ("output",), _NEW_TYPE),
+    "type-narrowed": ("A type that allows less is used in %s", (), _NEW_TYPE),
     "type-widened": ("A type that allows more is used in %s", ("state", "input"), _NEW_TYPE),
     "type-unclear": ("A type whose limits cannot be compared is used in %s", (), _NEW_TYPE),
 }
@@ -222,7 +222,8 @@ def _shape_rule(kind: str, position: str) -> ChangeRule:
         elif direction == "output" and kind.endswith("added"):
             note = _REBUILD
         return ChangeRule(SAFE, (), meaning % place + ".", note)
-    verdict = UNDECIDED if kind == "type-unclear" else BREAKING
+    # A view that gives less breaks no reader, but a stored event may give it a value that the narrower type refuses.
+    verdict = UNDECIDED if kind == "type-unclear" or (kind, direction) == ("type-narrowed", "output") else BREAKING
     return _rule(verdict, who, meaning % place + ".", _NEW_EVENT if position == "event" else advice)
 
 
