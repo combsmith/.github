@@ -64,7 +64,7 @@ accepts commands or consumes events, simple or complex. It makes the rule in
 ### Repeated commands
 
 - Every command that changes state carries a command id. The caller creates it once for each intent and sends the same id on
-  every retry. A command issued by an automation derives its id from the triggering event's id and the automation's name.
+  every retry. A command issued by an automation derives its id from the triggering event's id, the automation's name, the command name and its target (or a stable item key), so two commands issued for the same event get different ids.
 - Every command declares how it handles a repeat, in one of these ways:
 
 | Way | What a repeat does | Use when |
@@ -197,8 +197,8 @@ invariants:
 - Validation MUST pass (`python3 scripts/validate-domain-model.py <paths>`) before stories are written from a model, and
   again whenever the model changes. It becomes a required CI check only after the pilot passes.
 - Where a repo cannot yet run the validator, a reviewer checks the model by hand before stories are written: every name
-  resolves, every event field has a source, every state change has an accepted case, and every state change that can refuse
-  has a refused case. The review is recorded on the model's pull request.
+  resolves, every event and read-model field has a source, every command states who may issue it and how it handles a repeat,
+  every state change has an accepted case, and every state change that can refuse has a refused case. The review is recorded on the model's pull request.
 - The language does not generate code. Agents write the slice from the model, and the cases become its tests.
 
 ## Build: vertical slices
