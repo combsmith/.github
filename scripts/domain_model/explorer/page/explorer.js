@@ -821,9 +821,10 @@ function comparison() {
 function writeChange() {
   state.asking = false;
   const edits = state.edits; // what the confirmation showed
+  const version = state.version; // the files those edits were confirmed against, not whatever a queued refresh reads later
   render();
   attempt(async () => {
-    const saved = await ask("save_change", { edits, version: state.version });
+    const saved = await ask("save_change", { edits, version });
     if (!saved.saved) throw new Error("The change was not saved, because the model would not hold together.");
     state.edits = [];
     state.compared = null;
